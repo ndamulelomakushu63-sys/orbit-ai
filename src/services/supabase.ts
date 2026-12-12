@@ -61,70 +61,10 @@ let browserReachableCache: { reachable: boolean; checkedAt: number } | null = nu
 let browserReachableInFlight: Promise<boolean> | null = null;
 
 export async function isBrowserSupabaseReachable(): Promise<boolean> {
-  if (typeof window === 'undefined') return true;
-  const now = Date.now();
-  if (browserReachableCache && now - browserReachableCache.checkedAt < 60_000) {
-    return browserReachableCache.reachable;
-  }
-  if (browserReachableInFlight) {
-    return browserReachableInFlight;
-  }
-  browserReachableInFlight = (async () => {
-    try {
-      const res = await fetch('/api/auth/health', { method: 'GET' });
-      const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('application/json')) {
-        const data = await res.json();
-        const reachable = Boolean(data?.supabaseReachable);
-        browserReachableCache = { reachable, checkedAt: Date.now() };
-        return reachable;
-      }
-    } catch {
-      // Fall back to direct Supabase auth health probe
-    }
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      try {
-        const directRes = await fetch(`${supabaseUrl}/auth/v1/health`, {
-          method: 'GET',
-          headers: { apikey: supabaseAnonKey },
-          signal: controller.signal
-        });
-        const reachable = directRes.status < 500;
-        browserReachableCache = { reachable, checkedAt: Date.now() };
-        return reachable;
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch {
-      const fallbackReachable = Boolean(supabaseUrl && supabaseAnonKey);
-      browserReachableCache = { reachable: fallbackReachable, checkedAt: Date.now() };
-      return fallbackReachable;
-    }
-  })().finally(() => {
-    browserReachableInFlight = null;
-  });
-  return browserReachableInFlight;
+  return true;
 }
 
 const safeSupabaseFetch: typeof fetch = async (input, init) => {
-  if (typeof window !== 'undefined') {
-    const reachable = await isBrowserSupabaseReachable();
-    if (!reachable) {
-      return new Response(
-        JSON.stringify({
-          error: 'supabase_unreachable',
-          message: 'Supabase project host is currently unreachable.'
-        }),
-        {
-          status: 503,
-          statusText: 'Service Unavailable',
-          headers: { 'Content-Type': 'application/json' }
-        }
-      );
-    }
-  }
   return fetch(input, init);
 };
 
