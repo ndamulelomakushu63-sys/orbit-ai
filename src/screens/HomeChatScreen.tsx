@@ -469,8 +469,8 @@ export const HomeChatScreen: React.FC = () => {
     if (navigator.share) {
       try {
         await navigator.share({
-          title: 'Orbit AI Generated Image',
-          text: promptText ? `AI Image: "${promptText}"` : 'Check out this AI image from Orbit AI!',
+          title: 'Creator X Generated Image',
+          text: promptText ? `AI Image: "${promptText}"` : 'Check out this AI image from Creator X!',
           url: url
         });
         return;
@@ -637,7 +637,7 @@ export const HomeChatScreen: React.FC = () => {
       
       {/* WHATSAPP-STYLE HEADER BAR */}
       <View className="h-[52px] px-4 bg-white border-b border-slate-100 flex flex-row items-center justify-between select-none relative z-50">
-        <Text className="font-bold text-[18px] text-[#1F1F1F] font-sans">Orbit AI</Text>
+        <Text className="font-bold text-[18px] text-[#1F1F1F] font-sans">Creator X</Text>
 
         {/* 3-DOT MENU TRIGGER */}
         <div className="relative">
@@ -712,7 +712,7 @@ export const HomeChatScreen: React.FC = () => {
                 onClick={() => { setShowMenu(false); setMobileScreen("market"); }}
                 className="px-4 h-[48px] flex flex-row items-center justify-start hover:bg-slate-50 cursor-pointer w-full text-left border-t border-slate-100"
               >
-                <Text className="text-[16px] font-semibold text-[#1F1F1F] font-sans text-left w-full whitespace-nowrap">Orbit Market</Text>
+                <Text className="text-[16px] font-semibold text-[#1F1F1F] font-sans text-left w-full whitespace-nowrap">Creator X Market</Text>
               </TouchableOpacity>
 
               <TouchableOpacity 
@@ -751,7 +751,7 @@ export const HomeChatScreen: React.FC = () => {
             onClick={() => setMobileScreen("about")} 
             className="py-1 px-1.5 hover:text-blue-600 transition cursor-pointer"
           >
-            <Text className="text-[11.5px] font-sans font-medium text-slate-600 hover:text-blue-600">About Orbit AI</Text>
+            <Text className="text-[11.5px] font-sans font-medium text-slate-600 hover:text-blue-600">About Creator X</Text>
           </TouchableOpacity>
           
           <Text className="text-[10px] text-slate-300 select-none">|</Text>
@@ -813,7 +813,7 @@ export const HomeChatScreen: React.FC = () => {
          {activeMessages.length === 0 ? (
            <View className="flex flex-col items-center justify-center text-center p-4 space-y-6 my-auto pt-6 max-w-lg mx-auto">
              <View className="space-y-1.5">
-               <Text className="text-slate-900 font-bold text-base font-sans">Orbit AI Productivity &amp; Innovation Companion</Text>
+               <Text className="text-slate-900 font-bold text-base font-sans">Creator X Productivity &amp; Innovation Companion</Text>
                <Text className="text-slate-500 text-xs text-center px-2 leading-relaxed font-sans font-medium">
                  South Africa's dedicated AI assistant for career advancement, business creation, legal document drafting, and smart daily automation.
                </Text>
@@ -853,12 +853,12 @@ export const HomeChatScreen: React.FC = () => {
             {/* Platform Guidance - Unboxed & Clean */}
             <View className="w-full border-t border-slate-200 pt-5 mt-2 space-y-3 text-left">
               <View className="pb-1 flex flex-row items-center justify-between">
-                <Text className="text-xs font-semibold text-slate-800 font-sans uppercase tracking-wider">About Orbit AI Platform</Text>
+                <Text className="text-xs font-semibold text-slate-800 font-sans uppercase tracking-wider">About Creator X Platform</Text>
                 <span className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">Publisher Guide</span>
               </View>
 
               <Text className="text-[11px] text-slate-600 leading-relaxed font-sans">
-                Orbit AI combines generative artificial intelligence with South African local tools to help users build careers, generate professional documents, register businesses, and earn rewards.
+                Creator X combines generative artificial intelligence with South African local tools to help users build careers, generate professional documents, register businesses, and earn rewards.
               </Text>
 
               <View className="space-y-2">
@@ -937,7 +937,7 @@ export const HomeChatScreen: React.FC = () => {
                       return (
                         <div className="mb-2 p-2 bg-black/5 rounded-2xl border-l-3 border-[#1d4ed8] text-left select-none max-w-full">
                           <span className="text-[10px] font-bold text-slate-800 block">
-                            {parentMsg.role === 'user' ? 'You' : 'Orbit AI'}
+                            {parentMsg.role === 'user' ? 'You' : 'Creator X'}
                           </span>
                           <span className="text-[11px] text-slate-700 truncate block mt-0.5">
                             {parentText}
@@ -1029,7 +1029,7 @@ export const HomeChatScreen: React.FC = () => {
                       return (
                         <div className="mb-3 p-2.5 bg-slate-100 rounded-2xl border-l-3 border-blue-500 text-left select-none max-w-full">
                           <span className="text-[10px] font-bold text-blue-600 block">
-                            {parentMsg.role === 'user' ? 'You' : 'Orbit AI'}
+                            {parentMsg.role === 'user' ? 'You' : 'Creator X'}
                           </span>
                           <span className="text-xs text-slate-600 truncate block mt-0.5">
                             {parentText}
@@ -1156,7 +1156,7 @@ export const HomeChatScreen: React.FC = () => {
                       Generating your image...
                     </span>
                     <span className="text-[11px] text-slate-500 font-sans block mt-0.5">
-                      Please wait while Orbit AI creates your image.
+                      Please wait while Creator X creates your image.
                     </span>
                   </div>
                 </div>
@@ -1357,7 +1357,7 @@ export const HomeChatScreen: React.FC = () => {
         <View className="px-4 py-2.5 bg-slate-100 border-t border-slate-200 flex flex-row items-center justify-between animate-fade-in select-none">
           <View className="border-l-4 border-blue-500 pl-2.5 text-left flex-1 max-w-[85%]">
             <Text className="text-[10px] font-black text-blue-600 block uppercase tracking-wider">
-              {replyingToMessage.role === 'user' ? 'Replying to you' : 'Replying to Orbit AI'}
+              {replyingToMessage.role === 'user' ? 'Replying to you' : 'Replying to Creator X'}
             </Text>
             <Text className="text-xs text-slate-600 truncate block mt-0.5 font-sans font-medium">
               {replyingToMessage.message}
@@ -1488,7 +1488,7 @@ export const HomeChatScreen: React.FC = () => {
               </Text>
 
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
-                We may update these terms. Continued use means you accept changes. Contact support@orbitai.com for help.
+                We may update these terms. Continued use means you accept changes. Contact support@creatorx.app for help.
               </Text>
             </View>
             <TouchableOpacity 
@@ -1517,7 +1517,7 @@ export const HomeChatScreen: React.FC = () => {
               </Text>
 
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
-                Questions? Email us at support@orbitai.com. By using the app, you agree to this policy.
+                Questions? Email us at support@creatorx.app. By using the app, you agree to this policy.
               </Text>
             </View>
             <TouchableOpacity 
@@ -1538,7 +1538,7 @@ export const HomeChatScreen: React.FC = () => {
               <Text className="text-2xl font-black text-slate-900 tracking-tight block text-left">About</Text>
               
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
-                Orbit AI is a smart assistant for daily tasks, quick answers, and creative help. Built to be fast, private, and always improving.
+                Creator X is a smart assistant for daily tasks, quick answers, and creative help. Built to be fast, private, and always improving.
               </Text>
 
               <View className="mt-[24px]">
@@ -1565,11 +1565,11 @@ export const HomeChatScreen: React.FC = () => {
               <Text className="text-2xl font-black text-slate-900 tracking-tight block text-left">Refund Policy</Text>
               
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
-                <span className="font-bold text-slate-900">7-Day Refund Window:</span> We offer a full refund for Orbit Pro subscription cancellations made within 7 days of the initial purchase or billing date.
+                <span className="font-bold text-slate-900">7-Day Refund Window:</span> We offer a full refund for Creator X Pro subscription cancellations made within 7 days of the initial purchase or billing date.
               </Text>
 
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
-                <span className="font-bold text-slate-900">Outside 7-Day Window:</span> Any cancellation requested after the 7-day period is not eligible for a refund. However, you will continue to have full access to Orbit Pro features until the end of your current billing cycle.
+                <span className="font-bold text-slate-900">Outside 7-Day Window:</span> Any cancellation requested after the 7-day period is not eligible for a refund. However, you will continue to have full access to Creator X Pro features until the end of your current billing cycle.
               </Text>
 
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
@@ -1594,7 +1594,7 @@ export const HomeChatScreen: React.FC = () => {
               <Text className="text-2xl font-black text-slate-900 tracking-tight block text-left">Cancellation Policy</Text>
               
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
-                <span className="font-bold text-slate-900">Easy Cancellations:</span> You can cancel your Orbit Pro subscription at any time directly through the Payment / Billing tab in the navigation menu.
+                <span className="font-bold text-slate-900">Easy Cancellations:</span> You can cancel your Creator X Pro subscription at any time directly through the Payment / Billing tab in the navigation menu.
               </Text>
 
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
@@ -1627,7 +1627,7 @@ export const HomeChatScreen: React.FC = () => {
               </Text>
 
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
-                <span className="font-bold text-slate-900">Email Support:</span> Drop us an email at <span className="font-bold text-blue-600">support@orbitai.com</span> for billing queries, technical support, or general enquiries. We typically respond within 24 hours.
+                <span className="font-bold text-slate-900">Email Support:</span> Drop us an email at <span className="font-bold text-blue-600">support@creatorx.app</span> for billing queries, technical support, or general enquiries. We typically respond within 24 hours.
               </Text>
 
               <Text className="text-[12px] text-slate-700 leading-relaxed block text-left font-sans font-medium">
@@ -1651,22 +1651,22 @@ export const HomeChatScreen: React.FC = () => {
         let message = "";
         if (limitModalType === 'chat') {
           title = "Daily Free Limit Reached";
-          message = "You have used all 20 free AI messages for today. Upgrade to Orbit Pro for unlimited AI chat, unlimited uploads, AI Side Hustle Generator, and Agent access. You may continue using your free messages again after 24 hours if you choose not to upgrade.";
+          message = "You have used all 20 free AI messages for today. Upgrade to Creator X Pro for unlimited AI chat, unlimited uploads, AI Side Hustle Generator, and Agent access. You may continue using your free messages again after 24 hours if you choose not to upgrade.";
         } else if (limitModalType === 'image') {
           title = "Image Limit Reached";
-          message = "You have used your 2 free image generations for today. Upgrade to Orbit Pro for unlimited image generation. You may try again after 24 hours.";
+          message = "You have used your 2 free image generations for today. Upgrade to Creator X Pro for unlimited image generation. You may try again after 24 hours.";
         } else if (limitModalType === 'file') {
           title = "File Upload Limit Reached";
-          message = "You have used your free file uploads for today. Upgrade to Orbit Pro for unlimited file uploads. You may try again after 24 hours.";
+          message = "You have used your free file uploads for today. Upgrade to Creator X Pro for unlimited file uploads. You may try again after 24 hours.";
         } else if (limitModalType === 'camera') {
           title = "Upload Limit Reached";
-          message = "You have used your free camera/photo uploads for today. Upgrade to Orbit Pro for unlimited uploads. You may try again after 24 hours.";
+          message = "You have used your free camera/photo uploads for today. Upgrade to Creator X Pro for unlimited uploads. You may try again after 24 hours.";
         } else if (limitModalType === 'premium') {
-          title = "Orbit Pro Required";
-          message = "Upgrade to Orbit Pro to unlock premium business tools, referral earnings, and unlimited AI access.";
+          title = "Creator X Pro Required";
+          message = "Upgrade to Creator X Pro to unlock premium business tools, referral earnings, and unlimited AI access.";
         } else if (limitModalType === 'guest') {
-          title = "Create your free Orbit AI account";
-          message = "You're enjoying Orbit AI.\n\nCreate a free account to continue chatting, save conversations, unlock more features, and upgrade to Pro whenever you're ready.";
+          title = "Create your free Creator X account";
+          message = "You're enjoying Creator X.\n\nCreate a free account to continue chatting, save conversations, unlock more features, and upgrade to Pro whenever you're ready.";
         }
 
         const isGuestModal = limitModalType === 'guest';
@@ -1861,7 +1861,7 @@ export const HomeChatScreen: React.FC = () => {
                   Create AI Image
                 </Text>
                 <Text className="text-xs text-slate-500 font-sans block mt-0.5">
-                  Describe the image you want Orbit AI to generate.
+                  Describe the image you want Creator X to generate.
                 </Text>
               </View>
               <TouchableOpacity 

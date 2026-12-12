@@ -1,0 +1,397 @@
+-- ====================================================
+-- CREATOR X ADDITIVE SCHEMA MIGRATION & RLS HARDENING
+-- Safe & Idempotent: Preserves all existing tables and records.
+-- Run this in your Supabase SQL Editor to enable & secure cloud persistence for Creator X.
+-- ====================================================
+
+-- 1. CREATOR VIDEOS TABLE
+CREATE TABLE IF NOT EXISTS public.creator_videos (
+    id TEXT PRIMARY KEY,
+    creator_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    creator_username TEXT NOT NULL,
+    creator_name TEXT NOT NULL,
+    creator_avatar TEXT,
+    video_url TEXT NOT NULL,
+    thumbnail_url TEXT,
+    caption TEXT DEFAULT '',
+    hashtags TEXT[] DEFAULT '{}',
+    category TEXT DEFAULT 'general',
+    arena_category TEXT,
+    competition_id TEXT,
+    visibility TEXT DEFAULT 'public',
+    sound_id TEXT,
+    sound_title TEXT,
+    sound_artist TEXT,
+    likes_count INT DEFAULT 0,
+    comments_count INT DEFAULT 0,
+    shares_count INT DEFAULT 0,
+    views_count INT DEFAULT 0,
+    duration_seconds INT DEFAULT 0,
+    aspect_ratio TEXT DEFAULT '9:16',
+    is_sample BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS visibility TEXT DEFAULT 'public';
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS sound_id TEXT;
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS sound_title TEXT;
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS sound_artist TEXT;
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS sound_cover_url TEXT;
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS sound_audio_url TEXT;
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS sound_trim_start INT DEFAULT 0;
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS original_audio_volume INT DEFAULT 100;
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS music_volume INT DEFAULT 75;
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS editor_baked_audio BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS media_type TEXT DEFAULT 'video';
+ALTER TABLE public.creator_videos ADD COLUMN IF NOT EXISTS allow_comments BOOLEAN DEFAULT TRUE;
+
+-- 1B. CREATOR MUSIC CATALOGUE & MODERATION SUBMISSIONS TABLE
+CREATE TABLE IF NOT EXISTS public.creator_music (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    genre TEXT NOT NULL DEFAULT 'general',
+    description TEXT DEFAULT '',
+    duration_seconds INT NOT NULL DEFAULT 30,
+    audio_url TEXT NOT NULL,
+    cover_url TEXT,
+    mime_type TEXT,
+    file_size_bytes BIGINT,
+    source_type TEXT NOT NULL DEFAULT 'admin_catalogue', -- 'admin_catalogue' | 'creator_submission' | 'original_audio'
+    status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'approved' | 'unpublished' | 'rejected'
+    is_recommended BOOLEAN DEFAULT FALSE,
+    usage_count INT DEFAULT 0,
+    submitted_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    uploader_email TEXT,
+    rights_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+    rights_confirmed_at TIMESTAMPTZ,
+    moderation_note TEXT,
+    reviewed_by TEXT,
+    reviewed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_creator_music_status ON public.creator_music(status);
+CREATE INDEX IF NOT EXISTS idx_creator_music_genre ON public.creator_music(genre);
+CREATE INDEX IF NOT EXISTS idx_creator_music_usage ON public.creator_music(usage_count DESC);
+CREATE INDEX IF NOT EXISTS idx_creator_music_created ON public.creator_music(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_creator_music_submitted_by ON public.creator_music(submitted_by);
+
+-- 2. VIDEO COMMENTS TABLE
+CREATE TABLE IF NOT EXISTS public.video_comments (
+    id TEXT PRIMARY KEY,
+    video_id TEXT NOT NULL REFERENCES public.creator_videos(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    user_name TEXT NOT NULL,
+    user_avatar TEXT,
+    comment_text TEXT NOT NULL,
+    likes_count INT DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3. VIDEO LIKES TABLE (Prevents duplicate likes)
+CREATE TABLE IF NOT EXISTS public.video_likes (
+    id TEXT PRIMARY KEY,
+    video_id TEXT NOT NULL REFERENCES public.creator_videos(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(video_id, user_id)
+);
+
+-- 4. CREATOR FOLLOWS TABLE
+CREATE TABLE IF NOT EXISTS public.creator_follows (
+    id TEXT PRIMARY KEY,
+    follower_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    creator_id TEXT NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(follower_id, creator_id)
+);
+
+-- 5. ARENA COMPETITIONS TABLE
+CREATE TABLE IF NOT EXISTS public.arena_competitions (
+    id TEXT PRIMARY KEY,
+    slug TEXT UNIQUE NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT,
+    category TEXT NOT NULL,
+    status TEXT DEFAULT 'live',
+    description TEXT,
+    cover_image TEXT,
+    start_date TIMESTAMPTZ DEFAULT NOW(),
+    end_date TIMESTAMPTZ,
+    eligibility TEXT,
+    rules JSONB DEFAULT '[]'::jsonb,
+    judging_criteria JSONB DEFAULT '[]'::jsonb,
+    prize_pool TEXT,
+    prize_details JSONB DEFAULT '[]'::jsonb,
+    entry_instructions JSONB DEFAULT '[]'::jsonb,
+    entries_count INT DEFAULT 0,
+    total_votes INT DEFAULT 0,
+    winners JSONB DEFAULT '[]'::jsonb,
+    creator_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    is_sample BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.arena_competitions ADD COLUMN IF NOT EXISTS creator_id UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+
+-- 6. COMPETITION ENTRIES TABLE
+CREATE TABLE IF NOT EXISTS public.competition_entries (
+    id TEXT PRIMARY KEY,
+    competition_id TEXT NOT NULL REFERENCES public.arena_competitions(id) ON DELETE CASCADE,
+    video_id TEXT REFERENCES public.creator_videos(id) ON DELETE CASCADE,
+    creator_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    creator_username TEXT NOT NULL,
+    creator_name TEXT NOT NULL,
+    creator_avatar TEXT,
+    video_url TEXT NOT NULL,
+    thumbnail_url TEXT,
+    title TEXT NOT NULL,
+    caption TEXT DEFAULT '',
+    votes_count INT DEFAULT 0,
+    status TEXT DEFAULT 'approved',
+    submitted_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 7. COMPETITION VOTES TABLE (Enforces 1 vote per user per competition)
+CREATE TABLE IF NOT EXISTS public.competition_votes (
+    id TEXT PRIMARY KEY,
+    competition_id TEXT NOT NULL REFERENCES public.arena_competitions(id) ON DELETE CASCADE,
+    entry_id TEXT NOT NULL REFERENCES public.competition_entries(id) ON DELETE CASCADE,
+    voter_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+    user_id TEXT,
+    vote_type TEXT DEFAULT 'up',
+    voter_ip TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(competition_id, voter_id)
+);
+
+ALTER TABLE public.competition_votes ADD COLUMN IF NOT EXISTS user_id TEXT;
+ALTER TABLE public.competition_votes ADD COLUMN IF NOT EXISTS vote_type TEXT DEFAULT 'up';
+
+-- 8. CONTENT REPORTS TABLE
+CREATE TABLE IF NOT EXISTS public.content_reports (
+    id TEXT PRIMARY KEY,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    target_title TEXT,
+    target_creator_handle TEXT,
+    reason TEXT NOT NULL,
+    details TEXT,
+    reporter_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    status TEXT DEFAULT 'pending',
+    reported_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 9. USER BLOCKS TABLE
+CREATE TABLE IF NOT EXISTS public.blocked_users (
+    id TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    blocked_user_id TEXT NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(user_id, blocked_user_id)
+);
+
+-- ====================================================
+-- ROW LEVEL SECURITY (RLS) HARDENING
+-- ====================================================
+ALTER TABLE public.creator_videos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.video_comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.video_likes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.creator_follows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.arena_competitions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.competition_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.competition_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.content_reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.blocked_users ENABLE ROW LEVEL SECURITY;
+
+-- creator_videos policies
+DROP POLICY IF EXISTS "Public videos are viewable by everyone" ON public.creator_videos;
+CREATE POLICY "Public videos are viewable by everyone" ON public.creator_videos
+  FOR SELECT USING (
+    COALESCE(visibility, 'public') = 'public'
+    OR auth.uid() = creator_id
+    OR (
+      visibility = 'followers'
+      AND auth.uid() IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM public.creator_follows cf
+        WHERE cf.follower_id = auth.uid()
+          AND cf.creator_id = creator_videos.creator_id::text
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "Users can insert own videos" ON public.creator_videos;
+CREATE POLICY "Users can insert own videos" ON public.creator_videos
+  FOR INSERT WITH CHECK (auth.uid() IS NOT NULL AND auth.uid() = creator_id);
+
+DROP POLICY IF EXISTS "Users can update own videos" ON public.creator_videos;
+CREATE POLICY "Users can update own videos" ON public.creator_videos
+  FOR UPDATE USING (auth.uid() = creator_id) WITH CHECK (auth.uid() = creator_id);
+
+DROP POLICY IF EXISTS "Users can delete own videos" ON public.creator_videos;
+CREATE POLICY "Users can delete own videos" ON public.creator_videos
+  FOR DELETE USING (auth.uid() = creator_id);
+
+-- video_comments policies
+DROP POLICY IF EXISTS "Comments on accessible videos are readable" ON public.video_comments;
+CREATE POLICY "Comments on accessible videos are readable" ON public.video_comments
+  FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Authenticated users can add own comments" ON public.video_comments;
+CREATE POLICY "Authenticated users can add own comments" ON public.video_comments
+  FOR INSERT WITH CHECK (auth.uid() IS NOT NULL AND auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can delete own comments" ON public.video_comments;
+CREATE POLICY "Users can delete own comments" ON public.video_comments
+  FOR DELETE USING (auth.uid() = user_id);
+
+-- video_likes policies
+DROP POLICY IF EXISTS "Likes are readable" ON public.video_likes;
+CREATE POLICY "Likes are readable" ON public.video_likes
+  FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Users can manage own likes" ON public.video_likes;
+CREATE POLICY "Users can manage own likes" ON public.video_likes
+  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- creator_follows policies
+DROP POLICY IF EXISTS "Follows are readable" ON public.creator_follows;
+CREATE POLICY "Follows are readable" ON public.creator_follows
+  FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Users can manage own follows" ON public.creator_follows;
+CREATE POLICY "Users can manage own follows" ON public.creator_follows
+  FOR ALL USING (auth.uid() = follower_id) WITH CHECK (auth.uid() = follower_id);
+
+-- arena_competitions policies
+DROP POLICY IF EXISTS "Arena competitions are publicly readable" ON public.arena_competitions;
+CREATE POLICY "Arena competitions are publicly readable" ON public.arena_competitions
+  FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Authenticated users can create competitions" ON public.arena_competitions;
+CREATE POLICY "Authenticated users can create competitions" ON public.arena_competitions
+  FOR INSERT WITH CHECK (auth.uid() IS NOT NULL AND auth.uid() = creator_id);
+
+DROP POLICY IF EXISTS "Owners can update competitions" ON public.arena_competitions;
+CREATE POLICY "Owners can update competitions" ON public.arena_competitions
+  FOR UPDATE USING (auth.uid() = creator_id) WITH CHECK (auth.uid() = creator_id);
+
+-- competition_entries policies
+DROP POLICY IF EXISTS "Approved arena entries are readable" ON public.competition_entries;
+CREATE POLICY "Approved arena entries are readable" ON public.competition_entries
+  FOR SELECT USING (status = 'approved' OR auth.uid() = creator_id);
+
+DROP POLICY IF EXISTS "Users can submit own competition entries" ON public.competition_entries;
+CREATE POLICY "Users can submit own competition entries" ON public.competition_entries
+  FOR INSERT WITH CHECK (auth.uid() IS NOT NULL AND auth.uid() = creator_id);
+
+DROP POLICY IF EXISTS "Owners can update own competition entries" ON public.competition_entries;
+CREATE POLICY "Owners can update own competition entries" ON public.competition_entries
+  FOR UPDATE USING (auth.uid() = creator_id) WITH CHECK (auth.uid() = creator_id);
+
+-- competition_votes policies (users manage only their own votes)
+DROP POLICY IF EXISTS "Users can view own votes" ON public.competition_votes;
+CREATE POLICY "Users can view own votes" ON public.competition_votes
+  FOR SELECT USING (auth.uid() = voter_id OR (auth.uid() IS NOT NULL AND auth.uid()::text = user_id));
+
+DROP POLICY IF EXISTS "Users can cast own vote" ON public.competition_votes;
+CREATE POLICY "Users can cast own vote" ON public.competition_votes
+  FOR INSERT WITH CHECK (
+    auth.uid() IS NOT NULL AND (auth.uid() = voter_id OR auth.uid()::text = user_id)
+  );
+
+-- content_reports policies (reporters can submit, only reporter or service_role can read)
+DROP POLICY IF EXISTS "Users can submit content reports" ON public.content_reports;
+CREATE POLICY "Users can submit content reports" ON public.content_reports
+  FOR INSERT WITH CHECK (reporter_id IS NULL OR auth.uid() = reporter_id);
+
+DROP POLICY IF EXISTS "Users can view own submitted reports" ON public.content_reports;
+CREATE POLICY "Users can view own submitted reports" ON public.content_reports
+  FOR SELECT USING (auth.uid() IS NOT NULL AND auth.uid() = reporter_id);
+
+-- blocked_users policies (strictly private to user)
+DROP POLICY IF EXISTS "Users manage own blocked accounts" ON public.blocked_users;
+CREATE POLICY "Users manage own blocked accounts" ON public.blocked_users
+  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+ALTER TABLE public.creator_music ENABLE ROW LEVEL SECURITY;
+
+-- creator_music policies
+-- Public can read ONLY approved tracks; authenticated creators can also read their own pending/rejected submissions
+DROP POLICY IF EXISTS "Approved music is publicly readable" ON public.creator_music;
+CREATE POLICY "Approved music is publicly readable" ON public.creator_music
+  FOR SELECT USING (status = 'approved' OR (auth.uid() IS NOT NULL AND auth.uid() = submitted_by));
+
+-- Authenticated creators can ONLY insert pending submissions with explicit rights confirmation
+DROP POLICY IF EXISTS "Creators submit pending music with rights" ON public.creator_music;
+CREATE POLICY "Creators submit pending music with rights" ON public.creator_music
+  FOR INSERT WITH CHECK (
+    auth.uid() IS NOT NULL
+    AND auth.uid() = submitted_by
+    AND source_type = 'creator_submission'
+    AND status = 'pending'
+    AND rights_confirmed = true
+  );
+
+-- ====================================================
+-- LEAST-PRIVILEGE GRANTS
+-- ====================================================
+REVOKE ALL ON TABLE public.content_reports FROM anon;
+REVOKE ALL ON TABLE public.blocked_users FROM anon;
+GRANT SELECT ON TABLE public.creator_videos, public.video_comments, public.video_likes, public.creator_follows, public.arena_competitions, public.competition_entries, public.creator_music TO anon;
+GRANT INSERT ON TABLE public.content_reports TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.creator_videos, public.video_comments, public.video_likes, public.creator_follows, public.arena_competitions, public.competition_entries, public.competition_votes, public.blocked_users TO authenticated;
+GRANT SELECT, INSERT ON TABLE public.creator_music TO authenticated;
+GRANT SELECT ON TABLE public.content_reports TO authenticated;
+GRANT ALL ON TABLE public.creator_videos, public.video_comments, public.video_likes, public.creator_follows, public.arena_competitions, public.competition_entries, public.competition_votes, public.content_reports, public.blocked_users, public.creator_music TO service_role;
+
+-- ====================================================
+-- STORAGE BUCKET POLICIES (Creator Videos, Avatars & Music)
+-- ====================================================
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('creator-videos', 'creator-videos', true)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('creator-avatars', 'creator-avatars', true)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'creator-music',
+  'creator-music',
+  true,
+  26214400,
+  ARRAY[
+    'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/wave',
+    'audio/ogg', 'audio/mp4', 'audio/m4a', 'audio/x-m4a', 'audio/aac',
+    'image/jpeg', 'image/jpg', 'image/png', 'image/webp'
+  ]
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+DROP POLICY IF EXISTS "Creator media publicly readable" ON storage.objects;
+CREATE POLICY "Creator media publicly readable" ON storage.objects
+  FOR SELECT USING (bucket_id IN ('creator-videos', 'creator-avatars', 'creator-music'));
+
+DROP POLICY IF EXISTS "Users upload own creator media" ON storage.objects;
+CREATE POLICY "Users upload own creator media" ON storage.objects
+  FOR INSERT WITH CHECK (
+    bucket_id IN ('creator-videos', 'creator-avatars', 'creator-music')
+    AND auth.role() = 'authenticated'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "Users delete own creator media" ON storage.objects;
+CREATE POLICY "Users delete own creator media" ON storage.objects
+  FOR DELETE USING (
+    bucket_id IN ('creator-videos', 'creator-avatars', 'creator-music')
+    AND auth.role() = 'authenticated'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );

@@ -10,7 +10,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ id }) => {
   const { mobileScreen, setMobileScreen } = useAppState();
 
   const tabs = [
-    { id: 'chat', label: 'Orbit AI', Icon: Bot },
+    { id: 'chat', label: 'Creator X', Icon: Bot },
     { id: 'task-mode', label: 'Tasks', Icon: CheckSquare },
     { id: 'business-mode', label: 'Business', Icon: Building2 },
     { id: 'market', label: 'Market', Icon: ShoppingBag },

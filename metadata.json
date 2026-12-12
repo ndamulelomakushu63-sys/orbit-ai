@@ -1,6 +1,6 @@
 {
-  "name": "Orbit AI",
-  "description": "A smart mobile-first AI companion and productivity platform featuring real-time AI assistance, Task Mode, Business Mode, Orbit Marketplace, and Opportunities.",
-  "requestFramePermissions": ["camera", "geolocation"],
+  "name": "Creator X",
+  "description": "Creator X is a modern social entertainment platform featuring an immersive short-video feed, sound discovery, creator channels, and verified Arena talent tournaments.",
+  "requestFramePermissions": ["camera", "microphone", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -151,7 +151,7 @@ exports.askGroq = functions.https.onRequest((req, res) => {
       // 4. Clean conversation formats to match API structure
       const messages = [{
         role: "system",
-        content: "You are Orbit AI, an intelligent, modern and premium virtual assistant. Help users clarify their thoughts, code, drafts, and planning. Keep output clean."
+        content: "You are Creator X, an intelligent, modern and premium virtual assistant. Help users clarify their thoughts, code, drafts, and planning. Keep output clean."
       }];
 
       if (history && Array.isArray(history)) {
@@ -402,14 +402,14 @@ export default function ChatScreen() {
       {isLoading && (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="small" color="#0080FF" />
-          <Text style={styles.loadingText}>Orbit AI is searching answers...</Text>
+          <Text style={styles.loadingText}>Creator X is searching answers...</Text>
         </View>
       )}
 
       <View style={styles.inputContainer}>
         <TextInput
           style={styles.input}
-          placeholder="Ask Orbit AI anything..."
+          placeholder="Ask Creator X anything..."
           value={inputText}
           onChangeText={setInputText}
           multiline
@@ -495,7 +495,7 @@ export default function AgentDashboardScreen() {
 
   const copyToClipboard = () => {
     if (!profile || !profile.referralCode) return;
-    const refLink = \`https://orbitai.vercel.app/?ref=\${profile.referralCode}\`;
+    const refLink = \`https://creatorx.app/?ref=\${profile.referralCode}\`;
     Clipboard.setString(refLink);
     setIsCopied(true);
     setTimeout(() => setIsCopied(false), 2000);
@@ -528,7 +528,7 @@ export default function AgentDashboardScreen() {
             <Text style={styles.sectionLabel}>Your Referral Link</Text>
             <TouchableOpacity style={styles.copyBox} onPress={copyToClipboard}>
               <Text numberOfLines={1} style={styles.linkText}>
-                https://orbitai.vercel.app/?ref={profile.referralCode}
+                https://creatorx.app/?ref={profile.referralCode}
               </Text>
               <Ionicons name={isCopied ? "checkmark-circle" : "copy"} size={18} color="#0080FF" />
             </TouchableOpacity>
@@ -546,7 +546,7 @@ export default function AgentDashboardScreen() {
       ) : (
         <View style={styles.welcomeCard}>
           <Ionicons name="ribbon-outline" size={60} color="#0080FF" style={{ textAlign: 'center' }} />
-          <Text style={styles.pitchHeader}>Become an Orbit AI Agent</Text>
+          <Text style={styles.pitchHeader}>Become an Creator X Agent</Text>
           <Text style={styles.pitchDesc}>
             Earn R10.00 real money for every single referral who signs up and purchases a Pro subscription using your personal agent referral link.
           </Text>
@@ -616,12 +616,12 @@ export default function SubscriptionScreen() {
     const payfastUrl = "https://www.payfast.co.za/eng/process" + 
       "?merchant_id=" + merchantId +
       "&merchant_key=" + merchantKey +
-      "&return_url=" + encodeURIComponent("https://orbitai.co.za/payment-success") +
-      "&cancel_url=" + encodeURIComponent("https://orbitai.co.za/payment-failed") +
+      "&return_url=" + encodeURIComponent("https://creatorx.app/payment-success") +
+      "&cancel_url=" + encodeURIComponent("https://creatorx.app/payment-failed") +
       "&notify_url=" + encodeURIComponent("https://us-central1-orbit-ai-12345.cloudfunctions.net/payfastWebhook") +
       "&custom_str1=" + user.uid + 
       "&amount=" + price +
-      "&item_name=" + encodeURIComponent("Orbit AI " + type + " Subscription") +
+      "&item_name=" + encodeURIComponent("Creator X " + type + " Subscription") +
       "&m_payment_id=" + "SUB-" + Date.now() +
       "&subscription_type=1" + // Recurring billing
       "&billing_cycle=0" + 
@@ -636,7 +636,7 @@ export default function SubscriptionScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ padding: 20 }}>
-      <Text style={styles.mainTitle}>Upgrade to Pro with Orbit AI</Text>
+      <Text style={styles.mainTitle}>Upgrade to Pro with Creator X</Text>
       
       {/* Plan list Cards */}
       <View style={styles.planCard}>
@@ -703,9 +703,9 @@ const styles = StyleSheet.create({
   {
     path: "app/README.md",
     category: "Payment & Build",
-    code: `# Orbit AI - Core Production Deployment Manual
+    code: `# Creator X - Core Production Deployment Manual
 
-This guide outlines launching Orbit AI Version 1 to Google Play Store and Apple App Store, and integrating Firebase and PayFast.
+This guide outlines launching Creator X Version 1 to Google Play Store and Apple App Store, and integrating Firebase and PayFast.
 
 ## 1. Local Dev Installation
 Make sure you have node v18+ and install dependencies:

@@ -46,7 +46,7 @@ export const ContactScreen: React.FC<ContactScreenProps> = ({ onBack }) => {
             <button
               onClick={onBack}
               className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-              aria-label="Back to Orbit AI"
+              aria-label="Back to Creator X"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -71,7 +71,7 @@ export const ContactScreen: React.FC<ContactScreenProps> = ({ onBack }) => {
               We're Here to Help You Succeed
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Have questions about Orbit Pro subscriptions, Task Mode CV generation, business listing verification, or technical assistance? Get in touch with our support desk below.
+              Have questions about Creator X Pro subscriptions, Task Mode CV generation, business listing verification, or technical assistance? Get in touch with our support desk below.
             </p>
           </section>
 
@@ -165,7 +165,7 @@ export const ContactScreen: React.FC<ContactScreenProps> = ({ onBack }) => {
                     <option value="Pro Billing &amp; Refunds">Pro Billing, Invoices &amp; 7-Day Refund</option>
                     <option value="Task Mode Assistance">Task Mode / CV Builder Assistance</option>
                     <option value="Business Mode Verification">Business Mode &amp; Local Listing</option>
-                    <option value="AdSense / Privacy">AdSense, POPIA &amp; Privacy Inquiry</option>
+                    <option value="Privacy / Compliance">POPIA &amp; Privacy Inquiry</option>
                     <option value="Partnerships">Developer &amp; Commercial Partnerships</option>
                   </select>
                 </div>
@@ -195,7 +195,7 @@ export const ContactScreen: React.FC<ContactScreenProps> = ({ onBack }) => {
 
           {/* Footer Info */}
           <footer className="text-xs text-slate-400 pt-4 border-t border-slate-100 space-y-1">
-            <p>&copy; 2026 Orbit AI. Built for South African productivity &amp; innovation.</p>
+            <p>&copy; 2026 Creator X. Built for South African productivity &amp; innovation.</p>
             <p>Designed and founded by Ndamulelo Makushu Glen.</p>
           </footer>
         </main>

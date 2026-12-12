@@ -2,7 +2,6 @@ import React from 'react';
 import { ArrowLeft, Clock, Calendar, User, Tag, Share2, CheckCircle, AlertTriangle, BookOpen } from 'lucide-react';
 import { GuideArticle } from '../data/guidesData';
 import { useAppState } from '../services/state';
-import { GoogleAdSenseUnit } from '../components/GoogleAdSenseUnit';
 
 interface GuideDetailScreenProps {
   guide: GuideArticle;
@@ -172,12 +171,6 @@ export const GuideDetailScreen: React.FC<GuideDetailScreenProps> = ({ guide, onB
             </section>
           ))}
 
-          {/* POLICY-COMPLIANT GOOGLE ADSENSE EDITORIAL AD SLOT */}
-          {/* Strictly placed inside substantive, verified publisher content with generous spacing */}
-          <div className="py-2">
-            <GoogleAdSenseUnit hasContentReady={true} />
-          </div>
-
           {/* Article Body - Remaining Sections */}
           {guide.sections.slice(2).map((section, idx) => (
             <section key={idx + 2} className="space-y-4">
@@ -249,7 +242,7 @@ export const GuideDetailScreen: React.FC<GuideDetailScreenProps> = ({ guide, onB
           {/* Author Footer */}
           <footer className="pt-6 border-t border-slate-200 space-y-3">
             <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Published by Orbit AI Editorial</span>
+              <span>Published by Creator X Editorial</span>
               <button
                 onClick={onBack || (() => setMobileScreen('resources'))}
                 className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
@@ -258,7 +251,7 @@ export const GuideDetailScreen: React.FC<GuideDetailScreenProps> = ({ guide, onB
               </button>
             </div>
             <p className="text-[11px] text-slate-400 leading-normal">
-              &copy; 2026 Orbit AI. Content published under Orbit Educational License. Unauthorized automated scraping or redistribution prohibited.
+              &copy; 2026 Creator X. Content published under Creator X Educational License. Unauthorized automated scraping or redistribution prohibited.
             </p>
           </footer>
 

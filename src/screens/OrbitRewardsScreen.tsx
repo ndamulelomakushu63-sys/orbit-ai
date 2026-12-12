@@ -77,7 +77,7 @@ export const OrbitRewardsScreen: React.FC = () => {
           return;
         }
 
-        // 1. Fetch Orbit Rewards record
+        // 1. Fetch Creator X Rewards record
         const orbitRecord = await dbFetchOrbitRewardRecord(currentUser.uid);
         if (orbitRecord && isMounted) {
           setDbUnlocked(orbitRecord.unlocked);
@@ -208,7 +208,7 @@ export const OrbitRewardsScreen: React.FC = () => {
     setQuizError(null);
   };
 
-  // Redeem Credits for Orbit Pro
+  // Redeem Credits for Creator X Pro
   const handleRedeemPro = async () => {
     if (!currentUser) return;
 
@@ -268,7 +268,7 @@ export const OrbitRewardsScreen: React.FC = () => {
             <span>Back to Chat</span>
           </button>
 
-          <span className="text-sm font-bold text-slate-900 tracking-tight">Orbit Rewards &amp; Showdown</span>
+          <span className="text-sm font-bold text-slate-900 tracking-tight">Creator X Rewards &amp; Showdown</span>
 
           <button
             onClick={() => setMobileScreen('resources')}
@@ -293,10 +293,10 @@ export const OrbitRewardsScreen: React.FC = () => {
               <span>Skill-Based Educational Rewards</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              Orbit Rewards &amp; Showdown Quizzes
+              Creator X Rewards &amp; Showdown Quizzes
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Earn legitimate, non-monetary <strong>Orbit Credits</strong> by demonstrating mastery of prompt engineering, POPIA compliance, and AI productivity tools. Qualified members can redeem their earned credits directly for Orbit Pro subscriptions without paying cash.
+              Earn legitimate, non-monetary <strong>Creator X Credits</strong> by demonstrating mastery of prompt engineering, POPIA compliance, and AI productivity tools. Qualified members can redeem their earned credits directly for Creator X Pro subscriptions without paying cash.
             </p>
           </section>
 
@@ -325,7 +325,7 @@ export const OrbitRewardsScreen: React.FC = () => {
                 <div>
                   <strong className="text-slate-900 font-semibold">Server-Evaluated Showdown Quizzes:</strong>
                   <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                    Answer 5 randomized technical questions on prompt engineering, digital security, and business tools. Scores are audited on the server—an 80% passing grade (4/5) awards 20 Orbit Credits.
+                    Answer 5 randomized technical questions on prompt engineering, digital security, and business tools. Scores are audited on the server—an 80% passing grade (4/5) awards 20 Creator X Credits.
                   </p>
                 </div>
               </div>
@@ -335,7 +335,7 @@ export const OrbitRewardsScreen: React.FC = () => {
                 <div>
                   <strong className="text-slate-900 font-semibold">Pro Subscription Redemption:</strong>
                   <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                    Accumulate 100 Orbit Credits to redeem 1 Month of full Orbit Pro access. Credits are non-cash, non-transferable platform utility tokens.
+                    Accumulate 100 Creator X Credits to redeem 1 Month of full Creator X Pro access. Credits are non-cash, non-transferable platform utility tokens.
                   </p>
                 </div>
               </div>
@@ -361,7 +361,7 @@ export const OrbitRewardsScreen: React.FC = () => {
               <span>Policy Transparency Notice</span>
             </div>
             <p className="leading-relaxed">
-              <strong>Non-Incentivised Advertising:</strong> Orbit AI strictly complies with Google Publisher Policies. We do not award credits, money, or incentives for viewing or clicking ordinary display advertisements.
+              <strong>Non-Incentivised Advertising:</strong> Creator X strictly complies with Google Publisher Policies. We do not award credits, money, or incentives for viewing or clicking ordinary display advertisements.
             </p>
             <p className="leading-relaxed text-slate-500">
               Web-based ad-view rewards are currently disabled pending official Google Rewarded Ad SDK integration. All platform credits are earned exclusively through legitimate community referrals and educational quizzes.
@@ -409,7 +409,7 @@ export const OrbitRewardsScreen: React.FC = () => {
             {!currentUser ? (
               <div className="py-4 space-y-3">
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  You are currently exploring Orbit Rewards as a visitor. Please sign in or create an account to view your referral attribution link, enter Showdown Quizzes, and track your credit balance.
+                  You are currently exploring Creator X Rewards as a visitor. Please sign in or create an account to view your referral attribution link, enter Showdown Quizzes, and track your credit balance.
                 </p>
                 <div className="flex items-center gap-3 pt-1">
                   <button
@@ -443,7 +443,7 @@ export const OrbitRewardsScreen: React.FC = () => {
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block">Orbit Credits</span>
+                    <span className="text-slate-400 block">Creator X Credits</span>
                     <span className="font-bold text-slate-900 font-mono">
                       {userCredits} Credits
                     </span>
@@ -486,7 +486,7 @@ export const OrbitRewardsScreen: React.FC = () => {
                           <span>Showdown Quiz Arena</span>
                         </h3>
                         <p className="text-xs text-slate-500">
-                          Pass 5 questions (80% score) to earn 20 Orbit Credits.
+                          Pass 5 questions (80% score) to earn 20 Creator X Credits.
                         </p>
                       </div>
 
@@ -660,13 +660,13 @@ export const OrbitRewardsScreen: React.FC = () => {
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 block">Assistance</span>
             <h2 className="text-base font-bold text-slate-900">Need Help or Questions?</h2>
             <p>
-              For inquiries regarding referral qualification, quiz scoring, or Pro subscription redemption, please contact Orbit AI support at <strong className="text-slate-800 font-medium">ndamulelomakushu63@gmail.com</strong>.
+              For inquiries regarding referral qualification, quiz scoring, or Pro subscription redemption, please contact Creator X support at <strong className="text-slate-800 font-medium">ndamulelomakushu63@gmail.com</strong>.
             </p>
           </section>
 
           {/* Footer note */}
           <footer className="text-xs text-slate-400 pt-4 border-t border-slate-100 space-y-1">
-            <p>&copy; 2026 Orbit AI Rewards &amp; Showdown. Governed under Orbit AI Community Terms.</p>
+            <p>&copy; 2026 Creator X Rewards &amp; Showdown. Governed under Creator X Community Terms.</p>
             <p>Non-transferable utility credits. Not redeemable for cash or legal tender.</p>
           </footer>
 

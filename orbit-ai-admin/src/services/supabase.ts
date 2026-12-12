@@ -177,6 +177,7 @@ export async function dbUploadPhoto(file: File, filename: string): Promise<strin
         upsert: true
       });
       if (error) throw error;
+      if (!data) return null;
       const { data: publicUrlData } = bucket.getPublicUrl(filename);
       return publicUrlData?.publicUrl || null;
     } catch (e2) {

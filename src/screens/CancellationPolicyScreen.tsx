@@ -16,7 +16,7 @@ export const CancellationPolicyScreen: React.FC<CancellationPolicyScreenProps> =
             <button
               onClick={onBack}
               className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-              aria-label="Back to Orbit AI"
+              aria-label="Back to Creator X"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -38,10 +38,10 @@ export const CancellationPolicyScreen: React.FC<CancellationPolicyScreenProps> =
           <section className="space-y-3">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Subscription Policy</span>
             <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              Orbit Pro Cancellation Policy
+              Creator X Pro Cancellation Policy
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              We believe in complete transparency and customer control. You are never locked into long-term commitments, and you can cancel your Orbit Pro monthly or annual subscription at any time with immediate effect on future renewals.
+              We believe in complete transparency and customer control. You are never locked into long-term commitments, and you can cancel your Creator X Pro monthly or annual subscription at any time with immediate effect on future renewals.
             </p>
           </section>
 
@@ -52,13 +52,13 @@ export const CancellationPolicyScreen: React.FC<CancellationPolicyScreenProps> =
             <h3 className="text-base sm:text-lg font-bold text-slate-900">Key Cancellation Terms</h3>
             <ul className="space-y-3 text-xs sm:text-sm text-slate-600 list-disc pl-5 leading-relaxed">
               <li>
-                <strong>Cancel Anytime:</strong> You can cancel your active subscription at any moment directly through the Payment / Billing section of Orbit AI without having to call or fill out lengthy surveys.
+                <strong>Cancel Anytime:</strong> You can cancel your active subscription at any moment directly through the Payment / Billing section of Creator X without having to call or fill out lengthy surveys.
               </li>
               <li>
                 <strong>Immediate Stop on Auto-Renewal:</strong> Upon clicking cancel, auto-renewal is immediately deactivated in our billing system. Your bank card will never be billed again for future subscription periods.
               </li>
               <li>
-                <strong>Keep Access Until Expiry:</strong> If you cancel outside of the 7-day refund window, you continue to receive full, uninterrupted access to Orbit Pro features (unlimited messages, Task Mode, Side Hustle Generator, and Agent tools) until the end of your current paid monthly or annual billing period.
+                <strong>Keep Access Until Expiry:</strong> If you cancel outside of the 7-day refund window, you continue to receive full, uninterrupted access to Creator X Pro features (unlimited messages, Task Mode, Side Hustle Generator, and Agent tools) until the end of your current paid monthly or annual billing period.
               </li>
               <li>
                 <strong>Free Tier Transition &amp; Data Safety:</strong> When your paid period ends, your account smoothly transitions to the permanent Free Tier. We never delete your saved chat history, generated CVs, or business plans. You can re-upgrade anytime in the future.
@@ -82,7 +82,7 @@ export const CancellationPolicyScreen: React.FC<CancellationPolicyScreenProps> =
           <section className="space-y-3">
             <h3 className="text-base sm:text-lg font-bold text-slate-900">How to Cancel Your Subscription</h3>
             <ol className="list-decimal pl-5 space-y-2 text-xs sm:text-sm text-slate-600 leading-relaxed">
-              <li>Open the Orbit AI menu in the upper corner of the chat screen.</li>
+              <li>Open the Creator X menu in the upper corner of the chat screen.</li>
               <li>Select <strong>Payment / Billing</strong>.</li>
               <li>Under your active subscription card, tap <strong>Cancel Subscription</strong>.</li>
               <li>Confirm cancellation. Your status updates immediately to canceled with your expiry date displayed.</li>
@@ -94,7 +94,7 @@ export const CancellationPolicyScreen: React.FC<CancellationPolicyScreenProps> =
 
           {/* Footer Info */}
           <footer className="text-xs text-slate-400 pt-4 border-t border-slate-100 space-y-1">
-            <p>&copy; 2026 Orbit AI. Built for South African productivity &amp; innovation.</p>
+            <p>&copy; 2026 Creator X. Built for South African productivity &amp; innovation.</p>
             <p>Designed and founded by Ndamulelo Makushu Glen.</p>
           </footer>
         </main>

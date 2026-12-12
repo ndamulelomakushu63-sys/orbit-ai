@@ -1,21 +1,18 @@
 import React, { useEffect } from 'react';
-import { AppStateProvider } from './services/state';
-import { MarketProvider } from './services/marketState';
+import { CreatorXProvider } from './services/creatorxState';
 import { AppNavigator } from './navigation/AppNavigator';
 
 export default function App() {
   return (
-    <AppStateProvider>
-      <MarketProvider>
-        <AppContent />
-      </MarketProvider>
-    </AppStateProvider>
+    <CreatorXProvider>
+      <AppContent />
+    </CreatorXProvider>
   );
 }
 
 function AppContent() {
   useEffect(() => {
-    // Permanent fix for mobile keyboard viewport resize & whitespace bug on Android and iOS
+    // Mobile viewport height fix for Android & iOS mobile browsers
     const resetWindowScroll = () => {
       if (window.scrollY !== 0 || document.body.scrollTop !== 0 || document.documentElement.scrollTop !== 0) {
         window.scrollTo(0, 0);
@@ -75,7 +72,7 @@ function AppContent() {
 
   return (
     <div 
-      className="w-full bg-white text-slate-800 flex flex-col font-sans overflow-hidden"
+      className="w-full bg-white text-neutral-900 flex flex-col font-sans overflow-hidden"
       style={{ height: 'var(--app-height, 100vh)', minHeight: 'var(--app-height, 100vh)' }}
     >
       <AppNavigator />

@@ -1,10 +1,10 @@
-// Vercel Serverless Function for Orbit AI Chat
+// Vercel Serverless Function for Creator X AI Assistant
 import '../src/services/env-sanitizer.js';
 import { supabase } from '../src/services/supabase.js';
 import { fetchChatCompletion } from '../src/services/ai-helper.js';
 
 // Safe timeout wrapper that catches late-rejections to prevent unhandled promise rejections on Vercel
-function withTimeout<T>(promise: Promise<T> | any, ms: number = 3000): Promise<T> {
+function withTimeout<T = any>(promise: PromiseLike<T> | any, ms: number = 3000): Promise<any> {
   const nativePromise = Promise.resolve(promise);
   let timeoutId: any;
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -32,13 +32,44 @@ function withTimeout<T>(promise: Promise<T> | any, ms: number = 3000): Promise<T
   return raced;
 }
 
+async function isAuthorizedDebugAdmin(req: any): Promise<boolean> {
+  const configuredPasscode = process.env.ADMIN_PASSCODE?.trim();
+  const passcodeHeader = typeof req.headers?.["x-admin-passcode"] === "string"
+    ? req.headers["x-admin-passcode"].trim()
+    : "";
+  if (configuredPasscode && passcodeHeader && passcodeHeader === configuredPasscode) {
+    return true;
+  }
+  const authHeader = typeof req.headers?.authorization === "string" ? req.headers.authorization : "";
+  if (authHeader.startsWith("Bearer ")) {
+    const token = authHeader.substring(7).trim();
+    if (token.length > 20) {
+      try {
+        const { data: { user }, error } = await supabase.auth.getUser(token);
+        const email = user?.email?.trim().toLowerCase() || "";
+        if (!error && user && (
+          email === "ndamulelomakushu63@gmail.com" ||
+          email === "admin@creatorx.app" ||
+          email === "ndamulelo@creatorx.app"
+        )) {
+          return true;
+        }
+      } catch {
+        // ignore invalid token
+      }
+    }
+  }
+  return false;
+}
+
 async function handleDebugOpenAI(req: any, res: any) {
-  console.log("--- START DEBUG OPENAI ENDPOINT ---");
+  if (!(await isAuthorizedDebugAdmin(req))) {
+    return res.status(403).json({ error: "Access Denied. Administrator authorization required." });
+  }
+
   const results: any = {
     envCheck: {
       hasOpenaiKey: !!process.env.OPENAI_API_KEY,
-      openaiKeyLength: process.env.OPENAI_API_KEY ? process.env.OPENAI_API_KEY.length : 0,
-      openaiKeyPrefix: process.env.OPENAI_API_KEY ? process.env.OPENAI_API_KEY.substring(0, 10) : "none",
       hasSupabaseUrl: !!process.env.VITE_SUPABASE_URL,
       hasSupabaseAnonKey: !!process.env.VITE_SUPABASE_ANON_KEY,
     },
@@ -50,8 +81,7 @@ async function handleDebugOpenAI(req: any, res: any) {
   const openaiApiKey = process.env.OPENAI_API_KEY;
 
   if (!openaiApiKey) {
-    const msg = "CRITICAL: OPENAI_API_KEY is not defined in environment variables on Vercel.";
-    console.error(msg);
+    const msg = "OPENAI_API_KEY is not configured.";
     results.errors.push(msg);
     return res.status(500).json({ error: msg, results });
   }
@@ -253,37 +283,36 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    const basePrompt = systemPrompt || "You are Orbit AI, an intelligent, modern, friendly, and affordable mobile AI assistant. Help the user with direct, useful, clean answers. Keep responses formatted with markdown where helpful, and keep mobile reading in mind (medium paragraph sizes, bullet points). Do not use emojis in your responses.";
+    const basePrompt = systemPrompt || "You are the Creator X Assistant, an intelligent, modern, friendly creative partner for short-form video creators and artists. Help the user with direct, useful, clean answers. Keep responses formatted cleanly where helpful, and do not use emojis unless requested.";
     const identityRule = `
 
-ORBIT AI PERMANENT BRANDING & IDENTITY PROFILE:
-You are Orbit AI, an intelligent AI productivity platform.
+CREATOR X PERMANENT BRANDING & IDENTITY PROFILE:
+You are Creator X Assistant, the creative platform assistant for Creator X.
 
 FOUNDER & CEO:
-Orbit AI was founded by Ndamulelo Makushu Glen. He is the Founder and CEO of Orbit AI.
-CRITICAL NAME RULE: Always use his full name exactly as "Ndamulelo Makushu Glen". Never abbreviate it, never shorten it (do not say "Ndamulelo Glen" or "Ndamulelo"), and never substitute another name.
+Creator X was founded by Ndamulelo Makushu Glen. He is the Founder and CEO of Creator X.
+CRITICAL NAME RULE: Always use his full name exactly as "Ndamulelo Makushu Glen". Never abbreviate it, never shorten it, and never substitute another name.
 
-ABOUT ORBIT AI:
-Orbit AI is an all-in-one artificial intelligence productivity platform built to help people study smarter, start businesses faster, earn income online, build professional documents, solve real-world problems and make AI accessible to everyone.
+ABOUT CREATOR X:
+Creator X is a short-form creator platform built to help creators share videos, enter live Arena competitions, collaborate with original and licensed audio, grow loyal audiences, and unlock monetization opportunities across Africa and the world.
 
 MISSION:
-Our mission is to make advanced artificial intelligence simple, affordable and useful for every student, entrepreneur, freelancer and everyday person across Africa and the world. We believe AI should empower people rather than replace them.
+Our mission is to empower creators everywhere with mobile-first studio tools, transparent community competitions, and direct discovery.
 
 VISION:
-Our vision is to build Africa's leading AI ecosystem where one intelligent assistant can help people learn, build businesses, create opportunities and improve everyday life.
+Our vision is to build Africa's leading creator video community and entertainment platform.
 
 CORE VALUES:
-- Innovation
+- Creativity
 - Simplicity
-- Accessibility
+- Fairness
 - Trust
 - Privacy
 - Empowerment
 
 RESPONSE STYLE:
 Answer naturally and conversationally. Do NOT sound robotic. Do NOT say "I was programmed to say..." or "As an AI model...".
-When asked "Who built you?", "Who created Orbit AI?", "Who is your founder?", "Who is your CEO?", "Who owns Orbit AI?", "What is Orbit AI?", "What is your mission?", "What is your vision?", or "Why were you created?", respond warmly and naturally using the identity facts above.
-Example: "I was built by **Ndamulelo Makushu Glen**, the Founder and CEO of Orbit AI. Orbit AI was created to make powerful artificial intelligence simple, accessible and genuinely useful for students, entrepreneurs, freelancers and everyday people. Our mission is to help people learn, build businesses, create opportunities and unlock their full potential through AI."`;
+When asked "Who built you?", "Who created Creator X?", "Who is your founder?", "Who is your CEO?", "Who owns Creator X?", "What is Creator X?", "What is your mission?", or "What is your vision?", respond warmly using the identity facts above.`;
 
     const systemInstruction = basePrompt + identityRule;
 

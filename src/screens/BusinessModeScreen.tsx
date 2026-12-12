@@ -379,7 +379,7 @@ export default function BusinessModeScreen() {
 
   const handleShareBusiness = () => {
     if (!selectedBusiness) return;
-    const shareText = `Check out "${selectedBusiness.name}" on Orbit AI!\nCategory: ${selectedBusiness.category}\nAddress: ${selectedBusiness.physicalAddress}, ${selectedBusiness.townCity}\nPhone: ${selectedBusiness.phoneNumber || 'N/A'}`;
+    const shareText = `Check out "${selectedBusiness.name}" on Creator X!\nCategory: ${selectedBusiness.category}\nAddress: ${selectedBusiness.physicalAddress}, ${selectedBusiness.townCity}\nPhone: ${selectedBusiness.phoneNumber || 'N/A'}`;
     
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(shareText)
@@ -707,7 +707,7 @@ export default function BusinessModeScreen() {
           </TouchableOpacity>
           <View className="text-left">
             <Text className="text-base font-extrabold text-slate-900 tracking-tight block">Business Mode</Text>
-            <Text className="text-[10px] text-slate-400 font-bold block uppercase tracking-wider">Orbit AI Directory</Text>
+            <Text className="text-[10px] text-slate-400 font-bold block uppercase tracking-wider">Creator X Directory</Text>
           </View>
         </View>
 
@@ -1354,7 +1354,7 @@ export default function BusinessModeScreen() {
                   
                   <View className="bg-slate-50 border border-slate-100 p-5 rounded-2xl text-left">
                     <Text className="text-xs text-slate-600 leading-relaxed block font-sans">
-                      Our Orbit AI Business Team will contact you within 24 hours.
+                      Our Creator X Business Team will contact you within 24 hours.
                     </Text>
                     <Text className="text-xs text-slate-600 leading-relaxed block font-sans mt-3">
                       We will personally visit your business, interview you, take professional photographs, verify your business information and prepare your listing before publishing it.
@@ -1784,7 +1784,7 @@ export default function BusinessModeScreen() {
                 </Text>
                 <div className="text-xs text-slate-600 leading-relaxed font-sans space-y-2 block">
                   <p className="block">
-                    Orbit AI couldn't request your location because another app is displaying over your screen.
+                    Creator X couldn't request your location because another app is displaying over your screen.
                   </p>
                   <p className="block">
                     Please close any floating bubbles, chat heads, screen overlays, or screen recording tools and try again.

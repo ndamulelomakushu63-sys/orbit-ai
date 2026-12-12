@@ -16,7 +16,7 @@ export const RefundPolicyScreen: React.FC<RefundPolicyScreenProps> = ({ onBack }
             <button
               onClick={onBack}
               className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-              aria-label="Back to Orbit AI"
+              aria-label="Back to Creator X"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -41,7 +41,7 @@ export const RefundPolicyScreen: React.FC<RefundPolicyScreenProps> = ({ onBack }
               Our 7-Day Money-Back Guarantee
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              At Orbit AI, we stand behind the quality and practical utility of our tools. If you upgrade to an <strong>Orbit Pro</strong> monthly or yearly plan and decide it is not the right fit for your productivity needs, we provide a full, unconditional refund within the first 7 days.
+              At Creator X, we stand behind the quality and practical utility of our tools. If you upgrade to an <strong>Creator X Pro</strong> monthly or yearly plan and decide it is not the right fit for your productivity needs, we provide a full, unconditional refund within the first 7 days.
             </p>
 
             <div className="pt-2 text-xs sm:text-sm text-slate-600 space-y-1.5">
@@ -62,7 +62,7 @@ export const RefundPolicyScreen: React.FC<RefundPolicyScreenProps> = ({ onBack }
             <div className="text-xs sm:text-sm text-slate-700 space-y-1">
               <div><strong>Billing Operations Email:</strong> ndamulelomakushu63@gmail.com</div>
               <p className="text-xs text-slate-500 leading-relaxed pt-1">
-                Include your registered Orbit AI account email address and your transaction reference (found in your confirmation email). Our team will process your refund without complicated requirements.
+                Include your registered Creator X account email address and your transaction reference (found in your confirmation email). Our team will process your refund without complicated requirements.
               </p>
             </div>
           </section>
@@ -77,7 +77,7 @@ export const RefundPolicyScreen: React.FC<RefundPolicyScreenProps> = ({ onBack }
             </p>
             <ul className="space-y-2 text-xs sm:text-sm text-slate-600 list-disc pl-5 leading-relaxed">
               <li>
-                <strong>Retain Pre-paid Access:</strong> When you cancel a subscription outside of the 7-day refund window, you will continue to enjoy unlimited Orbit Pro benefits until your current paid month or year concludes.
+                <strong>Retain Pre-paid Access:</strong> When you cancel a subscription outside of the 7-day refund window, you will continue to enjoy unlimited Creator X Pro benefits until your current paid month or year concludes.
               </li>
               <li>
                 <strong>No Automatic Re-billing:</strong> Your payment method will not be debited again once cancellation is confirmed in your Payments portal.
@@ -90,7 +90,7 @@ export const RefundPolicyScreen: React.FC<RefundPolicyScreenProps> = ({ onBack }
 
           {/* Footer Info */}
           <footer className="text-xs text-slate-400 pt-4 border-t border-slate-100 space-y-1">
-            <p>&copy; 2026 Orbit AI. Built for South African productivity &amp; innovation.</p>
+            <p>&copy; 2026 Creator X. Built for South African productivity &amp; innovation.</p>
             <p>Designed and founded by Ndamulelo Makushu Glen.</p>
           </footer>
         </main>

@@ -23,7 +23,7 @@ export const SubscriptionScreen: React.FC = () => {
   const [cardNumber, setCardNumber] = useState("4000 1234 5678 9010");
   const [cardExpiry, setCardExpiry] = useState("12/29");
   const [cardCvv, setCardCvv] = useState("321");
-  const [paystackEmail, setPaystackEmail] = useState(currentUser?.email || "customer@orbitai.co.za");
+  const [paystackEmail, setPaystackEmail] = useState(currentUser?.email || "member@creatorx.app");
   
   // Interactive Simulation Controls for Testing the 7-day cancellation rule:
   const [daysSincePayment, setDaysSincePayment] = useState<number>(3); // Default to 3 days (Within 7-day window)
@@ -53,7 +53,7 @@ export const SubscriptionScreen: React.FC = () => {
           <View className="space-y-2">
             <Text className="text-lg font-black text-slate-900 tracking-tight">Create your account first</Text>
             <Text className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
-              To upgrade to Orbit Pro and enjoy unlimited messages, advanced business tools, and agent rewards, please create a free account first.
+              To upgrade to Creator X Pro and enjoy unlimited messages, advanced business tools, and agent rewards, please create a free account first.
             </Text>
           </View>
           <View className="w-full max-w-xs space-y-3">
@@ -469,7 +469,7 @@ export const SubscriptionScreen: React.FC = () => {
                 Payment successful!
               </Text>
               <Text className="text-xs text-slate-550 leading-relaxed block text-center">
-                Congratulations! Your Orbit Profile is upgraded to our solid Pro tier. You have unlocked unlimited messages and referral links.
+                Congratulations! Your Creator X Profile is upgraded to our solid Pro tier. You have unlocked unlimited messages and referral links.
               </Text>
             </View>
 

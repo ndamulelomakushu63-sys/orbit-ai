@@ -21,8 +21,8 @@ interface MarketOrdersScreenProps {
 const ORDER_STATUS_STEPS: { status: MarketOrderStatus; label: string; desc: string }[] = [
   { status: 'PAID', label: 'Payment Confirmed', desc: 'Order confirmed and sent to seller.' },
   { status: 'PREPARING', label: 'Seller Preparing', desc: 'Seller is packaging your items.' },
-  { status: 'READY FOR COLLECTION', label: 'Ready for Pickup', desc: 'Awaiting Orbit courier pickup.' },
-  { status: 'RECEIVED BY ORBIT', label: 'Received by Orbit', desc: 'Arrived at Orbit central hub.' },
+  { status: 'READY FOR COLLECTION', label: 'Ready for Pickup', desc: 'Awaiting Creator X courier pickup.' },
+  { status: 'RECEIVED BY ORBIT', label: 'Received by Creator X', desc: 'Arrived at Creator X central hub.' },
   { status: 'OUT FOR DELIVERY', label: 'Out for Delivery', desc: 'Courier is en route to your address.' },
   { status: 'DELIVERED', label: 'Delivered', desc: 'Package delivered.' }
 ];
@@ -94,7 +94,7 @@ export const MarketOrdersScreen: React.FC<MarketOrdersScreenProps> = ({
             My Orders & Tracking
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 max-w-lg leading-relaxed font-sans font-medium">
-            Monitor real-time status, courier pickup updates, and delivery timelines for your Orbit Market purchases.
+            Monitor real-time status, courier pickup updates, and delivery timelines for your Creator X Market purchases.
           </p>
         </div>
 
@@ -103,7 +103,7 @@ export const MarketOrdersScreen: React.FC<MarketOrdersScreenProps> = ({
             <Package className="w-10 h-10 text-slate-300 mx-auto" />
             <h3 className="text-base font-bold text-slate-900">No orders found yet</h3>
             <p className="text-xs text-slate-500 max-w-xs mx-auto">
-              When you purchase products from Orbit Market, your real-time tracking will appear here.
+              When you purchase products from Creator X Market, your real-time tracking will appear here.
             </p>
             <button
               onClick={onBack}

@@ -109,7 +109,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
     }
   }, [showPostVacancyModal]);
 
-  // Vacancy Images (3 Options: Upload poster, Upload logo, Generate with Orbit AI)
+  // Vacancy Images (3 Options: Upload poster, Upload logo, Generate with Creator X)
   const [vacancyImageMode, setVacancyImageMode] = useState<'poster' | 'logo' | 'ai_generate'>('poster');
   const [newPosterImage, setNewPosterImage] = useState('');
   const [newLogoUrl, setNewLogoUrl] = useState('');
@@ -159,7 +159,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
   const [showDossierModal, setShowDossierModal] = useState(false);
   const [dossierApplicant, setDossierApplicant] = useState<OpportunityApplication | null>(null);
 
-  // Orbit AI University / College Assistant Modal & State
+  // Creator X University / College Assistant Modal & State
   const [showAiUniAssistant, setShowAiUniAssistant] = useState(false);
   const [uniTargetDegree, setUniTargetDegree] = useState('');
   const [uniStudentBackground, setUniStudentBackground] = useState('');
@@ -549,7 +549,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
     try {
       const generatedDataUrl = generateProfessionalVacancyPoster({
         title: newTitle.trim() || 'Job Opportunity',
-        company: newCompany.trim() || 'Orbit Recruiter',
+        company: newCompany.trim() || 'Creator X Recruiter',
         category: newCategory,
         location: newCity.trim() || newLocation.trim() || 'South Africa',
         workplaceType: newWorkplace,
@@ -972,7 +972,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
       id: `opp-custom-${Date.now()}`,
       creatorId: currentUser?.uid || 'recruiter',
       creatorName: newCompany.trim(),
-      creatorEmail: newEmployerEmail.trim() || currentUser?.email || 'recruiter@orbitai.co.za',
+      creatorEmail: newEmployerEmail.trim() || currentUser?.email || 'partners@creatorx.app',
       creatorPhone: newEmployerPhone.trim() || undefined,
       title: newTitle.trim(),
       companyOrInstitution: newCompany.trim(),
@@ -1020,7 +1020,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
     alert("Vacancy published successfully!");
   };
 
-  // Orbit AI Motivation / Statement of Purpose Generator for Universities
+  // Creator X Motivation / Statement of Purpose Generator for Universities
   const handleGenerateUniMotivation = async () => {
     if (!uniTargetDegree.trim()) {
       alert("Please enter the degree or course you are applying for.");
@@ -1057,13 +1057,13 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
     }
   };
 
-  // Badge Helper distinguishing Orbit Direct Apply vs Official Portals vs Higher Ed
+  // Badge Helper distinguishing Creator X Direct Apply vs Official Portals vs Higher Ed
   const renderCategoryBadge = (opp: Opportunity) => {
     if (isDirectOrbitOpportunity(opp)) {
       return (
         <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white shadow-2xs flex items-center gap-1">
           <Sparkles className="w-3 h-3" />
-          Orbit Direct Apply
+          Creator X Direct Apply
         </span>
       );
     }
@@ -1109,7 +1109,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
           <TouchableOpacity
             onClick={() => onBack ? onBack() : setMobileScreen('chat')}
             className="p-1.5 text-neutral-600 hover:bg-neutral-100 rounded-full transition cursor-pointer"
-            title="Back to Orbit AI"
+            title="Back to Creator X"
           >
             <ArrowLeft className="w-5 h-5 text-black" />
           </TouchableOpacity>
@@ -1393,7 +1393,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
                           <div className="absolute top-2.5 left-2.5 flex items-center gap-1">
                             {isDirect ? (
                               <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-600 text-white shadow-xs">
-                                Orbit Partner
+                                Creator X Partner
                               </span>
                             ) : isUni ? (
                               <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white/95 text-black shadow-xs backdrop-blur-xs">
@@ -2019,7 +2019,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
 
                       {/* Actions & Status Control Column */}
                       <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
-                        {/* In-App Orbit Chat Button */}
+                        {/* In-App Creator X Chat Button */}
                         {(() => {
                           const candidateConv = employerConversations.find(c => 
                             (c.applicantId === app.applicantId || c.applicantEmail === app.applicantEmail || c.applicationId === app.id) &&
@@ -2036,7 +2036,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
                                   openInAppChat(currentOpp, app, 'employer');
                                 }
                               }}
-                              title="Chat inside Orbit"
+                              title="Chat inside Creator X"
                               className={`p-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
                                 hasUnreadFromCandidate 
                                   ? 'bg-blue-600 text-white shadow-xs animate-pulse' 
@@ -2044,7 +2044,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
                               }`}
                             >
                               <MessageSquare className={`w-3.5 h-3.5 ${hasUnreadFromCandidate ? 'text-white' : 'text-blue-600'}`} />
-                              <span className="hidden md:inline">Orbit Chat</span>
+                              <span className="hidden md:inline">Creator X Chat</span>
                               {hasUnreadFromCandidate && (
                                 <span className="bg-white text-blue-600 text-[10px] font-black px-1.5 py-0.2 rounded-full">
                                   {candidateConv?.unreadCount}
@@ -2211,7 +2211,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
                     <span>Public Institution Directory Record</span>
                   </div>
                   <p className="text-[11px] text-slate-700 leading-relaxed">
-                    {selectedOpp.sourceDisclaimer || "This opportunity is compiled from public admissions information. Orbit AI is an independent platform and does NOT claim affiliation, endorsement, or formal partnership with this institution."}
+                    {selectedOpp.sourceDisclaimer || "This opportunity is compiled from public admissions information. Creator X is an independent platform and does NOT claim affiliation, endorsement, or formal partnership with this institution."}
                   </p>
                   {selectedOpp.openingDate && (
                     <div className="text-[11px] text-slate-600 mt-1">
@@ -2730,7 +2730,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
                 </div>
               )}
 
-              {/* Cover Note & Orbit AI University Application Assistant */}
+              {/* Cover Note & Creator X University Application Assistant */}
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-[11px] font-bold text-slate-700">Cover Note / Motivation</label>
@@ -2744,7 +2744,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
                       className="text-xs font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      Draft with Orbit AI
+                      Draft with Creator X
                     </button>
                   )}
                 </div>
@@ -2873,7 +2873,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
             <div className="p-4 px-6 border-b border-neutral-200 flex items-center justify-between bg-white">
               <div>
                 <h3 className="font-bold text-base text-neutral-900 font-sans">Post Job Vacancy</h3>
-                <p className="text-xs text-neutral-500 font-sans mt-0.5">Publish a vacancy to reach candidates across Orbit AI</p>
+                <p className="text-xs text-neutral-500 font-sans mt-0.5">Publish a vacancy to reach candidates across Creator X</p>
               </div>
               <button
                 type="button"
@@ -3098,7 +3098,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
                   <Sparkles className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-slate-900 font-sans">Orbit AI Application Assistant</h3>
+                  <h3 className="font-bold text-sm text-slate-900 font-sans">Creator X Application Assistant</h3>
                   <p className="text-[11px] text-slate-500 font-sans">Draft a high-impact personal statement & motivation letter</p>
                 </div>
               </div>
@@ -3139,7 +3139,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({ onBack
                 className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-xl text-xs font-bold cursor-pointer transition flex items-center justify-center gap-2"
               >
                 {uniAiGenerating ? (
-                  <span>Drafting with Orbit AI...</span>
+                  <span>Drafting with Creator X...</span>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />

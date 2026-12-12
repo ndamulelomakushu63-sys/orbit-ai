@@ -1,0 +1,66 @@
+{
+  "expo": {
+    "name": "Creator X",
+    "slug": "creatorx",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFFFF"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.creatorx.app"
+    },
+    "android": {
+      "package": "com.creatorx.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
+      },
+      "permissions": [
+        "CAMERA",
+        "RECORD_AUDIO",
+        "READ_MEDIA_VIDEO",
+        "READ_MEDIA_IMAGES",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "INTERNET",
+        "ACCESS_NETWORK_STATE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Creator X needs access to your camera to record videos and competition entries.",
+          "microphonePermission": "Creator X needs access to your microphone to capture audio for your videos."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Creator X allows you to select videos and photos from your device to share and submit to Arena tournaments."
+        }
+      ],
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Creator X uses audio permissions for recording videos."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "creatorx-mobile-app"
+      }
+    }
+  }
+}

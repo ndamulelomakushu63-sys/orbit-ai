@@ -1,0 +1,3223 @@
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { 
+  CreatorVideo, 
+  ArenaCompetition, 
+  CompetitionEntry, 
+  VideoComment, 
+  CreatorProfileData, 
+  ContentReport,
+  UserProfile,
+  UserPlan,
+  VideoDraft,
+  CreatorPrivacySettings,
+  CreatorMonetizationData,
+  CreatorVerificationData,
+  CreatorSound,
+  DirectMessageItem
+} from '../types';
+import { 
+  INITIAL_ARENA_COMPETITIONS, 
+  INITIAL_CREATOR_VIDEOS, 
+  INITIAL_COMPETITION_ENTRIES, 
+  INITIAL_VIDEO_COMMENTS, 
+  INITIAL_POPULAR_CREATORS
+} from '../data/creatorxData';
+import { supabase, dbFetchProfileById, dbUpsertProfile, isBrowserSupabaseReachable } from './supabase';
+import { uploadMediaWithProgress } from '../utils/mediaProcessor';
+import { fetchMusicCatalogue, recordSoundUsage } from './musicApi';
+
+export interface RecentAccountHint {
+  uid: string;
+  name: string;
+  username: string;
+  email: string;
+  avatarUrl?: string;
+}
+
+export type CreatorXTab =
+  | 'home'
+  | 'search'
+  | 'community'
+  | 'create'
+  | 'inbox'
+  | 'profile'
+  | 'arena'
+  | 'discover'
+  | 'about'
+  | 'contact'
+  | 'privacy'
+  | 'terms'
+  | 'guidelines'
+  | 'copyright'
+  | 'reporting'
+  | 'cookies'
+  | 'guides'
+  | 'not_found';
+
+interface CreatorXContextType {
+  // Navigation
+  currentTab: CreatorXTab;
+  setCurrentTab: (tab: CreatorXTab) => void;
+  viewingCreatorId: string | null;
+  setViewingCreatorId: (id: string | null) => void;
+  selectedCompetitionId: string | null;
+  setSelectedCompetitionId: (id: string | null) => void;
+  targetCompetitionForCreate: string | null;
+  setTargetCompetitionForCreate: (id: string | null) => void;
+  createInitialStage: 'gallery' | 'live';
+  openGoLive: () => void;
+
+  // Feed Filter: 'live' | 'following' | 'for_you' | 'community'
+  feedFilter: 'live' | 'following' | 'for_you' | 'community';
+  setFeedFilter: (filter: 'live' | 'following' | 'for_you' | 'community') => void;
+
+  // Sounds & Music Discovery
+  sounds: CreatorSound[];
+  addUploadedSound: (sound: CreatorSound) => void;
+  rememberSound: (sound: CreatorSound) => void;
+  refreshMusicCatalogue: () => Promise<void>;
+  musicProviderNotice: string | null;
+  activeSound: CreatorSound | null;
+  setActiveSound: (sound: CreatorSound | null) => void;
+  savedSoundIds: string[];
+  toggleSaveSound: (soundId: string, soundObj?: CreatorSound) => void;
+  selectedSoundForCreate: CreatorSound | null;
+  setSelectedSoundForCreate: (sound: CreatorSound | null) => void;
+  getSoundById: (id: string) => CreatorSound | null;
+
+  // Direct Messages
+  directMessages: DirectMessageItem[];
+  sendDirectMessage: (recipientId: string, text: string) => void;
+  markDirectMessagesRead: (partnerId: string) => void;
+  activeDirectChatId: string | null;
+  setActiveDirectChatId: (id: string | null) => void;
+
+  // Video Feed & Player
+  videos: CreatorVideo[];
+  isAppInitializing: boolean;
+  finishAppInitializing: () => void;
+  feedLoading: boolean;
+  feedError: string | null;
+  refreshFeed: () => Promise<void>;
+  activeVideoIndex: number;
+  setActiveVideoIndex: (index: number) => void;
+  isMuted: boolean;
+  setIsMuted: React.Dispatch<React.SetStateAction<boolean>>;
+  playVideoById: (id: string) => void;
+
+  // Competitions & Entries
+  competitions: ArenaCompetition[];
+  setCompetitions: React.Dispatch<React.SetStateAction<ArenaCompetition[]>>;
+  competitionEntries: CompetitionEntry[];
+  setCompetitionEntries: React.Dispatch<React.SetStateAction<CompetitionEntry[]>>;
+  participantVotes: Record<string, 'up' | 'down'>;
+  competitionVotes: Record<string, string>;
+  hasVotedInCompetition: (competitionId: string) => boolean;
+  getVotedEntryForCompetition: (competitionId: string) => string | null;
+  voteParticipant: (entryId: string, voteType?: 'up' | 'down') => Promise<{ success: boolean; message: string; competitionId?: string; entryId?: string }>;
+  createCompetition: (data: {
+    title: string;
+    subtitle?: string;
+    description: string;
+    category?: any;
+    startDate: string;
+    endDate: string;
+    rules: string[];
+    eligibility: string;
+    prizePool?: string;
+  }) => { success: boolean; message: string; competition?: ArenaCompetition };
+  voteForCompetitionEntry: (entryId: string, competitionId: string) => Promise<{ success: boolean; message: string }>;
+
+  // Interactions
+  likeVideo: (videoId: string) => void;
+  followCreator: (creatorId: string) => void;
+  followedCreatorIds: string[];
+  likedVideoIds: string[];
+  votedEntryIds: string[];
+
+  // Saved Videos (Bookmarks)
+  savedVideoIds: string[];
+  toggleSaveVideo: (videoId: string) => void;
+
+  // Private Videos & Drafts
+  privateVideos: CreatorVideo[];
+  drafts: VideoDraft[];
+  saveVideoAsDraft: (draftData: Omit<VideoDraft, 'id' | 'savedAt' | 'creatorId'>) => Promise<{ success: boolean; draftId: string }>;
+  saveVideoAsPrivate: (data: {
+    videoUrl: string;
+    thumbnailUrl?: string;
+    mediaType?: 'video' | 'image';
+    caption: string;
+    hashtags: string[];
+    category: any;
+    competitionId?: string | null;
+    arenaCategory?: any;
+    durationSeconds?: number;
+    aspectRatio?: '9:16' | '16:9' | '1:1';
+    soundId?: string;
+    soundTitle?: string;
+    soundArtist?: string;
+    soundCoverUrl?: string;
+    soundAudioUrl?: string;
+    soundTrimStart?: number;
+    originalAudioVolume?: number;
+    musicVolume?: number;
+    editorPreset?: string;
+    editorBakedAudio?: boolean;
+    allowComments?: boolean;
+    onUploadProgress?: (pct: number) => void;
+  }) => Promise<{ success: boolean; videoId: string; message?: string }>;
+  publishDraft: (draftId: string) => Promise<{ success: boolean; videoId?: string; message: string }>;
+  deleteDraft: (draftId: string) => void;
+  deleteVideo: (videoId: string) => void;
+  makePrivateVideoPublic: (videoId: string) => void;
+  makePublicVideoPrivate: (videoId: string) => void;
+  editingDraft: VideoDraft | null;
+  setEditingDraft: (draft: VideoDraft | null) => void;
+
+  // Privacy & Settings
+  privacySettings: CreatorPrivacySettings;
+  updatePrivacySettings: (updates: Partial<CreatorPrivacySettings>) => void;
+
+  // Monetization
+  monetizationData: CreatorMonetizationData;
+  applyForMonetization: () => Promise<{ success: boolean; message: string }>;
+  savePayoutSettings: (method: 'bank_transfer' | 'payfast' | 'paypal', accountIdentifier: string) => Promise<{ success: boolean; message: string }>;
+  requestMonetizationPayout: (amount: number, method: 'bank_transfer' | 'payfast' | 'paypal', destination: string) => Promise<{ success: boolean; message: string }>;
+
+  // Engagement & Analytics
+  profileVisits: number;
+  recordVideoView: (videoId: string) => void;
+  recordProfileVisit: (creatorId: string) => void;
+  syncServerContent: (action: string, item: any) => void;
+
+  // Verification Program
+  verificationData: CreatorVerificationData;
+  submitVerificationApplication: (data: Partial<CreatorVerificationData> & { documentFile?: File | null }) => Promise<{ success: boolean; message: string }>;
+  cancelPaidVerification: () => Promise<{ success: boolean; message: string }>;
+  
+  // Comments
+  comments: Record<string, VideoComment[]>;
+  activeCommentsVideoId: string | null;
+  setActiveCommentsVideoId: (videoId: string | null) => void;
+  addComment: (videoId: string, text: string) => void;
+  likeComment: (videoId: string, commentId: string) => void;
+
+  // Sharing & Moderation
+  activeShareVideo: CreatorVideo | null;
+  setActiveShareVideo: (video: CreatorVideo | null) => void;
+  shareVideo: (video: CreatorVideo) => Promise<{ success: boolean; method: string }>;
+  incrementShareCount: (videoId: string) => void;
+  activeReportTarget: { type: 'video' | 'comment' | 'user'; id: string; title?: string } | null;
+  setActiveReportTarget: (target: { type: 'video' | 'comment' | 'user'; id: string; title?: string } | null) => void;
+  submitReport: (report: Omit<ContentReport, 'id' | 'reportedAt'>) => void;
+  blockUser: (userId: string) => void;
+  unblockUser: (userId: string) => void;
+  blockedUsers: string[];
+
+  // Creators & Profiles
+  creators: CreatorProfileData[];
+  getCreatorById: (id: string) => CreatorProfileData | null;
+  updateCurrentUserProfile: (updates: { displayName?: string; bio?: string; avatar?: string; username?: string }) => void;
+
+  // Video Creation & Upload
+  uploadCreatorMedia: (
+    mediaUrl: string | Blob,
+    filePrefix: string,
+    defaultExt: string,
+    onProgress?: (pct: number) => void
+  ) => Promise<string>;
+  publishVideo: (data: {
+    videoUrl: string;
+    thumbnailUrl?: string;
+    mediaType?: 'video' | 'image';
+    caption: string;
+    hashtags: string[];
+    category: any;
+    competitionId?: string | null;
+    arenaCategory?: any;
+    durationSeconds?: number;
+    aspectRatio?: '9:16' | '16:9' | '1:1';
+    entryTitle?: string;
+    soundId?: string;
+    soundTitle?: string;
+    soundArtist?: string;
+    soundCoverUrl?: string;
+    soundAudioUrl?: string;
+    soundTrimStart?: number;
+    originalAudioVolume?: number;
+    musicVolume?: number;
+    editorPreset?: string;
+    editorBakedAudio?: boolean;
+    isOriginalAudio?: boolean;
+    visibility?: 'public' | 'followers' | 'private';
+    allowComments?: boolean;
+    onUploadProgress?: (pct: number) => void;
+  }) => Promise<{ success: boolean; videoId: string; entryId?: string; message: string }>;
+
+  // Auth Integration
+  currentUser: UserProfile | null;
+  setCurrentUser: (user: UserProfile | null) => void;
+  authSessionToken: string | null;
+  setAuthSessionToken: (token: string | null) => void;
+  recentAccounts: RecentAccountHint[];
+  removeRecentAccount: (email: string) => void;
+  recentSearches: string[];
+  addRecentSearch: (term: string) => void;
+  removeRecentSearch: (term: string) => void;
+  clearRecentSearches: () => void;
+  authModalOpen: boolean;
+  setAuthModalOpen: (open: boolean) => void;
+  authModalMode: 'login' | 'signup' | 'forgot' | 'reset';
+  setAuthModalMode: (mode: 'login' | 'signup' | 'forgot' | 'reset') => void;
+  authModalPrefillEmail: string | null;
+  openAuthModal: (mode?: 'login' | 'signup' | 'forgot' | 'reset', options?: { email?: string }) => void;
+  logout: () => void;
+}
+
+const CreatorXContext = createContext<CreatorXContextType | undefined>(undefined);
+
+function safeGetStorage<T>(key: string, fallback: T): T {
+  try {
+    const item = localStorage.getItem(key);
+    if (!item) return fallback;
+    return JSON.parse(item) as T;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function safeSetStorage(key: string, value: any): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {}
+}
+
+function getOrCreateGuestVoterId(): string {
+  try {
+    const existing = localStorage.getItem('creatorx_guest_voter_id');
+    if (existing && existing.length >= 8) return existing;
+    const generated = `cx_guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem('creatorx_guest_voter_id', generated);
+    return generated;
+  } catch {
+    return 'cx_guest_fallback';
+  }
+}
+
+function resolveRouteFromPath(pathname: string): { tab: CreatorXTab; competitionId: string | null } {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  switch (normalized) {
+    case '/':
+      return { tab: 'home', competitionId: null };
+    case '/search':
+      return { tab: 'search', competitionId: null };
+    case '/community':
+    case '/discover':
+      return { tab: 'community', competitionId: null };
+    case '/arena':
+      return { tab: 'arena', competitionId: null };
+    case '/arena/epic-fail-arena':
+      return { tab: 'arena', competitionId: 'arena-epic-fail-2026' };
+    case '/arena/creator-x-star-search':
+      return { tab: 'arena', competitionId: 'arena-star-search-2026' };
+    case '/create':
+      return { tab: 'create', competitionId: null };
+    case '/inbox':
+      return { tab: 'inbox', competitionId: null };
+    case '/profile':
+      return { tab: 'profile', competitionId: null };
+    case '/about':
+      return { tab: 'about', competitionId: null };
+    case '/contact':
+      return { tab: 'contact', competitionId: null };
+    case '/privacy':
+      return { tab: 'privacy', competitionId: null };
+    case '/terms':
+      return { tab: 'terms', competitionId: null };
+    case '/guidelines':
+    case '/community-guidelines':
+      return { tab: 'guidelines', competitionId: null };
+    case '/copyright':
+      return { tab: 'copyright', competitionId: null };
+    case '/reporting':
+    case '/content-removal':
+      return { tab: 'reporting', competitionId: null };
+    case '/cookies':
+      return { tab: 'cookies', competitionId: null };
+    case '/guides':
+      return { tab: 'guides', competitionId: null };
+    default: {
+      if (normalized.startsWith('/guides/')) {
+        return { tab: 'guides', competitionId: null };
+      }
+      if (normalized.startsWith('/arena/')) {
+        const slug = normalized.slice('/arena/'.length);
+        return { tab: 'arena', competitionId: slug || null };
+      }
+      return { tab: 'not_found', competitionId: null };
+    }
+  }
+}
+
+function getPathForState(tab: CreatorXTab, competitionId: string | null): string {
+  switch (tab) {
+    case 'home':
+      return '/';
+    case 'search':
+      return '/search';
+    case 'community':
+    case 'discover':
+      return '/community';
+    case 'arena': {
+      if (competitionId === 'arena-epic-fail-2026' || competitionId === 'epic-fail-arena') {
+        return '/arena/epic-fail-arena';
+      }
+      if (competitionId === 'arena-star-search-2026' || competitionId === 'creator-x-star-search') {
+        return '/arena/creator-x-star-search';
+      }
+      if (competitionId) {
+        return `/arena/${encodeURIComponent(competitionId)}`;
+      }
+      return '/arena';
+    }
+    case 'create':
+      return '/create';
+    case 'inbox':
+      return '/inbox';
+    case 'profile':
+      return '/profile';
+    case 'about':
+      return '/about';
+    case 'contact':
+      return '/contact';
+    case 'privacy':
+      return '/privacy';
+    case 'terms':
+      return '/terms';
+    case 'guidelines':
+      return '/guidelines';
+    case 'copyright':
+      return '/copyright';
+    case 'reporting':
+      return '/reporting';
+    case 'cookies':
+      return '/cookies';
+    case 'guides':
+      return '/guides';
+    case 'not_found':
+      return typeof window !== 'undefined'
+        ? (window.location.pathname.replace(/\/+$/, '') || '/404')
+        : '/404';
+    default:
+      return '/';
+  }
+}
+
+const ROUTE_SEO_META: Record<string, { title: string; description: string }> = {
+  home: {
+    title: 'Creator X | Short-Form Video Platform & Live Creator Arena',
+    description: 'Watch trending short videos, discover emerging creators, and vote in live Creator X Arena tournaments.'
+  },
+  search: {
+    title: 'Search Creators & Videos | Creator X',
+    description: 'Search Creator X for trending videos, rising creators, music sounds, and live Arena competitions.'
+  },
+  community: {
+    title: 'Creator Community | Creator X',
+    description: 'Explore comedy, music, dance, and talent creators across the Creator X community.'
+  },
+  arena: {
+    title: 'Arena Competitions & Leaderboards | Creator X',
+    description: 'Compete and cast your verified vote in live Creator X Arena competitions including Epic Fail Arena and Star Search.'
+  },
+  create: {
+    title: 'Create Video | Creator X',
+    description: 'Record or upload short-form videos and submit entries to live Creator X Arena tournaments.'
+  },
+  inbox: {
+    title: 'Inbox & Direct Messages | Creator X',
+    description: 'Connect and collaborate directly with creators on Creator X.'
+  },
+  profile: {
+    title: 'Creator Profile | Creator X',
+    description: 'Manage your Creator X profile, published videos, saved clips, drafts, and creator analytics.'
+  },
+  about: {
+    title: 'About Creator X | Short-Form Video & Competition Platform',
+    description: 'Learn how Creator X empowers creators to publish short videos, compete in fair Arena tournaments, and grow their audience.'
+  },
+  contact: {
+    title: 'Contact Creator X | Support & Inquiries',
+    description: 'Reach the Creator X support, verification, copyright, and privacy team.'
+  },
+  privacy: {
+    title: 'Privacy Policy | Creator X',
+    description: 'Read how Creator X collects, protects, and handles personal data, POPIA rights, and advertising cookies.'
+  },
+  terms: {
+    title: 'Terms & Conditions | Creator X',
+    description: 'Review Creator X platform terms, content licensing, fair Arena voting rules, and community standards.'
+  },
+  guidelines: {
+    title: 'Community Guidelines | Creator X',
+    description: 'Review Creator X community safety standards, originality rules, Arena integrity, and audio attribution policies.'
+  },
+  copyright: {
+    title: 'Copyright & IP Policy | Creator X',
+    description: 'Learn how Creator X protects intellectual property, moderates original music uploads, and processes takedown notices.'
+  },
+  reporting: {
+    title: 'Content Reporting & Removal | Creator X',
+    description: 'Report inappropriate videos, comments, harassment, vote manipulation, or copyright issues on Creator X.'
+  },
+  cookies: {
+    title: 'Cookie & Advertising Policy | Creator X',
+    description: 'Understand essential cookies, Google AdSense advertising cookies, and how to manage personalization preferences on Creator X.'
+  },
+  guides: {
+    title: 'Creator Handbook & Studio Guides | Creator X',
+    description: 'Practical guides on mobile 9:16 filming, audio mixing, Arena fair voting, monetization readiness, and POPIA creator safety.'
+  },
+  not_found: {
+    title: 'Page Not Found (404) | Creator X',
+    description: 'The requested Creator X page could not be found.'
+  }
+};
+
+export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialRoute = typeof window !== 'undefined'
+    ? resolveRouteFromPath(window.location.pathname)
+    : { tab: 'home' as CreatorXTab, competitionId: null };
+
+  // Navigation
+  const [currentTab, setCurrentTabInternal] = useState<CreatorXTab>(initialRoute.tab);
+  const [viewingCreatorId, setViewingCreatorId] = useState<string | null>(null);
+  const [selectedCompetitionId, setSelectedCompetitionId] = useState<string | null>(initialRoute.competitionId);
+  const [targetCompetitionForCreate, setTargetCompetitionForCreate] = useState<string | null>(null);
+  const [createInitialStage, setCreateInitialStage] = useState<'gallery' | 'live'>('gallery');
+
+  // Feed Filter: 'live' | 'following' | 'for_you' | 'community'
+  const [feedFilter, setFeedFilter] = useState<'live' | 'following' | 'for_you' | 'community'>('for_you');
+
+  // Sounds & Music Discovery State (zero mock/scraped tracks)
+  const [sounds, setSounds] = useState<CreatorSound[]>(() => {
+    const cached = safeGetStorage<CreatorSound[]>("creatorx_cached_sounds", []);
+    const map = new Map<string, CreatorSound>();
+    for (const s of cached) {
+      if (
+        s?.id &&
+        !s.id.startsWith('itunes_') &&
+        !s.id.startsWith('sound-star-') &&
+        !s.id.startsWith('sound-dance-') &&
+        !s.id.startsWith('sound-fail-') &&
+        (s.sourceType as string) !== 'licensed_provider' &&
+        s.audioUrl &&
+        !s.audioUrl.includes('itunes.apple.com') &&
+        !s.audioUrl.includes('mzstatic.com')
+      ) {
+        map.set(s.id, s);
+      }
+    }
+    return Array.from(map.values());
+  });
+  const [musicProviderNotice, setMusicProviderNotice] = useState<string | null>(null);
+  const [activeSound, setActiveSound] = useState<CreatorSound | null>(null);
+  const [savedSoundIds, setSavedSoundIds] = useState<string[]>(() => {
+    const saved = safeGetStorage<string[]>("creatorx_saved_sound_ids", []);
+    return saved.filter((id) => !id.startsWith('sound-star-') && !id.startsWith('itunes_'));
+  });
+  const [selectedSoundForCreate, setSelectedSoundForCreate] = useState<CreatorSound | null>(null);
+
+  const rememberSound = (sound: CreatorSound) => {
+    if (!sound?.id) return;
+    setSounds(prev => {
+      const updated = [sound, ...prev.filter(s => s.id !== sound.id)];
+      safeSetStorage("creatorx_cached_sounds", updated.slice(0, 120));
+      return updated;
+    });
+  };
+
+  const addUploadedSound = (sound: CreatorSound) => {
+    setSounds(prev => {
+      const updated = [sound, ...prev.filter(s => s.id !== sound.id)];
+      safeSetStorage("creatorx_cached_sounds", updated.slice(0, 120));
+      return updated;
+    });
+  };
+
+  const refreshMusicCatalogue = async () => {
+    try {
+      const data = await fetchMusicCatalogue({ tab: 'all' });
+      const approvedTracks = data.tracks || [];
+      setSounds(approvedTracks);
+      safeSetStorage("creatorx_cached_sounds", approvedTracks.slice(0, 120));
+      setMusicProviderNotice(null);
+    } catch {
+      // keep existing sounds on offline hiccup
+    }
+  };
+
+  // Direct Messages State
+  const [directMessages, setDirectMessages] = useState<DirectMessageItem[]>(() => {
+    return safeGetStorage<DirectMessageItem[]>("creatorx_direct_messages", []);
+  });
+
+  // Direct Messages
+  const [activeDirectChatId, setActiveDirectChatId] = useState<string | null>(null);
+  
+  // Moderation, Blocking & Sharing State
+  const [blockedUsers, setBlockedUsers] = useState<string[]>(() => {
+    return safeGetStorage<string[]>("creatorx_blocked_users", []);
+  });
+  const [activeShareVideo, setActiveShareVideo] = useState<CreatorVideo | null>(null);
+  const [activeReportTarget, setActiveReportTarget] = useState<{ type: 'video' | 'comment' | 'user'; id: string; title?: string } | null>(null);
+
+  const SAMPLE_VIDEO_IDS = new Set([
+    'vid-sample-fail-1',
+    'vid-sample-fail-2',
+    'vid-sample-star-1',
+    'vid-sample-star-2',
+    'vid-sample-dance-1'
+  ]);
+  const SAMPLE_ENTRY_IDS = new Set([
+    'entry-fail-1',
+    'entry-fail-2',
+    'entry-fail-3',
+    'entry-star-1',
+    'entry-star-2'
+  ]);
+  const SAMPLE_CREATOR_IDS = new Set([
+    'user-sipho-comedy',
+    'user-maya-vocals',
+    'user-zane-motion',
+    'user-brent-fails',
+    'user-tumi-keys'
+  ]);
+
+  // Video feed state (real user & Supabase content only, purge legacy mock items)
+  const [videos, setVideos] = useState<CreatorVideo[]>(() => {
+    const saved = safeGetStorage<CreatorVideo[]>("creatorx_videos", []);
+    if (Array.isArray(saved) && saved.length > 0) {
+      return saved.filter(v => v?.id && !v.isSample && !SAMPLE_VIDEO_IDS.has(v.id));
+    }
+    return INITIAL_CREATOR_VIDEOS;
+  });
+
+  const [activeVideoIndex, setActiveVideoIndex] = useState<number>(0);
+  const [isMuted, setIsMuted] = useState<boolean>(() => {
+    const prefs = safeGetStorage<CreatorPrivacySettings | null>("creatorx_privacy_settings", null);
+    return prefs?.startMuted !== undefined ? prefs.startMuted : true;
+  });
+
+  // Competitions & entries
+  const [competitions, setCompetitions] = useState<ArenaCompetition[]>(() => {
+    const saved = safeGetStorage<ArenaCompetition[]>("creatorx_competitions", INITIAL_ARENA_COMPETITIONS);
+    if (!Array.isArray(saved) || saved.length === 0) {
+      return INITIAL_ARENA_COMPETITIONS;
+    }
+    const savedById = new Map(saved.map(c => [c.id, c]));
+    const officialIds = new Set(INITIAL_ARENA_COMPETITIONS.map(c => c.id));
+    const refreshedOfficial = INITIAL_ARENA_COMPETITIONS.map(official => {
+      const existing = savedById.get(official.id);
+      if (!existing) return official;
+      return {
+        ...official,
+        totalVotes: existing.totalVotes || 0
+      };
+    });
+    const customCompetitions = saved.filter(
+      c => !officialIds.has(c.id) && c.id !== 'arena-street-beats-2026'
+    );
+    return [...customCompetitions, ...refreshedOfficial];
+  });
+
+  const [competitionVotes, setCompetitionVotes] = useState<Record<string, string>>(() => {
+    return safeGetStorage<Record<string, string>>("creatorx_competition_votes", {});
+  });
+
+  const [participantVotes, setParticipantVotes] = useState<Record<string, 'up' | 'down'>>(() => {
+    return safeGetStorage<Record<string, 'up' | 'down'>>("creatorx_participant_votes", {});
+  });
+
+  const [competitionEntries, setCompetitionEntries] = useState<CompetitionEntry[]>(() => {
+    const saved = safeGetStorage<CompetitionEntry[]>("creatorx_competition_entries", []);
+    const initialCompVotes = safeGetStorage<Record<string, string>>("creatorx_competition_votes", {});
+
+    const cleanedSaved = Array.isArray(saved)
+      ? saved.filter(e => e?.id && !SAMPLE_ENTRY_IDS.has(e.id) && !SAMPLE_VIDEO_IDS.has(e.videoId))
+      : [];
+
+    const entriesToUse = cleanedSaved.length > 0 ? cleanedSaved : INITIAL_COMPETITION_ENTRIES;
+
+    return entriesToUse.map(e => {
+      const normalizedCompId = (e.competitionId === 'epic-fail-arena' || e.competitionId === 'arena-epic-fail-2026')
+        ? 'arena-epic-fail-2026'
+        : (e.competitionId === 'creator-x-star-search' || e.competitionId === 'arena-star-search-2026')
+        ? 'arena-star-search-2026'
+        : e.competitionId;
+
+      const votedEntryId = initialCompVotes[normalizedCompId];
+      const isVotedForThis = votedEntryId === e.id;
+      const count = e.upvotesCount ?? e.votesCount ?? 0;
+
+      return {
+        ...e,
+        upvotesCount: count,
+        votesCount: count,
+        userVote: isVotedForThis ? ('up' as const) : null,
+        hasVoted: isVotedForThis
+      };
+    });
+  });
+
+  // Social interactions: likes, follows, votes
+  const [likedVideoIds, setLikedVideoIds] = useState<string[]>(() => {
+    return safeGetStorage<string[]>("creatorx_liked_video_ids", []);
+  });
+
+  const [followedCreatorIds, setFollowedCreatorIds] = useState<string[]>(() => {
+    return safeGetStorage<string[]>("creatorx_followed_creator_ids", []);
+  });
+
+  const [votedEntryIds, setVotedEntryIds] = useState<string[]>(() => {
+    return safeGetStorage<string[]>("creatorx_voted_entry_ids", []);
+  });
+
+  // Comments (purge legacy static sample comments if cached)
+  const [comments, setComments] = useState<Record<string, VideoComment[]>>(() => {
+    const saved = safeGetStorage<Record<string, VideoComment[]>>("creatorx_comments", INITIAL_VIDEO_COMMENTS);
+    const cleaned: Record<string, VideoComment[]> = {};
+    const legacyIds = new Set(['comm-1', 'comm-2', 'comm-3', 'comm-4']);
+    for (const [vid, list] of Object.entries(saved || {})) {
+      if (!Array.isArray(list)) continue;
+      const filtered = list.filter(c => c?.id && !legacyIds.has(c.id));
+      if (filtered.length > 0) cleaned[vid] = filtered;
+    }
+    return cleaned;
+  });
+  const [activeCommentsVideoId, setActiveCommentsVideoId] = useState<string | null>(null);
+
+  // Saved videos (Bookmarks)
+  const [savedVideoIds, setSavedVideoIds] = useState<string[]>(() => {
+    return safeGetStorage<string[]>("creatorx_saved_video_ids", []);
+  });
+
+  // Private videos & Drafts (strictly scoped by authenticated user ID; empty when signed out)
+  const [privateVideos, setPrivateVideos] = useState<CreatorVideo[]>(() => {
+    const savedUser = safeGetStorage<UserProfile | null>("creatorx_current_user", null);
+    if (!savedUser || savedUser.uid === "user-creator-me") return [];
+    const scoped = safeGetStorage<CreatorVideo[]>(`creatorx_private_videos_${savedUser.uid}`, []);
+    if (scoped.length > 0) return scoped;
+    const legacy = safeGetStorage<CreatorVideo[]>("creatorx_private_videos", []);
+    return legacy.filter(v => v.creatorId === savedUser.uid);
+  });
+
+  // Drafts
+  const [drafts, setDrafts] = useState<VideoDraft[]>(() => {
+    const savedUser = safeGetStorage<UserProfile | null>("creatorx_current_user", null);
+    if (!savedUser || savedUser.uid === "user-creator-me") return [];
+    const scoped = safeGetStorage<VideoDraft[]>(`creatorx_drafts_${savedUser.uid}`, []);
+    if (scoped.length > 0) return scoped;
+    const legacy = safeGetStorage<VideoDraft[]>("creatorx_drafts", []);
+    return legacy.filter(d => d.creatorId === savedUser.uid);
+  });
+  const [editingDraft, setEditingDraft] = useState<VideoDraft | null>(null);
+
+  // Privacy Settings
+  const [privacySettings, setPrivacySettings] = useState<CreatorPrivacySettings>(() => {
+    return safeGetStorage<CreatorPrivacySettings>("creatorx_privacy_settings", {
+      isPrivateAccount: false,
+      commentPermissions: 'everyone',
+      videoVisibility: 'everyone',
+      likedVideosPrivacy: 'public',
+      savedVideosPrivacy: 'private',
+      allowDuetOrRemix: true,
+      allowStitchOrReaction: true,
+      allowStickerReuse: true,
+      directMessagePermissions: 'followers',
+      mentionPermissions: 'everyone',
+      displayProfileOnShare: true,
+      allowVideoDownloads: true,
+      followingListPrivacy: 'everyone',
+      profileViewHistory: true,
+      postViewHistory: true,
+      notificationsEnabled: true,
+      notifications: {
+        arena: true,
+        likes: true,
+        comments: true,
+        followers: true,
+        dms: true,
+        live: true
+      },
+      screenTimeLimitMinutes: 0,
+      sleepReminderEnabled: false,
+      sleepReminderTime: '22:30',
+      breakReminderMinutes: 0,
+      familyPairingMode: 'off',
+      familyRestrictedMode: false,
+      livePermissions: 'everyone',
+      liveCommentFilter: true,
+      liveGiftsEnabled: true,
+      preferredCategories: ['comedy', 'music', 'dance', 'talent'],
+      filteredKeywords: [],
+      commentSpamFilter: true,
+      readReceiptsEnabled: true,
+      messageRequestFilter: true,
+      suggestContactsToMessage: true,
+      matureContentFilter: true,
+      personalizedAds: true,
+      autoScrollFeed: false,
+      autoCaptions: true,
+      loopVideos: true,
+      startMuted: true,
+      displayTheme: 'light',
+      highContrastText: false,
+      appLanguage: 'English (South Africa)',
+      autoTranslateCaptions: false,
+      reduceMotion: false,
+      alwaysShowCaptions: false,
+      allowContactDiscovery: true,
+      contactSyncingEnabled: false,
+      locationAccess: 'off',
+      offlineWifiOnly: true,
+      dataSaverMode: false,
+      chatWallpaper: 'white',
+      liteMode: false,
+      twoFactorEnabled: false
+    });
+  });
+
+  // Monetization Data (Zero fake initial earnings)
+  const DEFAULT_MONETIZATION_STATE: CreatorMonetizationData = {
+    status: 'not_eligible',
+    eligibilityFollowersRequired: 1000,
+    eligibilityVideosRequired: 3,
+    isEligible: false,
+    verifiedEarnings: 0,
+    currency: 'ZAR',
+    earningsHistory: [],
+    payoutMethod: undefined
+  };
+
+  const [monetizationData, setMonetizationData] = useState<CreatorMonetizationData>(() => {
+    const stored = safeGetStorage<CreatorMonetizationData | null>("creatorx_monetization_data", null);
+    if (stored) {
+      return stored;
+    }
+    return DEFAULT_MONETIZATION_STATE;
+  });
+
+  // Creator Verification Data
+  const [verificationData, setVerificationData] = useState<CreatorVerificationData>(() => {
+    return safeGetStorage<CreatorVerificationData>("creatorx_verification_data", {
+      status: 'not_applied'
+    });
+  });
+
+  const [profileVisits, setProfileVisits] = useState<number>(0);
+
+  // Creators directory (real creators from Supabase profiles & activity only)
+  const [creators, setCreators] = useState<CreatorProfileData[]>(() => {
+    const saved = safeGetStorage<CreatorProfileData[]>("creatorx_creators", INITIAL_POPULAR_CREATORS);
+    return Array.isArray(saved)
+      ? saved.filter(c => c?.id && !SAMPLE_CREATOR_IDS.has(c.id))
+      : [];
+  });
+
+  // Auth User — null when unauthenticated so visitors see the Creator X welcome / Sign Up / Log In screen on Profile
+  const [currentUser, setCurrentUserState] = useState<UserProfile | null>(() => {
+    const saved = safeGetStorage<UserProfile | null>("creatorx_current_user", null);
+    if (saved && saved.uid !== "user-creator-me") return saved;
+    return null;
+  });
+
+  const getRecentSearchesStorageKey = (uid?: string | null) =>
+    uid && !uid.startsWith('guest_') ? `creatorx_recent_searches_${uid}` : 'creatorx_recent_searches_guest';
+
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => {
+    const savedUser = safeGetStorage<UserProfile | null>("creatorx_current_user", null);
+    const saved = safeGetStorage<string[]>(getRecentSearchesStorageKey(savedUser?.uid), []);
+    return Array.isArray(saved) ? saved.filter((s) => typeof s === 'string' && s.trim().length > 0) : [];
+  });
+
+  const addRecentSearch = (term: string) => {
+    const clean = term.trim();
+    if (!clean) return;
+    setRecentSearches((prev) => {
+      const filtered = prev.filter((item) => item.toLowerCase() !== clean.toLowerCase());
+      const next = [clean, ...filtered].slice(0, 20);
+      safeSetStorage(getRecentSearchesStorageKey(currentUser?.uid), next);
+      if (currentUser?.uid && !currentUser.uid.startsWith('guest_')) {
+        try {
+          supabase.auth.updateUser({ data: { recent_searches: next } }).catch(() => {});
+        } catch {}
+      }
+      return next;
+    });
+  };
+
+  const removeRecentSearch = (term: string) => {
+    setRecentSearches((prev) => {
+      const next = prev.filter((item) => item !== term);
+      safeSetStorage(getRecentSearchesStorageKey(currentUser?.uid), next);
+      if (currentUser?.uid && !currentUser.uid.startsWith('guest_')) {
+        try {
+          supabase.auth.updateUser({ data: { recent_searches: next } }).catch(() => {});
+        } catch {}
+      }
+      return next;
+    });
+  };
+
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    try {
+      localStorage.removeItem(getRecentSearchesStorageKey(currentUser?.uid));
+    } catch {}
+    if (currentUser?.uid && !currentUser.uid.startsWith('guest_')) {
+      try {
+        supabase.auth.updateUser({ data: { recent_searches: [] } }).catch(() => {});
+      } catch {}
+    }
+  };
+
+  const [recentAccounts, setRecentAccounts] = useState<RecentAccountHint[]>(() => {
+    return safeGetStorage<RecentAccountHint[]>("creatorx_recent_accounts", []);
+  });
+
+  const removeRecentAccount = (email: string) => {
+    const normalized = email.trim().toLowerCase();
+    setRecentAccounts(prev => {
+      const next = prev.filter(a => a.email.toLowerCase() !== normalized);
+      safeSetStorage("creatorx_recent_accounts", next);
+      return next;
+    });
+  };
+
+  const setCurrentUser = (user: UserProfile | null) => {
+    setCurrentUserState(user);
+    if (user) {
+      safeSetStorage("creatorx_current_user", user);
+      const userSearches = safeGetStorage<string[]>(getRecentSearchesStorageKey(user.uid), []);
+      setRecentSearches(Array.isArray(userSearches) ? userSearches.filter((s) => typeof s === 'string' && s.trim().length > 0) : []);
+      if (user.email && !user.uid.startsWith('guest_')) {
+        const hint: RecentAccountHint = {
+          uid: user.uid,
+          name: user.name || 'Creator',
+          username: user.username || 'creator',
+          email: user.email,
+          avatarUrl: user.avatarUrl
+        };
+        setRecentAccounts(prev => {
+          const filtered = prev.filter(a => a.email.toLowerCase() !== hint.email.toLowerCase() && a.uid !== hint.uid);
+          const next = [hint, ...filtered].slice(0, 5);
+          safeSetStorage("creatorx_recent_accounts", next);
+          return next;
+        });
+      }
+    } else {
+      try {
+        localStorage.removeItem("creatorx_current_user");
+      } catch {}
+      const guestSearches = safeGetStorage<string[]>(getRecentSearchesStorageKey(null), []);
+      setRecentSearches(Array.isArray(guestSearches) ? guestSearches.filter((s) => typeof s === 'string' && s.trim().length > 0) : []);
+    }
+  };
+
+  const [authSessionToken, setAuthSessionToken] = useState<string | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'signup' | 'forgot' | 'reset'>('login');
+  const [authModalPrefillEmail, setAuthModalPrefillEmail] = useState<string | null>(null);
+  const [isAppInitializing, setIsAppInitializing] = useState<boolean>(true);
+  const [feedLoading, setFeedLoading] = useState<boolean>(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
+
+  const finishAppInitializing = () => setIsAppInitializing(false);
+
+  const openAuthModal = (mode: 'login' | 'signup' | 'forgot' | 'reset' = 'login', options?: { email?: string }) => {
+    setAuthModalMode(mode);
+    setAuthModalPrefillEmail(options?.email !== undefined ? options.email : null);
+    setAuthModalOpen(true);
+  };
+
+  // Sync Supabase user session & profiles row on startup and auth changes
+  useEffect(() => {
+    const syncSupabaseUser = async (u: any) => {
+      if (!u) return;
+      const dbProfile = await dbFetchProfileById(u.id);
+      const updated: UserProfile = {
+        uid: u.id,
+        name: dbProfile?.name || u.user_metadata?.name || u.email?.split('@')[0] || "Creator",
+        email: dbProfile?.email || u.email || "",
+        username: dbProfile?.username || u.user_metadata?.username || u.email?.split('@')[0] || "creator",
+        phone: dbProfile?.phone || u.phone || "",
+        avatarUrl: dbProfile ? (dbProfile.avatarUrl || '') : (u.user_metadata?.avatar_url || ''),
+        bio: dbProfile?.bio || u.user_metadata?.bio || "Creating on Creator X.",
+        plan: dbProfile?.plan || UserPlan.FREE,
+        balance: dbProfile?.balance ?? 0,
+        referralCode: dbProfile?.referralCode || `CX-${u.id.substring(0, 6).toUpperCase()}`,
+        agentStatus: dbProfile?.agentStatus ?? false,
+        createdAt: dbProfile?.createdAt || u.created_at || new Date().toISOString(),
+        allow_contact_discovery: dbProfile?.allow_contact_discovery,
+        is_discoverable: dbProfile?.is_discoverable,
+        who_can_message: dbProfile?.who_can_message,
+        who_can_view_posts: dbProfile?.who_can_view_posts,
+        contact_syncing_enabled: dbProfile?.contact_syncing_enabled
+      };
+      setCurrentUser(updated);
+
+      const localSearches = safeGetStorage<string[]>(getRecentSearchesStorageKey(u.id), []);
+      const remoteSearches = Array.isArray(u.user_metadata?.recent_searches)
+        ? (u.user_metadata.recent_searches as unknown[]).filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        : [];
+      const seen = new Set<string>();
+      const mergedSearches: string[] = [];
+      for (const term of [...localSearches, ...remoteSearches]) {
+        const clean = term.trim();
+        const key = clean.toLowerCase();
+        if (clean && !seen.has(key)) {
+          seen.add(key);
+          mergedSearches.push(clean);
+        }
+      }
+      const cappedSearches = mergedSearches.slice(0, 20);
+      safeSetStorage(getRecentSearchesStorageKey(u.id), cappedSearches);
+      setRecentSearches(cappedSearches);
+
+      if (dbProfile) {
+        setPrivacySettings(prev => ({
+          ...prev,
+          isPrivateAccount: dbProfile.is_discoverable === false,
+          directMessagePermissions: dbProfile.who_can_message === 'none' ? 'off' : dbProfile.who_can_message === 'friends' ? 'followers' : (dbProfile.who_can_message || prev.directMessagePermissions),
+          allowContactDiscovery: dbProfile.allow_contact_discovery ?? prev.allowContactDiscovery,
+          contactSyncingEnabled: dbProfile.contact_syncing_enabled ?? prev.contactSyncingEnabled
+        }));
+      }
+    };
+
+    try {
+      const isRecoveryUrl =
+        typeof window !== 'undefined' &&
+        (window.location.search.includes('type=recovery') || window.location.hash.includes('type=recovery'));
+
+      if (isRecoveryUrl) {
+        setAuthModalMode('reset');
+        setAuthModalOpen(true);
+      }
+
+      supabase.auth.getSession().then(({ data }) => {
+        if (data?.session?.access_token) {
+          setAuthSessionToken(prev => prev || data.session!.access_token);
+        }
+        if (data?.session?.user) {
+          syncSupabaseUser(data.session.user);
+        }
+      }).catch(() => {});
+
+      const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+        if (session?.access_token) {
+          setAuthSessionToken(session.access_token);
+        }
+        if (event === 'PASSWORD_RECOVERY') {
+          setAuthModalMode('reset');
+          setAuthModalOpen(true);
+        }
+        if (event === 'SIGNED_OUT') {
+          setCurrentUser(null);
+          setAuthSessionToken(null);
+          setMonetizationData(DEFAULT_MONETIZATION_STATE);
+          setVerificationData({ status: 'not_applied' });
+          setProfileVisits(0);
+          setDirectMessages([]);
+          try {
+            localStorage.removeItem('creatorx_monetization_data');
+            localStorage.removeItem('creatorx_verification_data');
+            localStorage.removeItem('creatorx_direct_messages');
+          } catch {}
+        } else if (session?.user) {
+          syncSupabaseUser(session.user);
+        }
+      });
+
+      return () => {
+        authListener?.subscription?.unsubscribe();
+      };
+    } catch (e) {}
+  }, []);
+
+  const fetchCreatorContentFromServer = async (tokenOverride?: string | null) => {
+    const headers: Record<string, string> = {};
+    const token = tokenOverride ?? authSessionToken;
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch('/api/creator/content', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers
+    });
+    if (!res.ok) {
+      throw new Error('Failed to load creator content');
+    }
+    const data = await res.json();
+    if (!data?.success) return;
+
+    if (Array.isArray(data.videos)) {
+      const serverVideos = (data.videos as CreatorVideo[]).filter(v => v?.id && !v.isSample && !SAMPLE_VIDEO_IDS.has(v.id));
+      setVideos(prev => {
+        const cleanPrev = prev.filter(v => v?.id && !v.isSample && !SAMPLE_VIDEO_IDS.has(v.id));
+        const serverMap = new Map<string, CreatorVideo>(serverVideos.map(v => [v.id, v]));
+        const localUnsynced = cleanPrev.filter(v => !serverMap.has(v.id));
+        return [...serverVideos, ...localUnsynced];
+      });
+    }
+    if (Array.isArray(data.privateVideos)) {
+      setPrivateVideos(prev => {
+        if (!currentUser?.uid) return [];
+        const existingIds = new Set(prev.map(v => v.id));
+        const serverNew = data.privateVideos.filter((v: CreatorVideo) => v?.id && !existingIds.has(v.id));
+        return [...serverNew, ...prev];
+      });
+    }
+    if (Array.isArray(data.drafts)) {
+      setDrafts(prev => {
+        if (!currentUser?.uid) return [];
+        const existingIds = new Set(prev.map(d => d.id));
+        const serverNew = data.drafts.filter((d: VideoDraft) => d?.id && !existingIds.has(d.id));
+        return [...serverNew, ...prev];
+      });
+    }
+    if (Array.isArray(data.entries)) {
+      const serverEntries = (data.entries as CompetitionEntry[]).filter(
+        e => e?.id && !SAMPLE_ENTRY_IDS.has(e.id) && !SAMPLE_VIDEO_IDS.has(e.videoId)
+      );
+      setCompetitionEntries(prev => {
+        const cleanPrev = prev.filter(e => e?.id && !SAMPLE_ENTRY_IDS.has(e.id) && !SAMPLE_VIDEO_IDS.has(e.videoId));
+        const serverMap = new Map<string, CompetitionEntry>(serverEntries.map(e => [e.id, e]));
+        const localOnly = cleanPrev.filter(e => !serverMap.has(e.id));
+        return [...serverEntries, ...localOnly];
+      });
+    }
+    if (Array.isArray(data.creators)) {
+      const serverCreators = (data.creators as CreatorProfileData[]).filter(
+        c => c?.id && !SAMPLE_CREATOR_IDS.has(c.id)
+      );
+      setCreators(serverCreators);
+      safeSetStorage("creatorx_creators", serverCreators);
+    }
+    if (Array.isArray(data.followedCreatorIds) && token) {
+      setFollowedCreatorIds(data.followedCreatorIds);
+    }
+    if (Array.isArray(data.directMessages) && token) {
+      setDirectMessages(prev => {
+        const map = new Map<string, DirectMessageItem>();
+        for (const m of data.directMessages) {
+          if (m?.id) map.set(m.id, m);
+        }
+        for (const m of prev) {
+          if (m?.id && !map.has(m.id)) map.set(m.id, m);
+        }
+        const merged = Array.from(map.values());
+        safeSetStorage("creatorx_direct_messages", merged);
+        return merged;
+      });
+    }
+    if (typeof data.profileVisits === 'number') {
+      setProfileVisits(data.profileVisits);
+    }
+  };
+
+  const refreshFeed = async () => {
+    setFeedLoading(true);
+    setFeedError(null);
+    try {
+      await Promise.all([
+        fetchCreatorContentFromServer(),
+        fetchMusicCatalogue({ tab: 'all' }).then(data => {
+          const tracks = data.tracks || [];
+          setSounds(tracks);
+          safeSetStorage("creatorx_cached_sounds", tracks.slice(0, 120));
+        })
+      ]);
+    } catch {
+      setFeedError('Unable to refresh feed right now. Please try again.');
+    } finally {
+      setFeedLoading(false);
+    }
+  };
+
+  // Hydrate server-backed session, uploaded music catalogue, and persisted creator content across page refreshes
+  useEffect(() => {
+    let active = true;
+    const initTimeout = setTimeout(() => {
+      if (active) setIsAppInitializing(false);
+    }, 1400);
+
+    const bootstrap = async () => {
+      try {
+        let resolvedToken: string | null = null;
+        const sessionRes = await fetch('/api/auth/session', { method: 'GET', credentials: 'same-origin' }).catch(() => null);
+        if (sessionRes && sessionRes.ok) {
+          const data = await sessionRes.json().catch(() => null);
+          if (active && data?.authenticated && data?.user) {
+            setCurrentUser(data.user);
+            if (data.sessionToken) {
+              resolvedToken = data.sessionToken;
+              setAuthSessionToken(data.sessionToken);
+            }
+          }
+        }
+
+        await Promise.allSettled([
+          fetchMusicCatalogue({ tab: 'all' }).then(data => {
+            if (!active) return;
+            const tracks = data.tracks || [];
+            setSounds(tracks);
+            safeSetStorage("creatorx_cached_sounds", tracks.slice(0, 120));
+          }),
+          fetchCreatorContentFromServer(resolvedToken)
+        ]);
+      } finally {
+        if (active) {
+          clearTimeout(initTimeout);
+          setIsAppInitializing(false);
+        }
+      }
+    };
+
+    bootstrap();
+
+    return () => {
+      active = false;
+      clearTimeout(initTimeout);
+    };
+  }, []);
+
+  // Re-scope private videos, drafts, monetization, and verification cleanly whenever authenticated user changes
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setPrivateVideos([]);
+      setDrafts([]);
+      setEditingDraft(null);
+      setProfileVisits(0);
+      return;
+    }
+
+    const uid = currentUser.uid;
+    const scopedPriv = safeGetStorage<CreatorVideo[]>(`creatorx_private_videos_${uid}`, []);
+    const legacyPriv = safeGetStorage<CreatorVideo[]>("creatorx_private_videos", []).filter(v => v.creatorId === uid);
+    const mergedPriv = scopedPriv.length > 0 ? scopedPriv : legacyPriv;
+    setPrivateVideos(mergedPriv);
+
+    const scopedDrafts = safeGetStorage<VideoDraft[]>(`creatorx_drafts_${uid}`, []);
+    const legacyDrafts = safeGetStorage<VideoDraft[]>("creatorx_drafts", []).filter(d => d.creatorId === uid);
+    const mergedDrafts = scopedDrafts.length > 0 ? scopedDrafts : legacyDrafts;
+    setDrafts(mergedDrafts);
+
+    fetchCreatorContentFromServer(authSessionToken).catch(() => {});
+
+    if (!uid.startsWith('guest_')) {
+      (async () => {
+        try {
+          const headers: Record<string, string> = {};
+          const token =
+            authSessionToken ||
+            (await supabase.auth.getSession().catch(() => null))?.data?.session?.access_token ||
+            null;
+          if (token) headers['Authorization'] = `Bearer ${token}`;
+
+          const [monRes, verRes] = await Promise.all([
+            fetch('/api/creator/monetization', { method: 'GET', credentials: 'same-origin', headers }).catch(() => null),
+            fetch('/api/creator/verification', { method: 'GET', credentials: 'same-origin', headers }).catch(() => null)
+          ]);
+
+          if (monRes && monRes.ok) {
+            const mData = await monRes.json().catch(() => null);
+            if (mData?.success && mData.monetization) {
+              setMonetizationData(mData.monetization);
+              safeSetStorage("creatorx_monetization_data", mData.monetization);
+            }
+          }
+          if (verRes && verRes.ok) {
+            const vData = await verRes.json().catch(() => null);
+            if (vData?.success && vData.verification) {
+              setVerificationData(vData.verification);
+              safeSetStorage("creatorx_verification_data", vData.verification);
+            }
+          }
+        } catch {}
+      })();
+    }
+  }, [currentUser?.uid, authSessionToken]);
+
+  // Save changes to localStorage for offline robustness
+  useEffect(() => {
+    safeSetStorage("creatorx_videos", videos);
+  }, [videos]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_competitions", competitions);
+  }, [competitions]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_competition_entries", competitionEntries);
+  }, [competitionEntries]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_competition_votes", competitionVotes);
+  }, [competitionVotes]);
+
+  // Sync browser URL path, popstate navigation, and per-route document metadata
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const targetPath = getPathForState(currentTab, selectedCompetitionId);
+    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (currentPath !== targetPath) {
+      window.history.pushState({ tab: currentTab, competitionId: selectedCompetitionId }, '', targetPath);
+    }
+
+    const meta = ROUTE_SEO_META[currentTab] || ROUTE_SEO_META.home;
+    const fullUrl = `https://creatorx.app${targetPath}`;
+    document.title = meta.title;
+
+    const setMetaTag = (selector: string, content: string) => {
+      const el = document.querySelector(selector);
+      if (el) el.setAttribute('content', content);
+    };
+
+    setMetaTag('meta[name="description"]', meta.description);
+    setMetaTag('meta[property="og:title"]', meta.title);
+    setMetaTag('meta[property="og:description"]', meta.description);
+    setMetaTag('meta[property="og:url"]', fullUrl);
+    setMetaTag('meta[name="twitter:title"]', meta.title);
+    setMetaTag('meta[name="twitter:description"]', meta.description);
+
+    let robotsMeta = document.querySelector('meta[name="robots"]');
+    if (!robotsMeta) {
+      robotsMeta = document.createElement('meta');
+      robotsMeta.setAttribute('name', 'robots');
+      document.head.appendChild(robotsMeta);
+    }
+    const isNoIndexRoute =
+      currentTab === 'not_found' ||
+      currentTab === 'inbox' ||
+      currentTab === 'create' ||
+      (currentTab === 'profile' && !viewingCreatorId);
+    robotsMeta.setAttribute('content', isNoIndexRoute ? 'noindex, nofollow' : 'index, follow');
+
+    const canonicalEl = document.querySelector('link[rel="canonical"]');
+    if (canonicalEl) {
+      canonicalEl.setAttribute('href', fullUrl);
+    }
+  }, [currentTab, selectedCompetitionId, viewingCreatorId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const resolved = resolveRouteFromPath(window.location.pathname);
+      setCurrentTabInternal(resolved.tab);
+      setSelectedCompetitionId(resolved.competitionId);
+      if (resolved.tab !== 'profile') {
+        setViewingCreatorId(null);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Handle incoming ?video= shared link deep-linking (runs once when target video becomes available)
+  const deepLinkAppliedRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || deepLinkAppliedRef.current) return;
+    try {
+      const vid = new URLSearchParams(window.location.search).get('video');
+      if (!vid) {
+        deepLinkAppliedRef.current = true;
+        return;
+      }
+      const visibleVideos = videos.filter(
+        v => !blockedUsers.includes(v.creatorId) && !blockedUsers.includes(v.creatorUsername)
+      );
+      if (visibleVideos.length > 0) {
+        const foundIdx = visibleVideos.findIndex(v => v.id === vid);
+        if (foundIdx !== -1) {
+          deepLinkAppliedRef.current = true;
+          setFeedFilter('for_you');
+          setActiveVideoIndex(foundIdx);
+          setCurrentTabInternal('home');
+        }
+      }
+    } catch {}
+  }, [videos, blockedUsers]);
+
+  // Fetch persistent competition votes & entry counts from backend
+  useEffect(() => {
+    let active = true;
+    const loadArenaState = async () => {
+      try {
+        const headers: Record<string, string> = {
+          'x-guest-id': getOrCreateGuestVoterId()
+        };
+        if (authSessionToken) {
+          headers['Authorization'] = `Bearer ${authSessionToken}`;
+        } else {
+          const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+          if (sessionData?.session?.access_token) {
+            headers['Authorization'] = `Bearer ${sessionData.session.access_token}`;
+          }
+        }
+
+        const votesRes = await fetch('/api/arena/votes', { headers });
+        const votesData = await votesRes.json();
+        if (active && votesData.success && votesData.votes && typeof votesData.votes === 'object') {
+          setCompetitionVotes(prev => {
+            const merged = { ...prev, ...votesData.votes };
+            safeSetStorage("creatorx_competition_votes", merged);
+            return merged;
+          });
+        }
+      } catch {}
+
+      try {
+        const countsRes = await fetch("/api/arena/entry-counts");
+        const countsData = await countsRes.json();
+        if (active && countsData.success && countsData.counts && typeof countsData.counts === 'object') {
+          setCompetitionEntries(prev => prev.map(e => {
+            const count = countsData.counts[e.id];
+            if (typeof count === 'number') {
+              return {
+                ...e,
+                votesCount: count,
+                upvotesCount: count
+              };
+            }
+            return e;
+          }));
+        }
+      } catch {}
+    };
+
+    loadArenaState();
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_liked_video_ids", likedVideoIds);
+  }, [likedVideoIds]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_followed_creator_ids", followedCreatorIds);
+  }, [followedCreatorIds]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_voted_entry_ids", votedEntryIds);
+  }, [votedEntryIds]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_comments", comments);
+  }, [comments]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_blocked_users", blockedUsers);
+  }, [blockedUsers]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_saved_video_ids", savedVideoIds);
+  }, [savedVideoIds]);
+
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    safeSetStorage(`creatorx_private_videos_${currentUser.uid}`, privateVideos);
+  }, [privateVideos, currentUser?.uid]);
+
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    safeSetStorage(`creatorx_drafts_${currentUser.uid}`, drafts);
+  }, [drafts, currentUser?.uid]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_privacy_settings", privacySettings);
+  }, [privacySettings]);
+
+  useEffect(() => {
+    safeSetStorage("creatorx_monetization_data", monetizationData);
+  }, [monetizationData]);
+
+  // Toggle Save/Bookmark video
+  const toggleSaveVideo = (videoId: string) => {
+    setSavedVideoIds(prev => {
+      const exists = prev.includes(videoId);
+      return exists ? prev.filter(id => id !== videoId) : [videoId, ...prev];
+    });
+  };
+
+  // Upload local blob/data/File media to Supabase Storage (when reachable) or persistent local server storage (/api/media/upload)
+  const uploadCreatorMedia = async (
+    mediaUrl: string | Blob,
+    filePrefix: string,
+    defaultExt: string,
+    onProgress?: (pct: number) => void
+  ): Promise<string> => {
+    if (typeof mediaUrl === 'string' && !mediaUrl.startsWith('blob:') && !mediaUrl.startsWith('data:')) {
+      onProgress?.(100);
+      return mediaUrl;
+    }
+
+    const fallbackMime =
+      defaultExt === 'pdf'
+        ? 'application/pdf'
+        : defaultExt === 'webp'
+        ? 'image/webp'
+        : defaultExt === 'png'
+        ? 'image/png'
+        : defaultExt === 'jpg' || defaultExt === 'jpeg'
+        ? 'image/jpeg'
+        : defaultExt === 'webm'
+        ? 'video/webm'
+        : defaultExt === 'mp3'
+        ? 'audio/mpeg'
+        : 'video/mp4';
+
+    const canUseSupabase =
+      Boolean(currentUser && !currentUser.uid.startsWith('guest_')) &&
+      (await isBrowserSupabaseReachable().catch(() => false));
+
+    if (canUseSupabase && currentUser) {
+      try {
+        const blob = typeof mediaUrl === 'string' ? await (await fetch(mediaUrl)).blob() : mediaUrl;
+        const mime = blob.type || fallbackMime;
+        const ext = mime.includes('png')
+          ? 'png'
+          : mime.includes('jpeg') || mime.includes('jpg')
+          ? 'jpg'
+          : mime.includes('webm')
+          ? 'webm'
+          : mime.includes('mp4')
+          ? 'mp4'
+          : defaultExt;
+        const storagePath = `${currentUser.uid}/${filePrefix}.${ext}`;
+        onProgress?.(35);
+        const { error: uploadErr } = await supabase.storage
+          .from('creator-videos')
+          .upload(storagePath, blob, { upsert: true, contentType: mime || undefined });
+        if (!uploadErr) {
+          const { data: pub } = supabase.storage.from('creator-videos').getPublicUrl(storagePath);
+          if (pub?.publicUrl) {
+            onProgress?.(100);
+            return pub.publicUrl;
+          }
+        }
+      } catch {
+        // Fall through to persistent same-origin upload endpoint
+      }
+    }
+
+    const activeToken =
+      authSessionToken ||
+      (await supabase.auth.getSession().catch(() => null))?.data?.session?.access_token ||
+      null;
+
+    return uploadMediaWithProgress(mediaUrl, filePrefix, fallbackMime, onProgress, activeToken);
+  };
+
+  const syncServerContent = (action: string, item: any) => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) return;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (authSessionToken) {
+      headers['Authorization'] = `Bearer ${authSessionToken}`;
+    }
+    fetch('/api/creator/content', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify({ action, item })
+    }).catch(() => {});
+  };
+
+  const persistGuestDraftMediaLocally = async (mediaUrl: string): Promise<string> => {
+    if (!mediaUrl.startsWith('blob:')) return mediaUrl;
+    const blob = await (await fetch(mediaUrl)).blob();
+    if (blob.size > 3_500_000) {
+      throw new Error('Sign in to save larger video drafts across sessions.');
+    }
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || mediaUrl));
+      reader.onerror = () => reject(new Error('Could not save draft locally.'));
+      reader.readAsDataURL(blob);
+    });
+  };
+
+  // Save video as Draft
+  const saveVideoAsDraft = async (draftData: Omit<VideoDraft, 'id' | 'savedAt' | 'creatorId'>): Promise<{ success: boolean; draftId: string }> => {
+    const draftId = `draft_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const isSignedIn = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
+    const creatorId = currentUser?.uid || getOrCreateGuestVoterId();
+
+    const defaultExt = draftData.mediaType === 'image' ? 'jpg' : 'webm';
+    const persistedVideoUrl = isSignedIn
+      ? await uploadCreatorMedia(draftData.videoUrl, draftId, defaultExt)
+      : await persistGuestDraftMediaLocally(draftData.videoUrl);
+    const persistedThumbUrl = draftData.thumbnailUrl
+      ? isSignedIn
+        ? await uploadCreatorMedia(draftData.thumbnailUrl, `${draftId}_thumb`, 'jpg')
+        : await persistGuestDraftMediaLocally(draftData.thumbnailUrl)
+      : undefined;
+
+    const newDraft: VideoDraft = {
+      ...draftData,
+      videoUrl: persistedVideoUrl,
+      thumbnailUrl: persistedThumbUrl,
+      id: draftId,
+      creatorId,
+      savedAt: 'Just now'
+    };
+
+    setDrafts(prev => [newDraft, ...prev.filter(d => d.id !== editingDraft?.id)]);
+    setEditingDraft(null);
+    if (isSignedIn) {
+      syncServerContent('save_draft', newDraft);
+    }
+
+    if (isSignedIn && currentUser) {
+      try {
+        await supabase.from('creator_drafts').insert({
+          id: newDraft.id,
+          creator_id: newDraft.creatorId,
+          caption: newDraft.caption,
+          hashtags: newDraft.hashtags,
+          category: newDraft.category,
+          video_url: newDraft.videoUrl,
+          saved_at: new Date().toISOString()
+        });
+      } catch {}
+    }
+
+    return { success: true, draftId };
+  };
+
+  // Save video as Private
+  const saveVideoAsPrivate = async (data: {
+    videoUrl: string;
+    thumbnailUrl?: string;
+    mediaType?: 'video' | 'image';
+    caption: string;
+    hashtags: string[];
+    category: any;
+    competitionId?: string | null;
+    arenaCategory?: any;
+    durationSeconds?: number;
+    aspectRatio?: '9:16' | '16:9' | '1:1';
+    soundId?: string;
+    soundTitle?: string;
+    soundArtist?: string;
+    soundCoverUrl?: string;
+    soundAudioUrl?: string;
+    soundTrimStart?: number;
+    originalAudioVolume?: number;
+    musicVolume?: number;
+    editorPreset?: string;
+    editorBakedAudio?: boolean;
+    allowComments?: boolean;
+    onUploadProgress?: (pct: number) => void;
+  }): Promise<{ success: boolean; videoId: string; message?: string }> => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      openAuthModal('login');
+      return { success: false, videoId: '', message: 'Please sign in to save private videos to your Creator X library.' };
+    }
+    const newVideoId = `vid_priv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const activeUid = currentUser.uid;
+    const activeUsername = currentUser.username || 'creator';
+    const activeName = currentUser.name || 'Creator X User';
+    const activeAvatar = currentUser.avatarUrl || '/avatar-default.svg';
+
+    const defaultExt = data.mediaType === 'image' ? 'jpg' : 'webm';
+    const persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, data.onUploadProgress);
+    const persistedThumbUrl = data.thumbnailUrl
+      ? await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg')
+      : undefined;
+
+    const privateVideo: CreatorVideo = {
+      id: newVideoId,
+      creatorId: activeUid,
+      creatorUsername: activeUsername,
+      creatorName: activeName,
+      creatorAvatar: activeAvatar,
+      creatorBio: currentUser?.bio || "Creating on Creator X",
+      videoUrl: persistedVideoUrl,
+      thumbnailUrl: persistedThumbUrl,
+      mediaType: data.mediaType || 'video',
+      caption: data.caption,
+      hashtags: data.hashtags,
+      category: data.category || 'general',
+      arenaCategory: data.arenaCategory || null,
+      competitionId: data.competitionId || null,
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      viewsCount: 0,
+      visibility: 'private',
+      allowComments: data.allowComments ?? true,
+      isLiked: false,
+      isFollowing: false,
+      createdAt: new Date().toISOString(),
+      durationSeconds: data.durationSeconds || 15,
+      aspectRatio: data.aspectRatio || '9:16',
+      soundId: data.soundId,
+      soundTitle: data.soundTitle,
+      soundArtist: data.soundArtist,
+      soundCoverUrl: data.soundCoverUrl,
+      soundAudioUrl: data.soundAudioUrl,
+      soundTrimStart: data.soundTrimStart,
+      originalAudioVolume: data.originalAudioVolume,
+      musicVolume: data.musicVolume,
+      editorPreset: data.editorPreset,
+      editorBakedAudio: data.editorBakedAudio,
+      isSample: false
+    };
+
+    setPrivateVideos(prev => [privateVideo, ...prev]);
+    syncServerContent('save_private', privateVideo);
+
+    if (currentUser && !currentUser.uid.startsWith('guest_')) {
+      try {
+        await supabase.from('creator_videos').insert({
+          id: privateVideo.id,
+          creator_id: currentUser.uid,
+          creator_username: privateVideo.creatorUsername,
+          creator_name: privateVideo.creatorName,
+          creator_avatar: privateVideo.creatorAvatar,
+          video_url: privateVideo.videoUrl,
+          thumbnail_url: privateVideo.thumbnailUrl || null,
+          caption: privateVideo.caption,
+          hashtags: privateVideo.hashtags,
+          category: privateVideo.category,
+          sound_id: privateVideo.soundId || null,
+          sound_title: privateVideo.soundTitle || null,
+          sound_artist: privateVideo.soundArtist || null,
+          sound_cover_url: privateVideo.soundCoverUrl || null,
+          sound_audio_url: privateVideo.soundAudioUrl || null,
+          sound_trim_start: privateVideo.soundTrimStart ?? 0,
+          original_audio_volume: privateVideo.originalAudioVolume ?? 100,
+          music_volume: privateVideo.musicVolume ?? 70,
+          editor_baked_audio: Boolean(privateVideo.editorBakedAudio),
+          visibility: 'private',
+          is_sample: false
+        });
+      } catch {}
+    }
+
+    return { success: true, videoId: newVideoId };
+  };
+
+  // Publish Draft
+  const publishDraft = async (draftId: string): Promise<{ success: boolean; videoId?: string; message: string }> => {
+    const draft = drafts.find(d => d.id === draftId);
+    if (!draft) {
+      return { success: false, message: "Draft not found." };
+    }
+
+    const res = await publishVideo({
+      videoUrl: draft.videoUrl,
+      thumbnailUrl: draft.thumbnailUrl,
+      mediaType: draft.mediaType,
+      caption: draft.caption,
+      hashtags: draft.hashtags,
+      category: draft.category,
+      competitionId: draft.competitionId,
+      arenaCategory: draft.arenaCategory,
+      durationSeconds: draft.durationSeconds,
+      aspectRatio: draft.aspectRatio,
+      soundId: draft.soundId,
+      soundTitle: draft.soundTitle,
+      soundArtist: draft.soundArtist,
+      soundCoverUrl: draft.soundCoverUrl,
+      soundAudioUrl: draft.soundAudioUrl,
+      soundTrimStart: draft.soundTrimStart,
+      originalAudioVolume: draft.originalAudioVolume,
+      musicVolume: draft.musicVolume,
+      editorPreset: draft.editorPreset,
+      editorBakedAudio: draft.editorBakedAudio
+    });
+
+    if (res.success) {
+      setDrafts(prev => prev.filter(d => d.id !== draftId));
+      syncServerContent('delete_draft', { id: draftId });
+    }
+
+    return res;
+  };
+
+  // Delete Draft
+  const deleteDraft = (draftId: string) => {
+    setDrafts(prev => prev.filter(d => d.id !== draftId));
+    syncServerContent('delete_draft', { id: draftId });
+    try {
+      supabase.from('creator_drafts').delete().eq('id', draftId).then(() => {});
+    } catch {}
+  };
+
+  // Delete Video (public or private)
+  const deleteVideo = (videoId: string) => {
+    setVideos(prev => prev.filter(v => v.id !== videoId));
+    setPrivateVideos(prev => prev.filter(v => v.id !== videoId));
+    syncServerContent('delete_video', { id: videoId });
+    try {
+      supabase.from('creator_videos').delete().eq('id', videoId).then(() => {});
+    } catch {}
+  };
+
+  // Make a private video public
+  const makePrivateVideoPublic = (videoId: string) => {
+    const target = privateVideos.find(v => v.id === videoId);
+    if (!target) return;
+    const publicCopy: CreatorVideo = { ...target, visibility: 'public' };
+    setPrivateVideos(prev => prev.filter(v => v.id !== videoId));
+    setVideos(prev => [publicCopy, ...prev.filter(v => v.id !== videoId)]);
+    syncServerContent('make_public', { id: videoId });
+    try {
+      supabase.from('creator_videos').update({ visibility: 'public' }).eq('id', videoId).then(() => {});
+    } catch {}
+  };
+
+  // Make a public video private
+  const makePublicVideoPrivate = (videoId: string) => {
+    const target = videos.find(v => v.id === videoId);
+    if (!target) return;
+    const privateCopy: CreatorVideo = { ...target, visibility: 'private' };
+    setVideos(prev => prev.filter(v => v.id !== videoId));
+    setPrivateVideos(prev => [privateCopy, ...prev.filter(v => v.id !== videoId)]);
+    syncServerContent('make_private', { id: videoId });
+    try {
+      supabase.from('creator_videos').update({ visibility: 'private' }).eq('id', videoId).then(() => {});
+    } catch {}
+  };
+
+  // Update Privacy Settings & sync relevant fields to Supabase profiles
+  const updatePrivacySettings = (updates: Partial<CreatorPrivacySettings>) => {
+    setPrivacySettings(prev => {
+      const next = { ...prev, ...updates };
+      safeSetStorage("creatorx_privacy_settings", next);
+      if (updates.startMuted !== undefined) {
+        setIsMuted(updates.startMuted);
+      }
+      if (currentUser && !currentUser.uid.startsWith('guest_')) {
+        try {
+          supabase.from('profiles').update({
+            is_discoverable: !next.isPrivateAccount,
+            who_can_message: next.directMessagePermissions === 'off' ? 'none' : next.directMessagePermissions === 'followers' ? 'friends' : 'everyone',
+            allow_contact_discovery: next.allowContactDiscovery !== false,
+            contact_syncing_enabled: next.contactSyncingEnabled === true
+          }).eq('id', currentUser.uid).then(() => {});
+        } catch {}
+      }
+      return next;
+    });
+  };
+
+  const resolveAuthHeaders = async (includeJson = true): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {};
+    if (includeJson) headers['Content-Type'] = 'application/json';
+    const token =
+      authSessionToken ||
+      (await supabase.auth.getSession().catch(() => null))?.data?.session?.access_token ||
+      null;
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    return headers;
+  };
+
+  // Record genuine video views & profile visits (server deduped)
+  const recordVideoView = (videoId: string) => {
+    if (!videoId) return;
+    resolveAuthHeaders(true).then((headers) => {
+      headers['x-guest-id'] = getOrCreateGuestVoterId();
+      return fetch('/api/creator/engagement', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ type: 'video_view', targetId: videoId })
+      });
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.success && data.counted) {
+          setVideos(prev => prev.map(v =>
+            v.id === videoId
+              ? { ...v, viewsCount: typeof data.viewsCount === 'number' ? data.viewsCount : (v.viewsCount || 0) + 1 }
+              : v
+          ));
+        }
+      })
+      .catch(() => {});
+  };
+
+  const recordProfileVisit = (creatorId: string) => {
+    if (!creatorId) return;
+    if (currentUser?.uid && creatorId === currentUser.uid) return;
+    resolveAuthHeaders(true).then((headers) => {
+      headers['x-guest-id'] = getOrCreateGuestVoterId();
+      return fetch('/api/creator/engagement', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ type: 'profile_visit', targetId: creatorId })
+      });
+    }).catch(() => {});
+  };
+
+  // Apply for Monetization
+  const applyForMonetization = async (): Promise<{ success: boolean; message: string }> => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      openAuthModal('login');
+      return { success: false, message: 'Please sign in to apply for monetization.' };
+    }
+    try {
+      const headers = await resolveAuthHeaders(true);
+      const res = await fetch('/api/creator/monetization', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ action: 'apply', currency: monetizationData.currency })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        return { success: false, message: data?.error || 'Could not submit application.' };
+      }
+      if (data.monetization) {
+        setMonetizationData(data.monetization);
+        safeSetStorage("creatorx_monetization_data", data.monetization);
+      }
+      return {
+        success: true,
+        message: data.message || "Application submitted! Creator X will verify your account activity."
+      };
+    } catch {
+      return { success: false, message: 'Network error while submitting application.' };
+    }
+  };
+
+  // Save Payout Settings
+  const savePayoutSettings = async (
+    method: 'bank_transfer' | 'payfast' | 'paypal',
+    accountIdentifier: string
+  ): Promise<{ success: boolean; message: string }> => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      openAuthModal('login');
+      return { success: false, message: 'Please sign in to save payout settings.' };
+    }
+    try {
+      const headers = await resolveAuthHeaders(true);
+      const res = await fetch('/api/creator/monetization', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ action: 'save_payout', method, accountIdentifier })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        return { success: false, message: data?.error || 'Could not save payout settings.' };
+      }
+      if (data.monetization) {
+        setMonetizationData(data.monetization);
+        safeSetStorage("creatorx_monetization_data", data.monetization);
+      }
+      return { success: true, message: data.message || 'Payout settings saved.' };
+    } catch {
+      return { success: false, message: 'Network error while saving payout settings.' };
+    }
+  };
+
+  // Request Monetization EFT Payout
+  const requestMonetizationPayout = async (
+    amount: number,
+    method: 'bank_transfer' | 'payfast' | 'paypal',
+    destination: string
+  ): Promise<{ success: boolean; message: string }> => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      openAuthModal('login');
+      return { success: false, message: 'Please sign in to request a payout.' };
+    }
+    if (isNaN(amount) || amount <= 0) {
+      return { success: false, message: 'Enter a valid payout amount.' };
+    }
+    if (amount > monetizationData.verifiedEarnings) {
+      return { success: false, message: 'Insufficient available balance.' };
+    }
+    try {
+      const headers = await resolveAuthHeaders(true);
+      const res = await fetch('/api/creator/monetization', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({
+          action: 'request_payout',
+          amount,
+          method,
+          accountIdentifier: destination
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        return { success: false, message: data?.error || 'Could not process payout request.' };
+      }
+      if (data.monetization) {
+        setMonetizationData(data.monetization);
+        safeSetStorage("creatorx_monetization_data", data.monetization);
+      }
+      return {
+        success: true,
+        message: data.message || `EFT payout of ${monetizationData.currency === 'USD' ? '$' : 'R'} ${amount.toFixed(2)} submitted.`
+      };
+    } catch {
+      return { success: false, message: 'Network error while requesting payout.' };
+    }
+  };
+
+  // Submit Verification Application (Organic or Paid)
+  const submitVerificationApplication = async (
+    data: Partial<CreatorVerificationData> & { documentFile?: File | null }
+  ): Promise<{ success: boolean; message: string }> => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      openAuthModal('login');
+      return { success: false, message: 'Please sign in to submit verification credentials.' };
+    }
+    try {
+      let documentUrl = data.documentUrl || '';
+      if (data.documentFile) {
+        const mime = (data.documentFile.type || '').toLowerCase();
+        const ext = mime.includes('pdf') ? 'pdf' : mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+        documentUrl = await uploadCreatorMedia(
+          data.documentFile,
+          `id_doc_${currentUser.uid}_${Date.now()}`,
+          ext
+        );
+      }
+      const headers = await resolveAuthHeaders(true);
+      const res = await fetch('/api/creator/verification', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({
+          route: data.route || 'organic',
+          fullName: data.fullName,
+          documentType: data.documentType,
+          documentNumber: data.documentNumber,
+          notabilityCategory: data.notabilityCategory,
+          notabilityLinks: data.notabilityLinks,
+          documentUrl
+        })
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.success) {
+        return { success: false, message: payload?.error || 'Could not submit verification request.' };
+      }
+      if (payload.verification) {
+        setVerificationData(payload.verification);
+        safeSetStorage("creatorx_verification_data", payload.verification);
+      }
+      return {
+        success: true,
+        message: payload.message || "Application submitted securely. Creator X trust and identity team will authenticate your account."
+      };
+    } catch {
+      return { success: false, message: 'Network error while uploading verification document.' };
+    }
+  };
+
+  // Cancel Paid Verification Subscription
+  const cancelPaidVerification = async (): Promise<{ success: boolean; message: string }> => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      openAuthModal('login');
+      return { success: false, message: 'Please sign in first.' };
+    }
+    try {
+      const headers = await resolveAuthHeaders(true);
+      const res = await fetch('/api/creator/verification', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ action: 'cancel_paid' })
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.success) {
+        return { success: false, message: payload?.error || 'Could not cancel subscription.' };
+      }
+      if (payload.verification) {
+        setVerificationData(payload.verification);
+        safeSetStorage("creatorx_verification_data", payload.verification);
+      }
+      return { success: true, message: payload.message || 'Paid verification subscription cancelled.' };
+    } catch {
+      return { success: false, message: 'Network error while updating verification subscription.' };
+    }
+  };
+
+  const setCurrentTab = (tab: CreatorXTab) => {
+    // If 'discover' was requested, map cleanly to 'community'
+    const targetTab: CreatorXTab = tab === 'discover' ? 'community' : tab;
+    setCreateInitialStage('gallery');
+    setCurrentTabInternal(targetTab);
+    // When changing main tabs, reset specific viewing overlay unless staying on profile
+    if (targetTab !== 'profile') {
+      setViewingCreatorId(null);
+    }
+    if (targetTab !== 'arena') {
+      setSelectedCompetitionId(null);
+    }
+  };
+
+  const openGoLive = () => {
+    setTargetCompetitionForCreate(null);
+    setEditingDraft(null);
+    setCreateInitialStage('live');
+    setCurrentTabInternal('create');
+  };
+
+  // Sound operations
+  const toggleSaveSound = (soundId: string, soundObj?: CreatorSound) => {
+    if (soundObj) {
+      rememberSound(soundObj);
+    }
+    setSavedSoundIds(prev => {
+      const isSaved = prev.includes(soundId);
+      const updated = isSaved ? prev.filter(id => id !== soundId) : [...prev, soundId];
+      safeSetStorage("creatorx_saved_sound_ids", updated);
+      return updated;
+    });
+  };
+
+  const getSoundById = (id: string): CreatorSound | null => {
+    return sounds.find(s => s.id === id) || null;
+  };
+
+  const incrementShareCount = (videoId: string) => {
+    setVideos(prev => prev.map(v => {
+      if (v.id !== videoId) return v;
+      const nextCount = (v.sharesCount || 0) + 1;
+      syncServerContent('share_video', { id: videoId, sharesCount: nextCount });
+      return { ...v, sharesCount: nextCount };
+    }));
+  };
+
+  // Native & Fallback Sharing
+  const shareVideo = async (video: CreatorVideo): Promise<{ success: boolean; method: string }> => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creatorx.app';
+    const shareUrl = `${origin}/?video=${encodeURIComponent(video.id)}`;
+    const shareTitle = video.caption
+      ? `${video.caption.slice(0, 60)} — Creator X`
+      : `Creator X — @${video.creatorUsername}`;
+    const shareText = `Watch @${video.creatorUsername} on Creator X${video.caption ? `: ${video.caption}` : ''}`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: shareUrl
+        });
+        incrementShareCount(video.id);
+        return { success: true, method: 'native' };
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          return { success: false, method: 'cancelled' };
+        }
+      }
+    }
+
+    setActiveShareVideo(video);
+    return { success: true, method: 'modal' };
+  };
+
+  // Direct messaging operations
+  const sendDirectMessage = (recipientId: string, text: string) => {
+    if (!text.trim()) return;
+    const recipient = creators.find(c => c.id === recipientId || c.username === recipientId);
+    const activeUid = currentUser?.uid || getOrCreateGuestVoterId();
+    const activeName = currentUser?.name || 'Creator X Visitor';
+    const activeUsername = currentUser?.username || 'visitor';
+    const activeAvatar = currentUser?.avatarUrl || '/avatar-default.svg';
+    const newMsg: DirectMessageItem = {
+      id: `dm_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      conversationId: recipientId,
+      senderId: activeUid,
+      senderName: activeName,
+      senderUsername: activeUsername,
+      senderAvatar: activeAvatar,
+      recipientId: recipientId,
+      recipientUsername: recipient?.username || recipientId,
+      text: text.trim(),
+      sentAt: 'Just now',
+      read: true
+    };
+    setDirectMessages(prev => {
+      const updated = [...prev, newMsg];
+      safeSetStorage("creatorx_direct_messages", updated);
+      return updated;
+    });
+    if (currentUser && !currentUser.uid.startsWith('guest_')) {
+      syncServerContent('send_dm', newMsg);
+    }
+  };
+
+  const markDirectMessagesRead = (partnerId: string) => {
+    if (!partnerId) return;
+    setDirectMessages(prev => {
+      let changed = false;
+      const updated = prev.map(m => {
+        const matches =
+          m.conversationId === partnerId ||
+          m.senderId === partnerId ||
+          m.recipientId === partnerId;
+        if (matches && !m.read) {
+          changed = true;
+          return { ...m, read: true };
+        }
+        return m;
+      });
+      if (!changed) return prev;
+      safeSetStorage("creatorx_direct_messages", updated);
+      return updated;
+    });
+    if (currentUser && !currentUser.uid.startsWith('guest_')) {
+      syncServerContent('mark_dms_read', { partnerId });
+    }
+  };
+
+  const playVideoById = (id: string) => {
+    const filteredList = videos.filter(v => !blockedUsers.includes(v.creatorId) && !blockedUsers.includes(v.creatorUsername));
+    const idx = filteredList.findIndex(v => v.id === id);
+    if (idx >= 0) {
+      setFeedFilter('for_you');
+      setActiveVideoIndex(idx);
+      setCurrentTab('home');
+    }
+  };
+
+  // Like video
+  const likeVideo = (videoId: string) => {
+    const isCurrentlyLiked = likedVideoIds.includes(videoId);
+    const newLikedIds = isCurrentlyLiked 
+      ? likedVideoIds.filter(id => id !== videoId)
+      : [...likedVideoIds, videoId];
+
+    setLikedVideoIds(newLikedIds);
+
+    setVideos(prev => prev.map(v => {
+      if (v.id === videoId) {
+        const nextLikesCount = isCurrentlyLiked ? Math.max(0, v.likesCount - 1) : v.likesCount + 1;
+        syncServerContent('like_video', { id: videoId, liked: !isCurrentlyLiked, likesCount: nextLikesCount });
+        return {
+          ...v,
+          likesCount: nextLikesCount,
+          isLiked: !isCurrentlyLiked
+        };
+      }
+      return v;
+    }));
+  };
+
+  // Follow creator
+  const followCreator = (creatorId: string) => {
+    const isCurrentlyFollowing = followedCreatorIds.includes(creatorId);
+    const newFollowed = isCurrentlyFollowing
+      ? followedCreatorIds.filter(id => id !== creatorId)
+      : [...followedCreatorIds, creatorId];
+
+    setFollowedCreatorIds(newFollowed);
+
+    // Update videos
+    setVideos(prev => prev.map(v => {
+      if (v.creatorId === creatorId || v.creatorUsername === creatorId) {
+        return { ...v, isFollowing: !isCurrentlyFollowing };
+      }
+      return v;
+    }));
+
+    // Update creators directory
+    setCreators(prev => prev.map(c => {
+      if (c.id === creatorId || c.username === creatorId) {
+        return {
+          ...c,
+          isFollowing: !isCurrentlyFollowing,
+          followersCount: isCurrentlyFollowing ? Math.max(0, c.followersCount - 1) : c.followersCount + 1
+        };
+      }
+      return c;
+    }));
+
+    if (currentUser && !currentUser.uid.startsWith('guest_')) {
+      syncServerContent('follow_creator', { creatorId, following: !isCurrentlyFollowing });
+    }
+  };
+
+  // Add Comment
+  const addComment = (videoId: string, text: string) => {
+    if (!text.trim()) return;
+    const targetVideo = videos.find(v => v.id === videoId);
+    if (targetVideo?.allowComments === false) return;
+
+    const newComment: VideoComment = {
+      id: `comm_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      videoId,
+      userId: currentUser?.uid || "guest",
+      userName: currentUser?.name || "You",
+      userAvatar: currentUser?.avatarUrl || '/avatar-default.svg',
+      text: text.trim(),
+      createdAt: new Date().toISOString(),
+      likesCount: 0,
+      isLiked: false
+    };
+
+    setComments(prev => {
+      const existing = prev[videoId] || [];
+      return {
+        ...prev,
+        [videoId]: [newComment, ...existing]
+      };
+    });
+
+    // Increment count on video and persist to Supabase
+    setVideos(prev => prev.map(v => {
+      if (v.id === videoId) {
+        const nextCommentsCount = (v.commentsCount || 0) + 1;
+        syncServerContent('add_comment', {
+          id: videoId,
+          commentId: newComment.id,
+          userName: newComment.userName,
+          userAvatar: newComment.userAvatar,
+          text: newComment.text,
+          commentsCount: nextCommentsCount
+        });
+        return { ...v, commentsCount: nextCommentsCount };
+      }
+      return v;
+    }));
+  };
+
+  // Like Comment
+  const likeComment = (videoId: string, commentId: string) => {
+    setComments(prev => {
+      const list = prev[videoId] || [];
+      const updated = list.map(c => {
+        if (c.id === commentId) {
+          const isLiked = !c.isLiked;
+          return {
+            ...c,
+            isLiked,
+            likesCount: isLiked ? c.likesCount + 1 : Math.max(0, c.likesCount - 1)
+          };
+        }
+        return c;
+      });
+      return { ...prev, [videoId]: updated };
+    });
+  };
+
+  // Normalize competition identifier (handles slug vs id mapping)
+  const normalizeCompId = (id?: string | null): string => {
+    if (!id) return '';
+    if (id === 'epic-fail-arena' || id === 'arena-epic-fail-2026') return 'arena-epic-fail-2026';
+    if (id === 'creator-x-star-search' || id === 'arena-star-search-2026') return 'arena-star-search-2026';
+    return id;
+  };
+
+  const hasVotedInCompetition = (competitionId: string): boolean => {
+    const norm = normalizeCompId(competitionId);
+    return Boolean(competitionVotes[norm]);
+  };
+
+  const getVotedEntryForCompetition = (competitionId: string): string | null => {
+    const norm = normalizeCompId(competitionId);
+    return competitionVotes[norm] || null;
+  };
+
+  // Vote for participant in Arena: STRICT 1 VOTE PER COMPETITION (UP THUMB ONLY)
+  const voteParticipant = async (
+    entryId: string,
+    _voteType?: 'up' | 'down'
+  ): Promise<{ success: boolean; message: string; competitionId?: string; entryId?: string }> => {
+    const targetEntry = competitionEntries.find(e => e.id === entryId);
+    if (!targetEntry) {
+      return {
+        success: false,
+        message: "Competition participant not found."
+      };
+    }
+
+    const currentUid = currentUser?.uid;
+    const currentUsername = currentUser?.username;
+    if (
+      (currentUid && targetEntry.creatorId === currentUid) ||
+      (currentUsername && targetEntry.creatorUsername.toLowerCase() === currentUsername.toLowerCase())
+    ) {
+      return {
+        success: false,
+        message: "You cannot vote for your own entry."
+      };
+    }
+
+    const compId = normalizeCompId(targetEntry.competitionId);
+
+    // Enforce 1 vote per competition: Check if user already voted in this competition
+    const existingVotedEntryId = competitionVotes[compId];
+    if (existingVotedEntryId) {
+      if (existingVotedEntryId === entryId) {
+        return {
+          success: false,
+          message: "Your vote for this participant has already been submitted.",
+          competitionId: compId,
+          entryId
+        };
+      } else {
+        return {
+          success: false,
+          message: "You have already cast your 1 vote in this competition. Only 1 vote per competition is allowed.",
+          competitionId: compId,
+          entryId: existingVotedEntryId
+        };
+      }
+    }
+
+    // 1. Record in competitionVotes state
+    const nextCompVotes = {
+      ...competitionVotes,
+      [compId]: entryId
+    };
+    setCompetitionVotes(nextCompVotes);
+    safeSetStorage("creatorx_competition_votes", nextCompVotes);
+
+    // Also update legacy participantVotes map
+    const nextParticipantVotes = {
+      ...participantVotes,
+      [entryId]: 'up' as const
+    };
+    setParticipantVotes(nextParticipantVotes);
+    safeSetStorage("creatorx_participant_votes", nextParticipantVotes);
+
+    // 2. Dynamically increment vote count in competitionEntries
+    setCompetitionEntries(prev => {
+      const updated = prev.map(e => {
+        const eCompId = normalizeCompId(e.competitionId);
+        if (e.id === entryId) {
+          const currentCount = e.upvotesCount ?? e.votesCount ?? 0;
+          const newCount = currentCount + 1;
+          return {
+            ...e,
+            votesCount: newCount,
+            upvotesCount: newCount,
+            userVote: 'up' as const,
+            hasVoted: true
+          };
+        } else if (eCompId === compId) {
+          return {
+            ...e,
+            userVote: null,
+            hasVoted: false
+          };
+        }
+        return e;
+      });
+      safeSetStorage("creatorx_competition_entries", updated);
+      return updated;
+    });
+
+    // 3. Persist to backend and Supabase
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "x-guest-id": getOrCreateGuestVoterId()
+      };
+      if (authSessionToken) {
+        headers["Authorization"] = `Bearer ${authSessionToken}`;
+      } else {
+        const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+        if (sessionData?.session?.access_token) {
+          headers["Authorization"] = `Bearer ${sessionData.session.access_token}`;
+        }
+      }
+
+      const res = await fetch("/api/arena/vote", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          competitionId: compId,
+          entryId
+        })
+      });
+
+      const data = await res.json();
+      if (data.success && typeof data.totalVotes === 'number') {
+        // Sync exact count returned from authoritative backend
+        setCompetitionEntries(prev => prev.map(e => {
+          if (e.id === entryId) {
+            return {
+              ...e,
+              votesCount: data.totalVotes,
+              upvotesCount: data.totalVotes
+            };
+          }
+          return e;
+        }));
+      }
+    } catch (err) {
+      console.warn("[Arena Vote Persistence Network Warning]:", err);
+    }
+
+    return {
+      success: true,
+      message: "Vote cast successfully! Your vote has been recorded.",
+      competitionId: compId,
+      entryId
+    };
+  };
+
+  // Vote for competition entry (backward compatibility)
+  const voteForCompetitionEntry = async (entryId: string, _competitionId: string): Promise<{ success: boolean; message: string }> => {
+    const res = await voteParticipant(entryId);
+    return { success: res.success, message: res.message };
+  };
+
+  // Create Competition with validation
+  const createCompetition = (data: {
+    title: string;
+    subtitle?: string;
+    description: string;
+    category?: any;
+    startDate: string;
+    endDate: string;
+    rules: string[];
+    eligibility: string;
+    prizePool?: string;
+  }): { success: boolean; message: string; competition?: ArenaCompetition } => {
+    const trimmedTitle = data.title.trim();
+    if (!trimmedTitle || trimmedTitle.length < 4) {
+      return { success: false, message: "Competition name must be at least 4 characters long." };
+    }
+    if (trimmedTitle.length > 80) {
+      return { success: false, message: "Competition name cannot exceed 80 characters." };
+    }
+
+    // Abuse / profanity check
+    const abusiveTerms = ['hate', 'scam', 'fraud', 'exploit', 'illegal', 'abuse'];
+    const lower = (trimmedTitle + ' ' + (data.description || '')).toLowerCase();
+    for (const term of abusiveTerms) {
+      if (lower.includes(term)) {
+        return { success: false, message: "Competition content violates community safety guidelines." };
+      }
+    }
+
+    if (!data.description || data.description.trim().length < 10) {
+      return { success: false, message: "Please provide a clear description of at least 10 characters." };
+    }
+
+    const start = new Date(data.startDate);
+    const end = new Date(data.endDate);
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+      return { success: false, message: "Please specify valid start and end dates." };
+    }
+    if (end.getTime() <= start.getTime()) {
+      return { success: false, message: "The competition end date must be after the start date." };
+    }
+
+    if (!data.rules || data.rules.filter(r => r.trim()).length === 0) {
+      return { success: false, message: "Please provide at least one competition rule." };
+    }
+
+    const now = new Date().getTime();
+    let computedStatus: 'live' | 'upcoming' | 'completed' = 'upcoming';
+    if (now >= start.getTime() && now <= end.getTime()) {
+      computedStatus = 'live';
+    } else if (now > end.getTime()) {
+      computedStatus = 'completed';
+    }
+
+    const compId = `arena-user-${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const compSlug = trimmedTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+
+    const newComp: ArenaCompetition = {
+      id: compId,
+      slug: compSlug || compId,
+      title: trimmedTitle,
+      subtitle: data.subtitle?.trim() || "Community Competition",
+      category: data.category || 'epic-fail',
+      status: computedStatus,
+      description: data.description.trim(),
+      coverImage: "/og-creatorx.svg",
+      startDate: start.toISOString(),
+      endDate: end.toISOString(),
+      eligibility: data.eligibility?.trim() || "Open to all Creator X community members.",
+      rules: data.rules.filter(r => r.trim()),
+      judgingCriteria: ["Community votes and creative timing."],
+      prizePool: data.prizePool?.trim() || "Hall of Fame Recognition & Community Spotlight",
+      prizeDetails: [
+        {
+          place: "1st Place Champion",
+          reward: "Hall of Fame Feature",
+          description: "Top community honors and verified listing in Hall of Fame."
+        }
+      ],
+      entryInstructions: ["Record or upload your video and enter via the Arena."],
+      entriesCount: 0,
+      totalVotes: 0,
+      isSample: false
+    };
+
+    setCompetitions(prev => [newComp, ...prev]);
+
+    // Sync to Supabase if table exists
+    try {
+      supabase.from('arena_competitions').insert({
+        id: newComp.id,
+        title: newComp.title,
+        slug: newComp.slug,
+        description: newComp.description,
+        status: newComp.status,
+        start_date: newComp.startDate,
+        end_date: newComp.endDate,
+        creator_id: currentUser?.uid
+      }).then(() => {});
+    } catch {}
+
+    return {
+      success: true,
+      message: `Competition "${trimmedTitle}" published successfully!`,
+      competition: newComp
+    };
+  };
+
+  // Publish new video or photo post
+  const publishVideo = async (data: {
+    videoUrl: string;
+    thumbnailUrl?: string;
+    mediaType?: 'video' | 'image';
+    caption: string;
+    hashtags: string[];
+    category: any;
+    competitionId?: string | null;
+    arenaCategory?: any;
+    durationSeconds?: number;
+    aspectRatio?: '9:16' | '16:9' | '1:1';
+    entryTitle?: string;
+    soundId?: string;
+    soundTitle?: string;
+    soundArtist?: string;
+    soundCoverUrl?: string;
+    soundAudioUrl?: string;
+    soundTrimStart?: number;
+    originalAudioVolume?: number;
+    musicVolume?: number;
+    editorPreset?: string;
+    editorBakedAudio?: boolean;
+    isOriginalAudio?: boolean;
+    visibility?: 'public' | 'followers' | 'private';
+    allowComments?: boolean;
+    onUploadProgress?: (pct: number) => void;
+  }): Promise<{ success: boolean; videoId: string; entryId?: string; message: string }> => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      openAuthModal('login');
+      return {
+        success: false,
+        videoId: '',
+        message: 'Please sign in to publish videos or photos on Creator X.'
+      };
+    }
+
+    const newVideoId = `vid_cx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const activeUid = currentUser.uid;
+    const activeUsername = currentUser.username || 'creator';
+    const activeName = currentUser.name || 'Creator X User';
+    const activeAvatar = currentUser.avatarUrl || '/avatar-default.svg';
+
+    const defaultExt = data.mediaType === 'image' ? 'jpg' : 'webm';
+    const persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, data.onUploadProgress);
+    const persistedThumbUrl = data.thumbnailUrl
+      ? await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg')
+      : data.mediaType === 'image'
+      ? persistedVideoUrl
+      : undefined;
+
+    const resolvedVisibility = data.visibility || 'public';
+
+    const newVideo: CreatorVideo = {
+      id: newVideoId,
+      creatorId: activeUid,
+      creatorUsername: activeUsername,
+      creatorName: activeName,
+      creatorAvatar: activeAvatar,
+      creatorBio: currentUser?.bio || "Creating on Creator X",
+      videoUrl: persistedVideoUrl,
+      thumbnailUrl: persistedThumbUrl,
+      mediaType: data.mediaType || 'video',
+      caption: data.caption,
+      hashtags: data.hashtags,
+      category: data.category || 'general',
+      arenaCategory: data.arenaCategory || null,
+      competitionId: data.competitionId || null,
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      viewsCount: 0,
+      visibility: resolvedVisibility,
+      allowComments: data.allowComments ?? true,
+      isLiked: false,
+      isFollowing: false,
+      createdAt: new Date().toISOString(),
+      durationSeconds: data.durationSeconds || 15,
+      aspectRatio: data.aspectRatio || '9:16',
+      soundId: data.soundId,
+      soundTitle: data.soundTitle,
+      soundArtist: data.soundArtist,
+      soundCoverUrl: data.soundCoverUrl,
+      soundAudioUrl: data.soundAudioUrl,
+      soundTrimStart: data.soundTrimStart,
+      originalAudioVolume: data.originalAudioVolume,
+      musicVolume: data.musicVolume,
+      editorPreset: data.editorPreset,
+      editorBakedAudio: data.editorBakedAudio,
+      isOriginalAudio: data.isOriginalAudio ?? !data.soundId,
+      isSample: false
+    };
+
+    if (resolvedVisibility === 'private') {
+      setPrivateVideos(prev => [newVideo, ...prev]);
+      syncServerContent('save_private', newVideo);
+    } else {
+      setVideos(prev => [newVideo, ...prev]);
+      syncServerContent('publish_video', newVideo);
+    }
+
+    if (data.soundId) {
+      recordSoundUsage(data.soundId);
+      setSounds(prev => prev.map(s => (s.id === data.soundId ? { ...s, usageCount: (s.usageCount || 0) + 1 } : s)));
+    }
+
+    if (currentUser && !currentUser.uid.startsWith('guest_')) {
+      try {
+        const basePayload = {
+          id: newVideo.id,
+          creator_id: currentUser.uid,
+          creator_username: newVideo.creatorUsername,
+          creator_name: newVideo.creatorName,
+          creator_avatar: newVideo.creatorAvatar,
+          video_url: newVideo.videoUrl,
+          thumbnail_url: newVideo.thumbnailUrl || null,
+          caption: newVideo.caption,
+          hashtags: newVideo.hashtags,
+          category: newVideo.category,
+          arena_category: newVideo.arenaCategory,
+          competition_id: newVideo.competitionId,
+          visibility: resolvedVisibility,
+          sound_id: newVideo.soundId || null,
+          sound_title: newVideo.soundTitle || null,
+          sound_artist: newVideo.soundArtist || null,
+          duration_seconds: newVideo.durationSeconds,
+          aspect_ratio: newVideo.aspectRatio,
+          is_sample: false
+        };
+        const { error: extErr } = await supabase.from('creator_videos').insert({
+          ...basePayload,
+          media_type: newVideo.mediaType || 'video',
+          allow_comments: newVideo.allowComments ?? true,
+          sound_cover_url: newVideo.soundCoverUrl || null,
+          sound_audio_url: newVideo.soundAudioUrl || null,
+          sound_trim_start: newVideo.soundTrimStart ?? 0,
+          original_audio_volume: newVideo.originalAudioVolume ?? 100,
+          music_volume: newVideo.musicVolume ?? 75,
+          editor_baked_audio: newVideo.editorBakedAudio ?? false
+        });
+        if (extErr) {
+          await supabase.from('creator_videos').insert(basePayload);
+        }
+      } catch {}
+    }
+
+    let createdEntryId: string | undefined;
+
+    // If entered into an arena competition, register as an entry
+    if (data.competitionId) {
+      const entryId = `entry_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      createdEntryId = entryId;
+      const newEntry: CompetitionEntry = {
+        id: entryId,
+        competitionId: data.competitionId,
+        videoId: newVideoId,
+        creatorId: activeUid,
+        creatorUsername: activeUsername,
+        creatorName: activeName,
+        creatorAvatar: activeAvatar,
+        videoUrl: persistedVideoUrl,
+        thumbnailUrl: persistedThumbUrl,
+        title: (data.entryTitle || data.caption || "Arena Submission").slice(0, 60),
+        caption: data.caption,
+        submittedAt: new Date().toISOString(),
+        votesCount: 0,
+        upvotesCount: 0,
+        hasVoted: false,
+        status: "approved"
+      };
+
+      setCompetitionEntries(prev => [newEntry, ...prev]);
+      syncServerContent('add_entry', newEntry);
+
+      // Increment entry count on competition
+      setCompetitions(prev => prev.map(c => {
+        if (c.id === data.competitionId) {
+          return { ...c, entriesCount: (c.entriesCount || 0) + 1 };
+        }
+        return c;
+      }));
+
+      if (currentUser && !currentUser.uid.startsWith('guest_')) {
+        try {
+          await supabase.from('competition_entries').insert({
+            id: newEntry.id,
+            competition_id: newEntry.competitionId,
+            video_id: newEntry.videoId,
+            creator_id: currentUser.uid,
+            creator_username: newEntry.creatorUsername,
+            creator_name: newEntry.creatorName,
+            creator_avatar: newEntry.creatorAvatar,
+            video_url: newEntry.videoUrl,
+            thumbnail_url: newEntry.thumbnailUrl || null,
+            title: newEntry.title,
+            caption: newEntry.caption,
+            votes_count: 0,
+            status: 'approved'
+          });
+        } catch {}
+      }
+    }
+
+    return {
+      success: true,
+      videoId: newVideoId,
+      entryId: createdEntryId,
+      message: "Published successfully! It is now live in the Creator X feed."
+    };
+  };
+
+  // Submit Report
+  const submitReport = (report: Omit<ContentReport, 'id' | 'reportedAt'>) => {
+    const fullReport: ContentReport = {
+      ...report,
+      id: `rep_${Date.now()}`,
+      reportedAt: new Date().toISOString(),
+      reporterId: currentUser?.uid
+    };
+
+    const existingReports = safeGetStorage<ContentReport[]>("creatorx_reports", []);
+    safeSetStorage("creatorx_reports", [fullReport, ...existingReports]);
+
+    // Persist report via server API endpoint
+    fetch('/api/report', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+      },
+      body: JSON.stringify(fullReport)
+    }).catch(() => {});
+
+    // Also send to Supabase if table exists
+    try {
+      supabase.from('content_reports').insert({
+        id: fullReport.id,
+        target_type: fullReport.targetType,
+        target_id: fullReport.targetId,
+        target_title: fullReport.targetTitle || '',
+        reason: fullReport.reason,
+        details: fullReport.details,
+        reporter_id: fullReport.reporterId
+      }).then(() => {}, () => {});
+    } catch (e) {}
+  };
+
+  // Block User
+  const blockUser = (userId: string) => {
+    if (!blockedUsers.includes(userId)) {
+      const next = [...blockedUsers, userId];
+      setBlockedUsers(next);
+      safeSetStorage("creatorx_blocked_users", next);
+    }
+  };
+
+  // Unblock User
+  const unblockUser = (userId: string) => {
+    const next = blockedUsers.filter(id => id !== userId);
+    setBlockedUsers(next);
+    safeSetStorage("creatorx_blocked_users", next);
+  };
+
+  // Get Creator by ID or Username
+  const getCreatorById = (id: string): CreatorProfileData | null => {
+    if (currentUser && (currentUser.uid === id || currentUser.username === id)) {
+      const ownVideos = videos.filter(
+        v => v.creatorId === currentUser.uid || (currentUser.username && v.creatorUsername === currentUser.username)
+      );
+      const realLikes = ownVideos.reduce((sum, v) => sum + (v.likesCount || 0), 0);
+      const realFollowers = safeGetStorage<number>(`creatorx_followers_count_${currentUser.uid}`, 0);
+      return {
+        id: currentUser.uid,
+        username: currentUser.username || "creator",
+        displayName: currentUser.name || "Creator",
+        avatar: currentUser.avatarUrl || '/avatar-default.svg',
+        bio: currentUser.bio || "Creating on Creator X.",
+        followersCount: realFollowers,
+        followingCount: followedCreatorIds.length,
+        likesTotal: realLikes,
+        isFollowing: false,
+        achievements: []
+      };
+    }
+    const found = creators.find(c => c.id === id || c.username === id);
+    if (found) {
+      return {
+        ...found,
+        isFollowing: followedCreatorIds.includes(found.id) || followedCreatorIds.includes(found.username)
+      };
+    }
+    return null;
+  };
+
+  // Update profile & propagate avatar/identity across feed, private videos, Arena, comments, creators, and DMs
+  const updateCurrentUserProfile = (updates: { displayName?: string; bio?: string; avatar?: string; username?: string }) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+
+    const hasAvatarUpdate = updates.avatar !== undefined;
+    const rawAvatarUpdate = hasAvatarUpdate ? updates.avatar!.trim() : '';
+    const isRemovingAvatar = hasAvatarUpdate && (rawAvatarUpdate === '' || rawAvatarUpdate === '/avatar-default.svg');
+    const nextAvatarUrl = hasAvatarUpdate
+      ? (isRemovingAvatar ? '' : rawAvatarUpdate)
+      : (currentUser.avatarUrl || '');
+    const displayAvatarUrl = nextAvatarUrl || '/avatar-default.svg';
+
+    const updated: UserProfile = {
+      ...currentUser,
+      name: updates.displayName !== undefined && updates.displayName.trim() ? updates.displayName.trim() : currentUser.name,
+      username: updates.username !== undefined && updates.username.trim() ? updates.username.trim() : currentUser.username,
+      bio: updates.bio !== undefined ? updates.bio : currentUser.bio,
+      avatarUrl: nextAvatarUrl
+    };
+    setCurrentUser(updated);
+
+    const matchesUser = (id?: string, handle?: string) =>
+      id === updated.uid || (Boolean(currentUser.username) && handle === currentUser.username);
+
+    setCreators(prev => prev.map(c =>
+      matchesUser(c.id, c.username)
+        ? {
+            ...c,
+            displayName: updated.name,
+            username: updated.username || c.username,
+            bio: updated.bio || c.bio,
+            avatar: displayAvatarUrl
+          }
+        : c
+    ));
+
+    setVideos(prev => prev.map(v =>
+      matchesUser(v.creatorId, v.creatorUsername)
+        ? {
+            ...v,
+            creatorName: updated.name,
+            creatorUsername: updated.username || v.creatorUsername,
+            creatorAvatar: displayAvatarUrl
+          }
+        : v
+    ));
+
+    setPrivateVideos(prev => prev.map(v =>
+      matchesUser(v.creatorId, v.creatorUsername)
+        ? {
+            ...v,
+            creatorName: updated.name,
+            creatorUsername: updated.username || v.creatorUsername,
+            creatorAvatar: displayAvatarUrl
+          }
+        : v
+    ));
+
+    setCompetitionEntries(prev => prev.map(e =>
+      matchesUser(e.creatorId, e.creatorUsername)
+        ? {
+            ...e,
+            creatorName: updated.name,
+            creatorUsername: updated.username || e.creatorUsername,
+            creatorAvatar: displayAvatarUrl
+          }
+        : e
+    ));
+
+    setComments(prev => {
+      const next: Record<string, VideoComment[]> = {};
+      for (const [vidId, list] of Object.entries(prev)) {
+        next[vidId] = list.map(c =>
+          c.userId === updated.uid
+            ? { ...c, userName: updated.name, userAvatar: displayAvatarUrl }
+            : c
+        );
+      }
+      return next;
+    });
+
+    setDirectMessages(prev => {
+      const next = prev.map(m =>
+        m.senderId === updated.uid
+          ? {
+              ...m,
+              senderName: updated.name,
+              senderUsername: updated.username || m.senderUsername,
+              senderAvatar: displayAvatarUrl
+            }
+          : m
+      );
+      safeSetStorage("creatorx_direct_messages", next);
+      return next;
+    });
+
+    // Sync to server auth store (cookie OR Bearer token), creator content store, and Supabase
+    if (!updated.uid.startsWith('guest_')) {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (authSessionToken) {
+        headers['Authorization'] = `Bearer ${authSessionToken}`;
+      }
+      fetch('/api/auth/profile', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({
+          name: updated.name,
+          username: updated.username,
+          bio: updated.bio,
+          avatarUrl: nextAvatarUrl
+        })
+      }).catch(() => {});
+
+      syncServerContent('sync_author', {
+        uid: updated.uid,
+        name: updated.name,
+        username: updated.username,
+        avatarUrl: nextAvatarUrl
+      });
+
+      try {
+        supabase.auth.updateUser({
+          data: {
+            name: updated.name,
+            username: updated.username,
+            bio: updated.bio,
+            avatar_url: nextAvatarUrl
+          }
+        }).catch(() => {});
+
+        dbUpsertProfile(updated).catch(() => {});
+        supabase
+          .from('creator_videos')
+          .update({ creator_avatar: displayAvatarUrl })
+          .eq('creator_id', updated.uid)
+          .then(() => {}, () => {});
+        supabase
+          .from('competition_entries')
+          .update({ creator_avatar: displayAvatarUrl })
+          .eq('creator_id', updated.uid)
+          .then(() => {}, () => {});
+      } catch (e) {}
+    }
+  };
+
+  // Logout — clear session credentials and active private/draft/account state cleanly
+  const logout = () => {
+    setAuthSessionToken(null);
+    setPrivateVideos([]);
+    setDrafts([]);
+    setEditingDraft(null);
+    setMonetizationData(DEFAULT_MONETIZATION_STATE);
+    setVerificationData({ status: 'not_applied' });
+    setProfileVisits(0);
+    setDirectMessages([]);
+    try {
+      localStorage.removeItem("creatorx_private_videos");
+      localStorage.removeItem("creatorx_drafts");
+      localStorage.removeItem("creatorx_monetization_data");
+      localStorage.removeItem("creatorx_verification_data");
+      localStorage.removeItem("creatorx_direct_messages");
+    } catch {}
+    fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    try {
+      supabase.auth.signOut().catch(() => {});
+    } catch (e) {}
+    setCurrentUser(null);
+  };
+
+  return (
+    <CreatorXContext.Provider
+      value={{
+        currentTab,
+        setCurrentTab,
+        viewingCreatorId,
+        setViewingCreatorId,
+        selectedCompetitionId,
+        setSelectedCompetitionId,
+        targetCompetitionForCreate,
+        setTargetCompetitionForCreate,
+        createInitialStage,
+        openGoLive,
+
+        // Feed Filter
+        feedFilter,
+        setFeedFilter,
+
+        // Sounds & Music Discovery
+        sounds,
+        addUploadedSound,
+        rememberSound,
+        refreshMusicCatalogue,
+        musicProviderNotice,
+        activeSound,
+        setActiveSound,
+        savedSoundIds,
+        toggleSaveSound,
+        selectedSoundForCreate,
+        setSelectedSoundForCreate,
+        getSoundById,
+
+        // Direct Messages
+        directMessages,
+        sendDirectMessage,
+        markDirectMessagesRead,
+        activeDirectChatId,
+        setActiveDirectChatId,
+
+        videos: videos.filter(v => {
+          if (blockedUsers.includes(v.creatorId) || blockedUsers.includes(v.creatorUsername)) return false;
+          if (v.visibility === 'private') return false;
+          if (v.visibility === 'followers') {
+            const isOwn = Boolean(
+              currentUser &&
+              (v.creatorId === currentUser.uid || (currentUser.username && v.creatorUsername === currentUser.username))
+            );
+            const isFollowingAuthor =
+              followedCreatorIds.includes(v.creatorId) || followedCreatorIds.includes(v.creatorUsername);
+            return isOwn || isFollowingAuthor;
+          }
+          return true;
+        }),
+        isAppInitializing,
+        finishAppInitializing,
+        feedLoading,
+        feedError,
+        refreshFeed,
+        activeVideoIndex,
+        setActiveVideoIndex,
+        isMuted,
+        setIsMuted,
+        playVideoById,
+
+        competitions,
+        setCompetitions,
+        competitionEntries,
+        setCompetitionEntries,
+        participantVotes,
+        competitionVotes,
+        hasVotedInCompetition,
+        getVotedEntryForCompetition,
+        voteParticipant,
+        createCompetition,
+        voteForCompetitionEntry,
+
+        likeVideo,
+        followCreator,
+        followedCreatorIds,
+        likedVideoIds,
+        votedEntryIds,
+
+        savedVideoIds,
+        toggleSaveVideo,
+        privateVideos,
+        drafts,
+        saveVideoAsDraft,
+        saveVideoAsPrivate,
+        publishDraft,
+        deleteDraft,
+        deleteVideo,
+        makePrivateVideoPublic,
+        makePublicVideoPrivate,
+        editingDraft,
+        setEditingDraft,
+
+        privacySettings,
+        updatePrivacySettings,
+        monetizationData,
+        applyForMonetization,
+        savePayoutSettings,
+        requestMonetizationPayout,
+        profileVisits,
+        recordVideoView,
+        recordProfileVisit,
+        syncServerContent,
+        verificationData,
+        submitVerificationApplication,
+        cancelPaidVerification,
+
+        comments,
+        activeCommentsVideoId,
+        setActiveCommentsVideoId,
+        addComment,
+        likeComment,
+
+        activeShareVideo,
+        setActiveShareVideo,
+        shareVideo,
+        incrementShareCount,
+        activeReportTarget,
+        setActiveReportTarget,
+        submitReport,
+        blockUser,
+        unblockUser,
+        blockedUsers,
+
+        creators,
+        getCreatorById,
+        updateCurrentUserProfile,
+
+        uploadCreatorMedia,
+        publishVideo,
+
+        currentUser,
+        setCurrentUser,
+        authSessionToken,
+        setAuthSessionToken,
+        recentAccounts,
+        removeRecentAccount,
+        recentSearches,
+        addRecentSearch,
+        removeRecentSearch,
+        clearRecentSearches,
+        authModalOpen,
+        setAuthModalOpen,
+        authModalMode,
+        setAuthModalMode,
+        authModalPrefillEmail,
+        openAuthModal,
+        logout
+      }}
+    >
+      {children}
+    </CreatorXContext.Provider>
+  );
+};
+
+export const useCreatorX = () => {
+  const context = useContext(CreatorXContext);
+  if (!context) {
+    throw new Error("useCreatorX must be used within a CreatorXProvider");
+  }
+  return context;
+};

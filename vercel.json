@@ -2,6 +2,25 @@
   "version": 2,
   "cleanUrls": true,
   "trailingSlash": false,
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self), microphone=(self), geolocation=(self)"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
+      ]
+    }
+  ],
   "routes": [
     { "src": "/api/payfast/checkout", "dest": "/api/payfast/checkout" },
     { "src": "/api/payfast/notify", "dest": "/api/payfast/notify" },
@@ -11,6 +30,19 @@
     { "src": "/api/rewards/quiz(.*)", "dest": "/api/rewards?mode=quiz" },
     { "src": "/api/rewards/redeem(.*)", "dest": "/api/rewards?mode=redeem" },
     { "src": "/api/rewards/(.*)", "dest": "/api/rewards" },
+    { "src": "/api/music/(.*)", "dest": "/api/music?route=$1" },
+    { "src": "/api/music", "dest": "/api/music" },
+    { "src": "/api/auth/(.*)", "dest": "/api/creator?route=auth-$1" },
+    { "src": "/api/admin/(.*)", "dest": "/api/creator?route=admin-$1" },
+    { "src": "/api/contact", "dest": "/api/creator?route=contact" },
+    { "src": "/api/report", "dest": "/api/creator?route=report" },
+    { "src": "/api/arena/votes", "dest": "/api/creator?route=arena-votes" },
+    { "src": "/api/arena/entry-counts", "dest": "/api/creator?route=arena-counts" },
+    { "src": "/api/arena/vote", "dest": "/api/creator?route=arena-vote" },
+    { "src": "/api/creator/engagement", "dest": "/api/creator?route=engagement" },
+    { "src": "/api/creator/monetization", "dest": "/api/creator?route=monetization" },
+    { "src": "/api/creator/verification", "dest": "/api/creator?route=verification" },
+    { "src": "/api/creator/content", "dest": "/api/creator?route=content" },
     { "src": "/api/debug-openai(.*)", "dest": "/api/chat?action=debug" },
     { "handle": "filesystem" },
     { "src": "/admin/(.*)", "dest": "/admin/index.html" },

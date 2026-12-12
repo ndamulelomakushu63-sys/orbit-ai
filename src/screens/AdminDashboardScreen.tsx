@@ -335,7 +335,7 @@ export const AdminDashboardScreen: React.FC = () => {
         <View>
           <Text className="text-xl font-bold text-slate-900 tracking-tight flex flex-row items-center gap-2">
             <Shield className="w-5 h-5 text-blue-600" />
-            <Text className="text-xl font-bold text-slate-900 font-sans">Orbit AI Cloud Console</Text>
+            <Text className="text-xl font-bold text-slate-900 font-sans">Creator X Cloud Console</Text>
           </Text>
           <Text className="text-xs text-slate-400 mt-1 font-medium leading-relaxed">
             Administrative monitoring and EFT bank payout clearance dashboard
@@ -343,16 +343,6 @@ export const AdminDashboardScreen: React.FC = () => {
         </View>
 
         <div className="flex items-center gap-3">
-          <a 
-            href="/download-project-zip"
-            download="orbit-ai-project.zip"
-            className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold px-4 py-2 rounded-2xl text-xs shadow-md hover:shadow-blue-500/25 border border-blue-500 transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
-            title="Download full Orbit AI project ZIP"
-          >
-            <Download className="w-4 h-4 text-white" />
-            <span>Download Project ZIP</span>
-          </a>
-
           <span className="text-[10px] bg-green-50 text-green-700 font-black px-2.5 py-1 rounded-full border border-green-100 uppercase tracking-widest font-sans font-mono animate-pulse">
             ● Secure Sync Online
           </span>
@@ -925,7 +915,7 @@ export const AdminDashboardScreen: React.FC = () => {
                     <option value="visit_needed">visit_needed</option>
                     <option value="photos_uploaded">photos_uploaded</option>
                     <option value="ready_to_publish">ready_to_publish</option>
-                    <option value="live">live (Publish to Orbit AI Directory)</option>
+                    <option value="live">live (Publish to Creator X Directory)</option>
                     <option value="rejected">rejected</option>
                   </select>
                 </div>

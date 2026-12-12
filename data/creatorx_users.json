@@ -1,0 +1,16 @@
+[
+  {
+    "uid": "c5d3b9e8-c6aa-46d6-a5e2-4f3483d8d10e",
+    "email": "ndamulelomakushu63@gmail.com",
+    "name": "Ndamulelo",
+    "username": "ayadolly",
+    "avatarUrl": "https://api.dicebear.com/7.x/identicon/svg?seed=ayadolly",
+    "bio": "New Creator on Creator X",
+    "passwordHash": "0644333b65b5255702037a26372aed58:4e746e59fd3047349afff3c96ebf9355c9782acf0a525ff88b3595cd291b220de79fdc3009620ca7d046b3cda56eb8a65724f439f4a16f3b20794590d4f2a251",
+    "plan": "free",
+    "balance": 0,
+    "referralCode": "CX-C5D3B9",
+    "agentStatus": false,
+    "createdAt": "2026-12-04T15:02:41.919Z"
+  }
+]

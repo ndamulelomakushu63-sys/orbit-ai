@@ -73,7 +73,7 @@ export const OpportunityProfileView: React.FC<OpportunityProfileViewProps> = ({
   };
 
   const handleShare = () => {
-    const shareText = `${opp.title} at ${opp.companyOrInstitution} — Orbit Opportunities`;
+    const shareText = `${opp.title} at ${opp.companyOrInstitution} — Creator X Opportunities`;
     if (navigator.share) {
       navigator.share({
         title: opp.title,
@@ -208,7 +208,7 @@ export const OpportunityProfileView: React.FC<OpportunityProfileViewProps> = ({
     return list;
   }, [opp, isUniversity]);
 
-  // Compute Orbit AI CV Analysis Results
+  // Compute Creator X CV Analysis Results
   const cvAnalysis = useMemo(() => {
     const oppReqs = opp.requirements || [];
     const oppTitle = opp.title.toLowerCase();
@@ -342,7 +342,7 @@ export const OpportunityProfileView: React.FC<OpportunityProfileViewProps> = ({
             {isDirectOrbit ? (
               <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-blue-600 text-white shadow-sm">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                Orbit Partner • Direct Apply
+                Creator X Partner • Direct Apply
               </span>
             ) : isUniversity ? (
               <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-white/95 text-slate-900 shadow-sm backdrop-blur-xs">
@@ -414,7 +414,7 @@ export const OpportunityProfileView: React.FC<OpportunityProfileViewProps> = ({
                   className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
                   id="btn-direct-orbit-apply"
                 >
-                  <span>Apply on Orbit</span>
+                  <span>Apply on Creator X</span>
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </>
@@ -640,7 +640,7 @@ export const OpportunityProfileView: React.FC<OpportunityProfileViewProps> = ({
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wider text-black font-mono flex items-center gap-2">
                 <FileText className="w-3.5 h-3.5 text-black" />
-                <span>Orbit CV Evaluation</span>
+                <span>Creator X CV Evaluation</span>
               </h2>
 
               {!showCvEvaluator ? (
@@ -861,7 +861,7 @@ export const OpportunityProfileView: React.FC<OpportunityProfileViewProps> = ({
               </p>
             ) : isDirectOrbit ? (
               <p>
-                This position was published directly on the Orbit Employer Portal by {opp.companyOrInstitution}. Applications submitted through Orbit are routed directly to the hiring team.
+                This position was published directly on the Creator X Employer Portal by {opp.companyOrInstitution}. Applications submitted through Creator X are routed directly to the hiring team.
               </p>
             ) : null}
           </div>
@@ -897,7 +897,7 @@ export const OpportunityProfileView: React.FC<OpportunityProfileViewProps> = ({
                 onClick={onApply}
                 className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold cursor-pointer transition flex items-center gap-1.5 shadow-xs"
               >
-                <span>Apply on Orbit</span>
+                <span>Apply on Creator X</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </>
@@ -928,7 +928,7 @@ export const OpportunityProfileView: React.FC<OpportunityProfileViewProps> = ({
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-slate-200 text-left">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">Paste CV Text for Orbit Evaluation</h3>
+              <h3 className="text-sm font-bold text-slate-900">Paste CV Text for Creator X Evaluation</h3>
               <button 
                 onClick={() => setShowCvInputModal(false)}
                 className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"

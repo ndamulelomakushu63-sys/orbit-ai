@@ -42,7 +42,7 @@ export interface UserProfile {
   referredBy?: string | null; // Referral code / Agent ID of person who invited them
   agent_id?: string; // Permanent Agent ID e.g. AGT-8F2K91
   agentId?: string; // CamelCase alias
-  referral_link?: string; // Permanent Referral Link e.g. https://orbitai.co.za/register?ref=AGT-8F2K91
+  referral_link?: string; // Permanent Referral Link e.g. https://creatorx.app/register?ref=AGT-8F2K91
   referralLink?: string; // CamelCase alias
   referred_by?: string | null; // Snake case alias
   verified_referrals?: number; // Count of verified referrals
@@ -493,6 +493,333 @@ export interface OpportunityMessage {
   status?: 'sent' | 'delivered' | 'read';
 }
 
+// ====================================================
+// CREATOR X PLATFORM TYPES
+// ====================================================
 
+export type VideoCategory = 'comedy' | 'music' | 'dance' | 'talent' | 'challenges' | 'general';
+export type ArenaCompetitionCategory = 'epic-fail' | 'star-search' | 'general';
 
+export type MusicSourceType = 'admin_catalogue' | 'creator_submission' | 'original_audio';
+export type MusicModerationStatus = 'pending' | 'approved' | 'unpublished' | 'rejected';
 
+export interface CreatorSound {
+  id: string;
+  title: string;
+  artist: string;
+  genre?: string;
+  description?: string;
+  creatorId?: string;
+  creatorUsername?: string;
+  coverUrl?: string;
+  audioUrl?: string;
+  category?: string;
+  sourceType?: MusicSourceType;
+  status?: MusicModerationStatus;
+  isRecommended?: boolean;
+  rightsConfirmed?: boolean;
+  uploaderEmail?: string;
+  moderationNote?: string;
+  mimeType?: string;
+  fileSizeBytes?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  isOriginalAudio: boolean;
+  usageCount: number;
+  durationSeconds?: number;
+}
+
+export interface DirectMessageItem {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  senderUsername: string;
+  senderAvatar: string;
+  recipientId: string;
+  recipientUsername: string;
+  text: string;
+  sentAt: string;
+  read: boolean;
+}
+
+export interface CreatorVideo {
+  id: string;
+  creatorId: string;
+  creatorUsername: string;
+  creatorName: string;
+  creatorAvatar: string;
+  creatorBio?: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  mediaType?: 'video' | 'image';
+  caption: string;
+  hashtags: string[];
+  category: VideoCategory;
+  arenaCategory?: ArenaCompetitionCategory | null;
+  competitionId?: string | null;
+  likesCount: number;
+  commentsCount: number;
+  sharesCount: number;
+  viewsCount: number;
+  isLiked?: boolean;
+  isFollowing?: boolean;
+  isSaved?: boolean;
+  isVerified?: boolean;
+  visibility?: 'public' | 'followers' | 'private' | 'draft';
+  createdAt: string;
+  durationSeconds?: number;
+  isSample?: boolean;
+  aspectRatio?: '9:16' | '16:9' | '1:1';
+  // Music & Soundtrack Metadata
+  soundId?: string;
+  soundTitle?: string;
+  soundArtist?: string;
+  soundCoverUrl?: string;
+  soundAudioUrl?: string;
+  soundTrimStart?: number;
+  originalAudioVolume?: number;
+  musicVolume?: number;
+  editorPreset?: string;
+  editorBakedAudio?: boolean;
+  isOriginalAudio?: boolean;
+  allowComments?: boolean;
+}
+
+export interface VideoDraft {
+  id: string;
+  creatorId: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  mediaType?: 'video' | 'image';
+  caption: string;
+  hashtags: string[];
+  category: VideoCategory;
+  competitionId?: string | null;
+  arenaCategory?: ArenaCompetitionCategory | null;
+  savedAt: string;
+  durationSeconds?: number;
+  aspectRatio?: '9:16' | '16:9' | '1:1';
+  soundId?: string;
+  soundTitle?: string;
+  soundArtist?: string;
+  soundCoverUrl?: string;
+  soundAudioUrl?: string;
+  soundTrimStart?: number;
+  originalAudioVolume?: number;
+  musicVolume?: number;
+  editorPreset?: string;
+  editorBakedAudio?: boolean;
+  allowComments?: boolean;
+}
+
+export interface CreatorPrivacySettings {
+  isPrivateAccount: boolean;
+  commentPermissions: 'everyone' | 'followers' | 'off';
+  videoVisibility?: 'everyone' | 'followers' | 'friends';
+  likedVideosPrivacy: 'public' | 'private';
+  savedVideosPrivacy: 'private';
+  allowDuetOrRemix?: boolean;
+  allowStitchOrReaction?: boolean;
+  allowStickerReuse?: boolean;
+  directMessagePermissions?: 'everyone' | 'followers' | 'off';
+  mentionPermissions?: 'everyone' | 'followers' | 'none';
+  displayProfileOnShare?: boolean;
+  allowVideoDownloads?: boolean;
+  followingListPrivacy?: 'everyone' | 'private';
+  profileViewHistory?: boolean;
+  postViewHistory?: boolean;
+  notificationsEnabled?: boolean;
+  notifications?: {
+    arena?: boolean;
+    likes?: boolean;
+    comments?: boolean;
+    followers?: boolean;
+    dms?: boolean;
+    live?: boolean;
+  };
+  screenTimeLimitMinutes?: number;
+  sleepReminderEnabled?: boolean;
+  sleepReminderTime?: string;
+  breakReminderMinutes?: number;
+  familyPairingMode?: 'off' | 'parent' | 'teen';
+  familyRestrictedMode?: boolean;
+  familyPairingCode?: string;
+  livePermissions?: 'everyone' | 'followers' | 'subscribers';
+  liveCommentFilter?: boolean;
+  liveGiftsEnabled?: boolean;
+  preferredCategories?: string[];
+  filteredKeywords?: string[];
+  commentSpamFilter?: boolean;
+  readReceiptsEnabled?: boolean;
+  messageRequestFilter?: boolean;
+  suggestContactsToMessage?: boolean;
+  matureContentFilter?: boolean;
+  personalizedAds?: boolean;
+  autoScrollFeed?: boolean;
+  autoCaptions?: boolean;
+  loopVideos?: boolean;
+  startMuted?: boolean;
+  displayTheme?: 'light' | 'dark' | 'system';
+  highContrastText?: boolean;
+  appLanguage?: string;
+  autoTranslateCaptions?: boolean;
+  reduceMotion?: boolean;
+  alwaysShowCaptions?: boolean;
+  allowContactDiscovery?: boolean;
+  contactSyncingEnabled?: boolean;
+  locationAccess?: 'off' | 'while_using';
+  offlineWifiOnly?: boolean;
+  dataSaverMode?: boolean;
+  chatWallpaper?: 'white' | 'slate' | 'dark' | 'grid';
+  liteMode?: boolean;
+  twoFactorEnabled?: boolean;
+}
+
+export interface CreatorMonetizationData {
+  status: 'not_eligible' | 'eligible_not_enrolled' | 'application_pending' | 'approved' | 'not_available';
+  eligibilityFollowersRequired: number;
+  eligibilityVideosRequired: number;
+  isEligible: boolean;
+  verifiedEarnings: number;
+  currency: string;
+  earningsHistory: {
+    id: string;
+    date: string;
+    source: string;
+    amount: number;
+    status: 'completed' | 'processing';
+  }[];
+  payoutMethod?: {
+    type: 'payfast' | 'bank_transfer' | 'paypal';
+    accountIdentifier: string;
+  };
+}
+
+export interface CreatorVerificationData {
+  status: 'not_applied' | 'under_review' | 'approved' | 'rejected';
+  route?: 'organic' | 'paid';
+  submittedAt?: string;
+  reviewedAt?: string;
+  fullName?: string;
+  documentType?: 'id_card' | 'passport' | 'drivers_license';
+  documentNumber?: string;
+  documentNumberMasked?: string;
+  documentUrl?: string;
+  notabilityCategory?: string;
+  notabilityLinks?: string[];
+  rejectionReason?: string;
+  paidSubscription?: {
+    plan: 'monthly';
+    amount: number;
+    currency: string;
+    status: 'active' | 'payment_pending' | 'cancelled';
+    nextRenewal: string;
+  };
+}
+
+export interface VideoComment {
+  id: string;
+  videoId: string;
+  userId: string;
+  userName: string;
+  userAvatar: string;
+  text: string;
+  createdAt: string;
+  likesCount: number;
+  isLiked?: boolean;
+}
+
+export interface CompetitionPrizeTier {
+  place: string;
+  reward: string;
+  description: string;
+}
+
+export interface ArenaCompetition {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  category: ArenaCompetitionCategory;
+  status: 'live' | 'upcoming' | 'completed';
+  description: string;
+  coverImage: string;
+  startDate: string;
+  endDate: string;
+  eligibility: string;
+  rules: string[];
+  judgingCriteria: string[];
+  prizePool: string;
+  prizeDetails: CompetitionPrizeTier[];
+  entryInstructions: string[];
+  entriesCount: number;
+  totalVotes: number;
+  winners?: {
+    place: string;
+    creatorName: string;
+    creatorUsername: string;
+    videoTitle: string;
+    videoId: string;
+    prize: string;
+  }[];
+  isSample?: boolean;
+}
+
+export interface CompetitionEntry {
+  id: string;
+  competitionId: string;
+  videoId: string;
+  creatorId: string;
+  creatorUsername: string;
+  creatorName: string;
+  creatorAvatar: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  title: string;
+  caption: string;
+  submittedAt: string;
+  votesCount: number;
+  upvotesCount?: number;
+  userVote?: 'up' | null;
+  hasVoted?: boolean;
+  status: 'approved' | 'pending' | 'flagged';
+}
+
+export interface ContentReport {
+  id: string;
+  targetType: 'video' | 'comment' | 'user';
+  targetId: string;
+  targetTitle?: string;
+  targetCreatorHandle?: string;
+  reason: 'prohibited_content' | 'harassment' | 'copyright' | 'dangerous_acts' | 'spam';
+  details: string;
+  reportedAt: string;
+  reporterId?: string;
+}
+
+export interface CreatorProfileData {
+  id: string;
+  username: string;
+  displayName: string;
+  avatar: string;
+  bio: string;
+  followersCount: number;
+  followingCount: number;
+  likesTotal: number;
+  isFollowing?: boolean;
+  isVerified?: boolean;
+  achievements: {
+    id: string;
+    title: string;
+    event: string;
+    icon: string;
+    date: string;
+  }[];
+  socialLinks?: {
+    instagram?: string;
+    youtube?: string;
+    twitter?: string;
+    website?: string;
+  };
+}

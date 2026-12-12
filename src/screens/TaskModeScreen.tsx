@@ -623,7 +623,7 @@ export const TaskModeScreen: React.FC = () => {
   const handleDownloadDOCX = (textToExport?: string, titlePrefix?: string) => {
     const content = textToExport || (activeResultTab === "coverLetter" ? coverLetterText : resultText);
     const prefix = titlePrefix || (activeResultTab === "coverLetter" ? "Cover_Letter" : "CV");
-    const name = (interviewAnswers.fullName || "OrbitAI").replace(/\s+/g, '_');
+    const name = (interviewAnswers.fullName || "CreatorX").replace(/\s+/g, '_');
     const fileName = `${name}_${prefix}_${cvStyle}.docx`;
 
     const htmlHeader = `
@@ -1016,8 +1016,8 @@ export const TaskModeScreen: React.FC = () => {
 
       // Save instantly
       const filename = selectedTask.id === "cv" 
-        ? `${(interviewAnswers.fullName || "OrbitAI").replace(/\s+/g, '_')}_CV_${cvStyle}.pdf`
-        : `OrbitAI_${selectedTask.id}_output.pdf`;
+        ? `${(interviewAnswers.fullName || "CreatorX").replace(/\s+/g, '_')}_CV_${cvStyle}.pdf`
+        : `CreatorX_${selectedTask.id}_output.pdf`;
       doc.save(filename);
     } catch (err) {
       console.error("PDF generation failed:", err);
@@ -1710,7 +1710,7 @@ export const TaskModeScreen: React.FC = () => {
                       </Text>
                     </View>
                     <Text className="text-[11px] text-slate-500 font-sans leading-relaxed block">
-                      Paste a target job description below. Orbit AI will intelligently re-align your professional summary, key experience bullet points, and ATS keywords to maximize your matching score for that specific employer.
+                      Paste a target job description below. Creator X will intelligently re-align your professional summary, key experience bullet points, and ATS keywords to maximize your matching score for that specific employer.
                     </Text>
                     <textarea
                       placeholder="Paste target job advert or job requirements here..."

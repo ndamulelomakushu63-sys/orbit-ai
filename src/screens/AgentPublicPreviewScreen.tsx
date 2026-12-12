@@ -6,7 +6,7 @@ import { useAppState } from '../services/state';
 export const AgentPublicPreviewScreen: React.FC = () => {
   const { setMobileScreen } = useAppState();
 
-  const demoLink = "https://orbitai.co.za/?ref=DEMO123";
+  const demoLink = "https://creatorx.app/?ref=DEMO123";
 
   return (
     <SafeAreaView className="bg-white flex flex-col h-full overflow-hidden select-none">
@@ -46,7 +46,7 @@ export const AgentPublicPreviewScreen: React.FC = () => {
             Turn your network into an opportunity.
           </Text>
           <Text className="text-xs text-slate-600 leading-relaxed font-sans pt-1">
-            Share Orbit AI with others and earn R10 for eligible referred subscriptions through the official referral program.
+            Share Creator X with others and earn R10 for eligible referred subscriptions through the official referral program.
           </Text>
         </View>
 
@@ -62,7 +62,7 @@ export const AgentPublicPreviewScreen: React.FC = () => {
                 <Text className="text-[10px] font-bold text-white leading-none">1</Text>
               </View>
               <View className="flex-1">
-                <Text className="text-xs font-bold text-black font-sans">Become an Orbit AI Agent</Text>
+                <Text className="text-xs font-bold text-black font-sans">Become an Creator X Agent</Text>
                 <Text className="text-[11px] text-slate-600 font-sans mt-0.5 leading-normal">
                   Activate your agent status to participate in the verified referral program.
                 </Text>
@@ -143,7 +143,7 @@ export const AgentPublicPreviewScreen: React.FC = () => {
           </View>
         </View>
 
-        {/* Benefits of Becoming an Orbit AI Agent */}
+        {/* Benefits of Becoming an Creator X Agent */}
         <View className="border border-slate-200 rounded-2xl p-5 bg-white space-y-3.5 text-left">
           <Text className="text-sm font-bold text-black uppercase tracking-wider font-sans border-b border-slate-100 pb-2">
             AGENT PROGRAM BENEFITS
@@ -189,7 +189,7 @@ export const AgentPublicPreviewScreen: React.FC = () => {
             className="w-full py-4 border border-black rounded-xl bg-black hover:bg-slate-900 text-white flex flex-row items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
           >
             <Text className="text-xs font-bold text-white font-sans uppercase tracking-wider">
-              Upgrade to Orbit Pro to Unlock
+              Upgrade to Creator X Pro to Unlock
             </Text>
             <ArrowRight className="w-4 h-4 text-white" />
           </TouchableOpacity>

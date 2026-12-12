@@ -317,7 +317,7 @@ export const MarketCheckoutScreen: React.FC<MarketCheckoutScreenProps> = ({
 
               <div className="flex items-center space-x-2 text-[11px] text-slate-500 pt-1">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>256-bit encrypted checkout. No banking details are stored on Orbit AI servers.</span>
+                <span>256-bit encrypted checkout. No banking details are stored on Creator X servers.</span>
               </div>
             </div>
           </div>

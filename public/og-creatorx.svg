@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Creator X — Short-Form Video Platform & Live Creator Arena">
+  <rect width="1200" height="630" fill="#ffffff"/>
+  <rect x="0" y="0" width="1200" height="10" fill="#2563eb"/>
+  <rect x="0" y="620" width="1200" height="10" fill="#dc2626"/>
+  <circle cx="136" cy="212" r="24" fill="#2563eb"/>
+  <circle cx="196" cy="212" r="24" fill="#dc2626"/>
+  <text x="112" y="330" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="96" font-weight="900" letter-spacing="6" fill="#0a0a0a">CREATOR <tspan fill="#dc2626">X</tspan></text>
+  <text x="112" y="405" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="34" font-weight="700" fill="#262626">Short-Form Video Studio, Music Discovery &amp; Live Arena Tournaments</text>
+  <text x="112" y="468" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="24" font-weight="500" fill="#525252">Record, edit, publish original clips, and cast verified votes in fair creator competitions.</text>
+</svg>

@@ -1,13 +1,8 @@
-User-agent: Mediapartners-Google
-Allow: /
-
-User-agent: Googlebot
-Allow: /
-
 User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /admin/
-Disallow: /orbit-ai-admin/
+Disallow: /inbox
+Disallow: /create
 
-Sitemap: https://orbitai.co.za/sitemap.xml
+Sitemap: https://creatorx.app/sitemap.xml

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, BookOpen, Clock, Tag, Search, ArrowRight, ShieldCheck, Sparkles } from 'lucide-react';
-import { ORBIT_GUIDES, GuideArticle } from '../data/guidesData';
+import { CREATOR_GUIDES, GuideArticle } from '../data/guidesData';
 import { useAppState } from '../services/state';
 
 interface ResourcesScreenProps {
@@ -13,9 +13,9 @@ export const ResourcesScreen: React.FC<ResourcesScreenProps> = ({ onBack, onSele
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  const categories = ["All", "AI Workflows", "Legal & Compliance", "Career & Employment", "Small Business & Entrepreneurship", "Research & Academic"];
+  const categories = ["All", ...Array.from(new Set(CREATOR_GUIDES.map(g => g.category)))];
 
-  const filteredGuides = ORBIT_GUIDES.filter(guide => {
+  const filteredGuides = CREATOR_GUIDES.filter(guide => {
     const matchesCategory = selectedCategory === "All" || guide.category === selectedCategory;
     const matchesSearch = searchQuery.trim() === "" || 
       guide.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -44,13 +44,13 @@ export const ResourcesScreen: React.FC<ResourcesScreenProps> = ({ onBack, onSele
             <button
               onClick={onBack || (() => setMobileScreen('chat'))}
               className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-              aria-label="Back to Orbit AI"
+              aria-label="Back to Creator X"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
             <div>
-              <h1 className="text-base font-bold text-slate-900 tracking-tight">Orbit Resources &amp; Guides</h1>
-              <p className="text-xs text-slate-500">Official AI Playbooks, Compliance &amp; Workflows</p>
+              <h1 className="text-base font-bold text-slate-900 tracking-tight">Creator X Resources &amp; Guides</h1>
+              <p className="text-xs text-slate-500">Creator Handbook, Compliance &amp; Studio Workflows</p>
             </div>
           </div>
 
@@ -79,7 +79,7 @@ export const ResourcesScreen: React.FC<ResourcesScreenProps> = ({ onBack, onSele
               Practical Guides for Responsible &amp; Effective AI Use
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
-              Original, peer-reviewed educational articles and practical playbooks created by the Orbit AI engineering team. Tailored specifically for South African entrepreneurs, students, job seekers, and organizations.
+              Original, peer-reviewed educational articles and practical playbooks created by the Creator X engineering team. Tailored specifically for South African entrepreneurs, students, job seekers, and organizations.
             </p>
           </section>
 
@@ -182,7 +182,7 @@ export const ResourcesScreen: React.FC<ResourcesScreenProps> = ({ onBack, onSele
           <section className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-600 space-y-2">
             <div className="flex items-center gap-2 font-semibold text-slate-900">
               <ShieldCheck className="w-4 h-4 text-slate-800" />
-              <span>Orbit AI Editorial Standards</span>
+              <span>Creator X Editorial Standards</span>
             </div>
             <p className="leading-relaxed">
               Every guide published in Orbit Resources undergoes rigorous technical and regulatory review. We do not use automated filler content. Articles cite primary statutory sources (such as POPIA and the Companies Act) and provide actionable, battle-tested prompt templates.

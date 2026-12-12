@@ -1,0 +1,1025 @@
+import fs from "fs";
+import path from "path";
+import crypto from "crypto";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
+
+export const MUSIC_GENRES = [
+  "Amapiano",
+  "Afrobeats",
+  "Hip Hop",
+  "R&B",
+  "Gospel",
+  "House",
+  "Dance",
+  "Acoustic",
+  "Instrumental",
+  "Pop",
+  "Lo-Fi",
+  "Other"
+] as const;
+
+export type MusicSourceType = "admin_catalogue" | "creator_submission" | "original_audio";
+export type MusicModerationStatus = "pending" | "approved" | "unpublished" | "rejected";
+
+export interface MusicTrackRecord {
+  id: string;
+  title: string;
+  artist: string;
+  genre: string;
+  description: string;
+  durationSeconds: number;
+  audioUrl: string;
+  coverUrl?: string;
+  mimeType?: string;
+  fileSizeBytes?: number;
+  sourceType: MusicSourceType;
+  status: MusicModerationStatus;
+  isRecommended: boolean;
+  usageCount: number;
+  submittedBy?: string;
+  uploaderEmail?: string;
+  rightsConfirmed: boolean;
+  rightsConfirmedAt?: string;
+  moderationNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  isOriginalAudio: boolean;
+  category: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MusicAuthIdentity {
+  authenticated: boolean;
+  isAdmin: boolean;
+  uid?: string;
+  email?: string;
+}
+
+export interface MusicAuthDeps {
+  verifyUserSessionToken?: (token?: string | null) => { uid: string; email: string } | null;
+  verifyAdminSessionToken?: (token?: string | null) => boolean;
+  isAuthorizedAdminEmail?: (email?: string | null) => boolean;
+  parseCookies?: (req: any) => Record<string, string>;
+}
+
+const DEFAULT_SUPABASE_URL = "https://ptpnvrgzdnawvvxrkkid.supabase.co";
+const DEFAULT_SUPABASE_ANON_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cG52cmd6ZG5hd3Z2eHJra2lkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3Mzg3ODcsImV4cCI6MjA5ODMxNDc4N30.MUUTitnP27N5Alvyq3W_ntVc8P0NhjhaVWllfU9u_IM";
+
+const DEFAULT_AUTHORIZED_ADMIN_EMAILS = [
+  "ndamulelomakushu63@gmail.com",
+  "admin@creatorx.app",
+  "ndamulelo@creatorx.app"
+];
+
+export const AUDIO_MIME_TO_EXT: Record<string, string> = {
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/wave": "wav",
+  "audio/ogg": "ogg",
+  "audio/mp4": "m4a",
+  "audio/m4a": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/aac": "m4a"
+};
+
+export const IMAGE_MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp"
+};
+
+const EXT_TO_CANONICAL_MIME: Record<string, string> = {
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp"
+};
+
+export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+export const MAX_COVER_BYTES = 10 * 1024 * 1024;
+
+function getSupabaseUrl(): string {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
+  return url.startsWith("http://") || url.startsWith("https://") ? url : DEFAULT_SUPABASE_URL;
+}
+
+function getSupabaseAnonKey(): string {
+  const key = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "").trim();
+  return key.length > 10 ? key : DEFAULT_SUPABASE_ANON_KEY;
+}
+
+function getSupabaseServiceRoleClient(): SupabaseClient | null {
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!serviceKey || serviceKey.length < 20) return null;
+  return createClient(getSupabaseUrl(), serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+}
+
+function getSupabaseClientForToken(userToken?: string): SupabaseClient {
+  const headers = userToken ? { Authorization: `Bearer ${userToken}` } : undefined;
+  return createClient(getSupabaseUrl(), getSupabaseAnonKey(), {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: headers ? { headers } : undefined
+  });
+}
+
+function getDataPaths() {
+  const cwdData = path.resolve(process.cwd(), "data");
+  try {
+    if (!fs.existsSync(cwdData)) {
+      fs.mkdirSync(cwdData, { recursive: true });
+    }
+    const uploads = path.resolve(cwdData, "uploads");
+    if (!fs.existsSync(uploads)) {
+      fs.mkdirSync(uploads, { recursive: true });
+    }
+    return {
+      dataDir: cwdData,
+      uploadsDir: uploads,
+      musicFile: path.resolve(cwdData, "studio_music.json")
+    };
+  } catch {
+    const tmpData = "/tmp/creatorx-data";
+    const tmpUploads = "/tmp/creatorx-data/uploads";
+    fs.mkdirSync(tmpUploads, { recursive: true });
+    return {
+      dataDir: tmpData,
+      uploadsDir: tmpUploads,
+      musicFile: path.resolve(tmpData, "studio_music.json")
+    };
+  }
+}
+
+export function defaultIsAuthorizedAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const clean = email.trim().toLowerCase();
+  const extra = (process.env.AUTHORIZED_ADMIN_EMAILS || "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return DEFAULT_AUTHORIZED_ADMIN_EMAILS.includes(clean) || extra.includes(clean);
+}
+
+function timingSafeMatch(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function defaultParseCookies(req: any): Record<string, string> {
+  const header = req?.headers?.cookie;
+  const cookies: Record<string, string> = {};
+  if (!header || typeof header !== "string") return cookies;
+  header.split(";").forEach((part) => {
+    const idx = part.indexOf("=");
+    if (idx > -1) {
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      try {
+        cookies[k] = decodeURIComponent(v);
+      } catch {
+        cookies[k] = v;
+      }
+    }
+  });
+  return cookies;
+}
+
+function getSessionSecret(): string {
+  return (
+    process.env.ADMIN_SESSION_SECRET ||
+    process.env.SESSION_SECRET ||
+    process.env.ADMIN_PASSCODE ||
+    process.env.CREATORX_AUTH_SECRET ||
+    ""
+  );
+}
+
+function defaultVerifySignedSessionToken(token?: string | null): { uid: string; email: string } | null {
+  const secret = getSessionSecret();
+  if (!secret || !token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [payloadB64, sig] = parts;
+  const expectedSig = crypto.createHmac("sha256", secret).update(payloadB64).digest("hex");
+  if (!timingSafeMatch(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+    if (!parsed?.uid || !parsed?.email || typeof parsed.exp !== "number" || Date.now() > parsed.exp) {
+      return null;
+    }
+    return { uid: String(parsed.uid), email: String(parsed.email) };
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveMusicAuth(
+  req: any,
+  deps: MusicAuthDeps = {}
+): Promise<MusicAuthIdentity & { bearerToken?: string }> {
+  const cookies = (deps.parseCookies || defaultParseCookies)(req);
+  const isAdminEmail = deps.isAuthorizedAdminEmail || defaultIsAuthorizedAdminEmail;
+
+  const configuredPasscode = process.env.ADMIN_PASSCODE?.trim();
+  const passcodeHeader =
+    typeof req?.headers?.["x-admin-passcode"] === "string" ? req.headers["x-admin-passcode"].trim() : "";
+
+  if (configuredPasscode && passcodeHeader && timingSafeMatch(passcodeHeader, configuredPasscode)) {
+    return { authenticated: true, isAdmin: true, email: "admin@creatorx.app" };
+  }
+
+  const adminCookieToken = cookies["creatorx_admin_token"];
+  if (adminCookieToken && deps.verifyAdminSessionToken?.(adminCookieToken)) {
+    return { authenticated: true, isAdmin: true, email: "admin@creatorx.app" };
+  }
+
+  const authHeader = typeof req?.headers?.authorization === "string" ? req.headers.authorization : "";
+  const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+
+  if (bearer && configuredPasscode && timingSafeMatch(bearer, configuredPasscode)) {
+    return { authenticated: true, isAdmin: true, email: "admin@creatorx.app" };
+  }
+  if (bearer && deps.verifyAdminSessionToken?.(bearer)) {
+    return { authenticated: true, isAdmin: true, email: "admin@creatorx.app" };
+  }
+
+  const sessionCandidate = bearer || cookies["cx_user_token"] || "";
+  if (sessionCandidate) {
+    const localVerified = (deps.verifyUserSessionToken || defaultVerifySignedSessionToken)(sessionCandidate);
+    if (localVerified) {
+      return {
+        authenticated: true,
+        isAdmin: isAdminEmail(localVerified.email),
+        uid: localVerified.uid,
+        email: localVerified.email
+      };
+    }
+
+    if (sessionCandidate.length > 20) {
+      try {
+        const sb = getSupabaseClientForToken(sessionCandidate);
+        const { data, error } = await sb.auth.getUser(sessionCandidate);
+        if (!error && data?.user) {
+          return {
+            authenticated: true,
+            isAdmin: isAdminEmail(data.user.email),
+            uid: data.user.id,
+            email: data.user.email || undefined,
+            bearerToken: sessionCandidate
+          };
+        }
+      } catch {
+        // Ignore network/Supabase lookup error in offline environment
+      }
+    }
+  }
+
+  return { authenticated: false, isAdmin: false };
+}
+
+function readLocalMusicTracks(): MusicTrackRecord[] {
+  try {
+    const { musicFile } = getDataPaths();
+    if (!fs.existsSync(musicFile)) return [];
+    const raw = fs.readFileSync(musicFile, "utf-8");
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((t) => t && t.id && t.title && t.audioUrl && !isProhibitedScrapedTrack(t))
+      .map(normalizeTrackRecord);
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalMusicTracks(tracks: MusicTrackRecord[]) {
+  const { dataDir, musicFile } = getDataPaths();
+  const resolved = path.resolve(musicFile);
+  if (!resolved.startsWith(dataDir + path.sep)) {
+    throw new Error("Invalid music storage path.");
+  }
+  fs.writeFileSync(resolved, JSON.stringify(tracks.slice(0, 500), null, 2), "utf-8");
+}
+
+function isProhibitedScrapedTrack(raw: any): boolean {
+  const id = String(raw?.id || "").toLowerCase();
+  const src = String(raw?.sourceType || raw?.source_type || "").toLowerCase();
+  const url = String(raw?.audioUrl || raw?.audio_url || "").toLowerCase();
+  if (id.startsWith("itunes_") || src === "licensed_provider") return true;
+  if (url.includes("itunes.apple.com") || url.includes("mzstatic.com")) return true;
+  return false;
+}
+
+export function normalizeTrackRecord(raw: any): MusicTrackRecord {
+  const genre = String(raw.genre || raw.category || "Other").trim() || "Other";
+  const statusRaw = String(raw.status || "").toLowerCase();
+  const sourceRaw = String(raw.sourceType || raw.source_type || "").toLowerCase();
+
+  let status: MusicModerationStatus = "approved";
+  if (statusRaw === "pending" || statusRaw === "approved" || statusRaw === "unpublished" || statusRaw === "rejected") {
+    status = statusRaw;
+  }
+
+  let sourceType: MusicSourceType = "admin_catalogue";
+  if (sourceRaw === "creator_submission") sourceType = "creator_submission";
+  else if (sourceRaw === "original_audio") sourceType = "original_audio";
+
+  const createdAt = raw.createdAt || raw.created_at || new Date().toISOString();
+  const updatedAt = raw.updatedAt || raw.updated_at || createdAt;
+
+  return {
+    id: String(raw.id),
+    title: String(raw.title || "Untitled Track").trim(),
+    artist: String(raw.artist || "Creator X Artist").trim(),
+    genre,
+    description: String(raw.description || "").trim(),
+    durationSeconds: Math.max(1, Math.min(900, Math.round(Number(raw.durationSeconds ?? raw.duration_seconds ?? 30)))),
+    audioUrl: String(raw.audioUrl || raw.audio_url || "").trim(),
+    coverUrl: raw.coverUrl || raw.cover_url || undefined,
+    mimeType: raw.mimeType || raw.mime_type || undefined,
+    fileSizeBytes: raw.fileSizeBytes ?? raw.file_size_bytes ?? undefined,
+    sourceType,
+    status,
+    isRecommended: Boolean(raw.isRecommended ?? raw.is_recommended ?? false),
+    usageCount: Math.max(0, Number(raw.usageCount ?? raw.usage_count ?? 0)),
+    submittedBy: raw.submittedBy || raw.submitted_by || undefined,
+    uploaderEmail: raw.uploaderEmail || raw.uploader_email || undefined,
+    rightsConfirmed: Boolean(raw.rightsConfirmed ?? raw.rights_confirmed ?? sourceType === "admin_catalogue"),
+    rightsConfirmedAt: raw.rightsConfirmedAt || raw.rights_confirmed_at || undefined,
+    moderationNote: raw.moderationNote || raw.moderation_note || undefined,
+    reviewedBy: raw.reviewedBy || raw.reviewed_by || undefined,
+    reviewedAt: raw.reviewedAt || raw.reviewed_at || undefined,
+    isOriginalAudio: sourceType === "original_audio",
+    category: genre.toLowerCase(),
+    createdAt,
+    updatedAt
+  };
+}
+
+function toDbPayload(track: MusicTrackRecord) {
+  const isUuid = track.submittedBy && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(track.submittedBy);
+  return {
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    genre: track.genre,
+    description: track.description || "",
+    duration_seconds: track.durationSeconds,
+    audio_url: track.audioUrl,
+    cover_url: track.coverUrl || null,
+    mime_type: track.mimeType || null,
+    file_size_bytes: track.fileSizeBytes ?? null,
+    source_type: track.sourceType,
+    status: track.status,
+    is_recommended: track.isRecommended,
+    usage_count: track.usageCount,
+    submitted_by: isUuid ? track.submittedBy : null,
+    uploader_email: track.uploaderEmail || null,
+    rights_confirmed: track.rightsConfirmed,
+    rights_confirmed_at: track.rightsConfirmedAt || null,
+    moderation_note: track.moderationNote || null,
+    reviewed_by: track.reviewedBy || null,
+    reviewed_at: track.reviewedAt || null,
+    created_at: track.createdAt,
+    updated_at: track.updatedAt
+  };
+}
+
+async function fetchAllMusicTracksFromSources(options?: {
+  userToken?: string;
+  adminView?: boolean;
+}): Promise<MusicTrackRecord[]> {
+  const byId = new Map<string, MusicTrackRecord>();
+
+  // 1. Local persistent store first (ensures immediate availability if Supabase is offline)
+  for (const localTrack of readLocalMusicTracks()) {
+    byId.set(localTrack.id, localTrack);
+  }
+
+  // 2. Supabase creator_music (prefer service role on server for admin/all visibility, else anon/user JWT)
+  try {
+    const sb =
+      options?.adminView && getSupabaseServiceRoleClient()
+        ? getSupabaseServiceRoleClient()!
+        : getSupabaseClientForToken(options?.userToken);
+
+    let query = sb.from("creator_music").select("*").order("created_at", { ascending: false }).limit(400);
+    if (!options?.adminView && !options?.userToken) {
+      query = query.eq("status", "approved");
+    }
+
+    const { data, error } = await query;
+    if (!error && Array.isArray(data)) {
+      for (const row of data) {
+        if (!row?.id || isProhibitedScrapedTrack(row)) continue;
+        byId.set(String(row.id), normalizeTrackRecord(row));
+      }
+    }
+  } catch {
+    // Non-fatal fallback to local music file
+  }
+
+  return Array.from(byId.values());
+}
+
+async function persistTrackRecord(track: MusicTrackRecord, userToken?: string): Promise<void> {
+  // 1. Persist locally
+  const local = readLocalMusicTracks();
+  const nextLocal = [track, ...local.filter((t) => t.id !== track.id)];
+  writeLocalMusicTracks(nextLocal);
+
+  // 2. Persist in Supabase if reachable
+  try {
+    const serviceClient = getSupabaseServiceRoleClient();
+    const dbClient = serviceClient || getSupabaseClientForToken(userToken);
+    if (serviceClient || userToken) {
+      await dbClient.from("creator_music").upsert(toDbPayload(track), { onConflict: "id" });
+    }
+  } catch {
+    // Non-fatal in sandbox when Supabase host is unreachable
+  }
+}
+
+export function validateAudioOrCoverUrl(url: string, kind: "audio" | "cover"): boolean {
+  if (!url || typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/api/media/file/")) return true;
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+    const lower = trimmed.toLowerCase();
+    if (lower.includes("itunes.apple.com") || lower.includes("mzstatic.com")) return false;
+    return true;
+  }
+  if (kind === "cover" && trimmed.startsWith("data:image/")) return true;
+  return false;
+}
+
+export async function uploadMusicBinaryAsset(params: {
+  buffer: Buffer;
+  mimeType: string;
+  fileName?: string;
+  purpose: "audio" | "cover";
+  ownerUid?: string;
+  userToken?: string;
+}): Promise<{
+  success: boolean;
+  status: number;
+  url?: string;
+  filename?: string;
+  mimeType?: string;
+  size?: number;
+  storageProvider?: "supabase" | "local";
+  error?: string;
+}> {
+  const { buffer, purpose } = params;
+  if (!buffer || buffer.length === 0) {
+    return { success: false, status: 400, error: "Uploaded file payload is empty." };
+  }
+
+  let normalizedMime = (params.mimeType || "").split(";")[0].trim().toLowerCase();
+  const rawExt = (params.fileName || "").split(".").pop()?.toLowerCase() || "";
+
+  let ext: string | undefined;
+  if (purpose === "audio") {
+    ext = AUDIO_MIME_TO_EXT[normalizedMime] || (["mp3", "wav", "ogg", "m4a"].includes(rawExt) ? rawExt : undefined);
+    if (!ext) {
+      return {
+        success: false,
+        status: 415,
+        error: "Unsupported audio file. Please upload a valid MP3, WAV, M4A, or OGG file."
+      };
+    }
+    if (buffer.length > MAX_AUDIO_BYTES) {
+      return {
+        success: false,
+        status: 413,
+        error: "Audio file exceeds the 25 MB limit."
+      };
+    }
+    if (!AUDIO_MIME_TO_EXT[normalizedMime]) {
+      normalizedMime = EXT_TO_CANONICAL_MIME[ext] || "audio/mpeg";
+    }
+  } else {
+    ext = IMAGE_MIME_TO_EXT[normalizedMime] || (["jpg", "jpeg", "png", "webp"].includes(rawExt) ? (rawExt === "jpeg" ? "jpg" : rawExt) : undefined);
+    if (!ext) {
+      return {
+        success: false,
+        status: 415,
+        error: "Unsupported cover artwork format. Please upload JPG, PNG, or WebP."
+      };
+    }
+    if (buffer.length > MAX_COVER_BYTES) {
+      return {
+        success: false,
+        status: 413,
+        error: "Cover artwork exceeds the 10 MB limit."
+      };
+    }
+    if (!IMAGE_MIME_TO_EXT[normalizedMime]) {
+      normalizedMime = EXT_TO_CANONICAL_MIME[ext] || "image/jpeg";
+    }
+  }
+
+  const safeFolder =
+    params.ownerUid && /^[a-zA-Z0-9_-]{4,64}$/.test(params.ownerUid)
+      ? params.ownerUid
+      : "admin";
+  const prefix = purpose === "audio" ? "music_track" : "music_cover";
+  const uniqueName = `${prefix}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}.${ext}`;
+
+  // 1. Prefer Supabase Storage `creator-music` bucket when reachable & authorized
+  const serviceClient = getSupabaseServiceRoleClient();
+  const storageClient = serviceClient || (params.userToken ? getSupabaseClientForToken(params.userToken) : null);
+
+  if (storageClient) {
+    try {
+      const storagePath = `${safeFolder}/${uniqueName}`;
+      const { error: uploadErr } = await storageClient.storage
+        .from("creator-music")
+        .upload(storagePath, buffer, {
+          contentType: normalizedMime,
+          cacheControl: "31536000",
+          upsert: false
+        });
+
+      if (!uploadErr) {
+        const { data: pubData } = storageClient.storage.from("creator-music").getPublicUrl(storagePath);
+        if (pubData?.publicUrl) {
+          return {
+            success: true,
+            status: 201,
+            url: pubData.publicUrl,
+            filename: uniqueName,
+            mimeType: normalizedMime,
+            size: buffer.length,
+            storageProvider: "supabase"
+          };
+        }
+      }
+    } catch {
+      // Fall through to local uploads directory
+    }
+  }
+
+  // 2. Fallback to local uploads directory (served with Range support at /api/media/file/:filename)
+  try {
+    const { uploadsDir } = getDataPaths();
+    const targetPath = path.resolve(uploadsDir, uniqueName);
+    if (!targetPath.startsWith(uploadsDir + path.sep)) {
+      return { success: false, status: 400, error: "Invalid file path." };
+    }
+    fs.writeFileSync(targetPath, buffer);
+    return {
+      success: true,
+      status: 201,
+      url: `/api/media/file/${uniqueName}`,
+      filename: uniqueName,
+      mimeType: normalizedMime,
+      size: buffer.length,
+      storageProvider: "local"
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      status: 500,
+      error: err?.message || "Failed to save uploaded file."
+    };
+  }
+}
+
+export async function getPublicCatalogue(params: {
+  q?: string;
+  tab?: string;
+  genre?: string;
+  category?: string;
+}) {
+  const allTracks = await fetchAllMusicTracksFromSources({ adminView: false });
+  const approved = allTracks.filter((t) => t.status === "approved" && !isProhibitedScrapedTrack(t));
+
+  // Build real genre counts from approved catalogue
+  const genreCounts = new Map<string, number>();
+  for (const t of approved) {
+    const label = t.genre || "Other";
+    genreCounts.set(label, (genreCounts.get(label) || 0) + 1);
+  }
+  const genres = Array.from(genreCounts.entries())
+    .map(([genre, count]) => ({ genre, count }))
+    .sort((a, b) => b.count - a.count || a.genre.localeCompare(b.genre));
+
+  const q = (params.q || "").trim().toLowerCase();
+  const genreFilter = (params.genre || params.category || "").trim().toLowerCase();
+  const tab = (params.tab || "all").trim().toLowerCase();
+
+  let filtered = [...approved];
+
+  if (tab === "recommended") {
+    filtered = filtered.filter((t) => t.isRecommended);
+  }
+
+  if (genreFilter && genreFilter !== "all" && genreFilter !== "popular" && genreFilter !== "recent" && genreFilter !== "recommended") {
+    filtered = filtered.filter(
+      (t) =>
+        t.genre.toLowerCase() === genreFilter ||
+        t.category.toLowerCase() === genreFilter
+    );
+  }
+
+  if (q) {
+    filtered = filtered.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        t.genre.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q)
+    );
+  }
+
+  if (tab === "popular") {
+    filtered.sort((a, b) => b.usageCount - a.usageCount || b.createdAt.localeCompare(a.createdAt));
+  } else if (tab === "recent") {
+    filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } else {
+    filtered.sort((a, b) => {
+      if (a.isRecommended !== b.isRecommended) return a.isRecommended ? -1 : 1;
+      if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }
+
+  return {
+    success: true,
+    tracks: filtered,
+    uploadedTracks: filtered,
+    providerTracks: [] as MusicTrackRecord[],
+    genres,
+    total: approved.length
+  };
+}
+
+export async function incrementTrackUsage(soundId?: string) {
+  if (!soundId || typeof soundId !== "string") return { success: false };
+  const cleanId = soundId.trim();
+  if (!cleanId) return { success: false };
+
+  const local = readLocalMusicTracks();
+  let found = local.find((t) => t.id === cleanId);
+  if (found) {
+    found = {
+      ...found,
+      usageCount: (found.usageCount || 0) + 1,
+      updatedAt: new Date().toISOString()
+    };
+    writeLocalMusicTracks(local.map((t) => (t.id === cleanId ? found! : t)));
+  }
+
+  try {
+    const serviceClient = getSupabaseServiceRoleClient();
+    if (serviceClient) {
+      const { data: row } = await serviceClient
+        .from("creator_music")
+        .select("usage_count")
+        .eq("id", cleanId)
+        .maybeSingle();
+      if (row) {
+        await serviceClient
+          .from("creator_music")
+          .update({
+            usage_count: Number(row.usage_count || 0) + 1,
+            updated_at: new Date().toISOString()
+          })
+          .eq("id", cleanId);
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+
+  return { success: true };
+}
+
+export async function submitCreatorMusicTrack(
+  body: any,
+  auth: MusicAuthIdentity & { bearerToken?: string }
+): Promise<{ success: boolean; status: number; track?: MusicTrackRecord; message?: string; error?: string }> {
+  if (!auth.authenticated) {
+    return {
+      success: false,
+      status: 401,
+      error: "Please sign in to your Creator X account before submitting music."
+    };
+  }
+
+  const title = typeof body?.title === "string" ? body.title.trim().slice(0, 120) : "";
+  const artist = typeof body?.artist === "string" ? body.artist.trim().slice(0, 80) : "";
+  const genre = typeof body?.genre === "string" && body.genre.trim() ? body.genre.trim().slice(0, 40) : "Other";
+  const description = typeof body?.description === "string" ? body.description.trim().slice(0, 500) : "";
+  const audioUrl = typeof body?.audioUrl === "string" ? body.audioUrl.trim() : "";
+  const coverUrl = typeof body?.coverUrl === "string" && body.coverUrl.trim() ? body.coverUrl.trim() : undefined;
+  const rightsConfirmed = body?.rightsConfirmed === true;
+  const durationSeconds = Math.max(1, Math.min(900, Math.round(Number(body?.durationSeconds || 30))));
+  const mimeType = typeof body?.mimeType === "string" ? body.mimeType.trim().slice(0, 60) : undefined;
+  const fileSizeBytes = typeof body?.fileSizeBytes === "number" ? body.fileSizeBytes : undefined;
+
+  if (!title) {
+    return { success: false, status: 400, error: "Song title is required." };
+  }
+  if (!artist) {
+    return { success: false, status: 400, error: "Artist name is required." };
+  }
+  if (!validateAudioOrCoverUrl(audioUrl, "audio")) {
+    return { success: false, status: 400, error: "A valid uploaded audio file (MP3, WAV, M4A, or OGG) is required." };
+  }
+  if (coverUrl && !validateAudioOrCoverUrl(coverUrl, "cover")) {
+    return { success: false, status: 400, error: "Invalid cover artwork URL." };
+  }
+  if (!rightsConfirmed) {
+    return {
+      success: false,
+      status: 400,
+      error: "You must confirm that you own or hold full publishing rights to this audio before submitting."
+    };
+  }
+
+  const now = new Date().toISOString();
+  // Creators NEVER publish directly to public catalogue — always forced to status: 'pending'
+  const newTrack: MusicTrackRecord = {
+    id: `cxm_sub_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+    title,
+    artist,
+    genre,
+    description,
+    durationSeconds,
+    audioUrl,
+    coverUrl,
+    mimeType,
+    fileSizeBytes,
+    sourceType: "creator_submission",
+    status: "pending",
+    isRecommended: false,
+    usageCount: 0,
+    submittedBy: auth.uid,
+    uploaderEmail: auth.email,
+    rightsConfirmed: true,
+    rightsConfirmedAt: now,
+    isOriginalAudio: false,
+    category: genre.toLowerCase(),
+    createdAt: now,
+    updatedAt: now
+  };
+
+  await persistTrackRecord(newTrack, auth.bearerToken);
+
+  return {
+    success: true,
+    status: 201,
+    track: newTrack,
+    message: "Submitted for review. Your track will appear in Creator X Music Discovery once approved by an administrator."
+  };
+}
+
+export async function getCreatorSubmissions(auth: MusicAuthIdentity & { bearerToken?: string }) {
+  if (!auth.authenticated) {
+    return { success: false, status: 401, error: "Authentication required." };
+  }
+
+  const all = await fetchAllMusicTracksFromSources({ userToken: auth.bearerToken, adminView: false });
+  const mine = all.filter(
+    (t) =>
+      t.sourceType === "creator_submission" &&
+      ((auth.uid && t.submittedBy === auth.uid) ||
+        (auth.email && t.uploaderEmail?.toLowerCase() === auth.email.toLowerCase()))
+  );
+
+  mine.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return { success: true, status: 200, tracks: mine };
+}
+
+export async function listAdminMusicTracks(params: { status?: string; q?: string }) {
+  const all = await fetchAllMusicTracksFromSources({ adminView: true });
+  const counts = {
+    total: all.length,
+    approved: all.filter((t) => t.status === "approved").length,
+    pending: all.filter((t) => t.status === "pending").length,
+    unpublished: all.filter((t) => t.status === "unpublished").length,
+    rejected: all.filter((t) => t.status === "rejected").length
+  };
+
+  let list = [...all];
+  const statusFilter = (params.status || "all").trim().toLowerCase();
+  const q = (params.q || "").trim().toLowerCase();
+
+  if (statusFilter !== "all") {
+    list = list.filter((t) => t.status === statusFilter);
+  }
+  if (q) {
+    list = list.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        t.genre.toLowerCase().includes(q) ||
+        (t.uploaderEmail || "").toLowerCase().includes(q)
+    );
+  }
+
+  list.sort((a, b) => {
+    if (a.status === "pending" && b.status !== "pending") return -1;
+    if (b.status === "pending" && a.status !== "pending") return 1;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+
+  return { success: true, tracks: list, counts };
+}
+
+export async function createAdminMusicTrack(
+  body: any,
+  auth: MusicAuthIdentity
+): Promise<{ success: boolean; status: number; track?: MusicTrackRecord; error?: string }> {
+  const title = typeof body?.title === "string" ? body.title.trim().slice(0, 120) : "";
+  const artist = typeof body?.artist === "string" ? body.artist.trim().slice(0, 80) : "";
+  const genre = typeof body?.genre === "string" && body.genre.trim() ? body.genre.trim().slice(0, 40) : "Other";
+  const description = typeof body?.description === "string" ? body.description.trim().slice(0, 500) : "";
+  const audioUrl = typeof body?.audioUrl === "string" ? body.audioUrl.trim() : "";
+  const coverUrl = typeof body?.coverUrl === "string" && body.coverUrl.trim() ? body.coverUrl.trim() : undefined;
+  const durationSeconds = Math.max(1, Math.min(900, Math.round(Number(body?.durationSeconds || 30))));
+  const isRecommended = Boolean(body?.isRecommended);
+  const publishImmediately = body?.publishImmediately !== false;
+  const mimeType = typeof body?.mimeType === "string" ? body.mimeType.trim().slice(0, 60) : undefined;
+  const fileSizeBytes = typeof body?.fileSizeBytes === "number" ? body.fileSizeBytes : undefined;
+
+  if (!title) {
+    return { success: false, status: 400, error: "Song title is required." };
+  }
+  if (!artist) {
+    return { success: false, status: 400, error: "Artist name is required." };
+  }
+  if (!validateAudioOrCoverUrl(audioUrl, "audio")) {
+    return { success: false, status: 400, error: "A valid uploaded audio file (MP3, WAV, M4A, or OGG) is required." };
+  }
+  if (coverUrl && !validateAudioOrCoverUrl(coverUrl, "cover")) {
+    return { success: false, status: 400, error: "Invalid cover artwork URL." };
+  }
+
+  const now = new Date().toISOString();
+  const track: MusicTrackRecord = {
+    id: `cxm_adm_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+    title,
+    artist,
+    genre,
+    description,
+    durationSeconds,
+    audioUrl,
+    coverUrl,
+    mimeType,
+    fileSizeBytes,
+    sourceType: "admin_catalogue",
+    status: publishImmediately ? "approved" : "unpublished",
+    isRecommended,
+    usageCount: 0,
+    submittedBy: auth.uid,
+    uploaderEmail: auth.email || "admin@creatorx.app",
+    rightsConfirmed: true,
+    rightsConfirmedAt: now,
+    reviewedBy: auth.email || "admin@creatorx.app",
+    reviewedAt: now,
+    isOriginalAudio: false,
+    category: genre.toLowerCase(),
+    createdAt: now,
+    updatedAt: now
+  };
+
+  await persistTrackRecord(track);
+  return { success: true, status: 201, track };
+}
+
+export async function updateAdminMusicTrack(
+  trackId: string,
+  body: any,
+  auth: MusicAuthIdentity
+): Promise<{ success: boolean; status: number; track?: MusicTrackRecord; error?: string }> {
+  const all = await fetchAllMusicTracksFromSources({ adminView: true });
+  const existing = all.find((t) => t.id === trackId);
+  if (!existing) {
+    return { success: false, status: 404, error: "Track not found." };
+  }
+
+  const nextTitle = typeof body?.title === "string" && body.title.trim() ? body.title.trim().slice(0, 120) : existing.title;
+  const nextArtist = typeof body?.artist === "string" && body.artist.trim() ? body.artist.trim().slice(0, 80) : existing.artist;
+  const nextGenre = typeof body?.genre === "string" && body.genre.trim() ? body.genre.trim().slice(0, 40) : existing.genre;
+  const nextDesc = typeof body?.description === "string" ? body.description.trim().slice(0, 500) : existing.description;
+  const nextDuration =
+    body?.durationSeconds !== undefined
+      ? Math.max(1, Math.min(900, Math.round(Number(body.durationSeconds || existing.durationSeconds))))
+      : existing.durationSeconds;
+  const nextCover =
+    body?.coverUrl === null
+      ? undefined
+      : typeof body?.coverUrl === "string" && body.coverUrl.trim()
+      ? body.coverUrl.trim()
+      : existing.coverUrl;
+
+  if (nextCover && !validateAudioOrCoverUrl(nextCover, "cover")) {
+    return { success: false, status: 400, error: "Invalid cover artwork URL." };
+  }
+
+  let nextStatus = existing.status;
+  if (typeof body?.status === "string") {
+    const s = body.status.toLowerCase();
+    if (s === "approved" || s === "unpublished" || s === "rejected" || s === "pending") {
+      nextStatus = s;
+    } else {
+      return { success: false, status: 400, error: "Invalid moderation status." };
+    }
+  }
+
+  const now = new Date().toISOString();
+  const updated: MusicTrackRecord = {
+    ...existing,
+    title: nextTitle,
+    artist: nextArtist,
+    genre: nextGenre,
+    category: nextGenre.toLowerCase(),
+    description: nextDesc,
+    durationSeconds: nextDuration,
+    coverUrl: nextCover,
+    isRecommended: body?.isRecommended !== undefined ? Boolean(body.isRecommended) : existing.isRecommended,
+    status: nextStatus,
+    moderationNote:
+      typeof body?.moderationNote === "string" ? body.moderationNote.trim().slice(0, 300) : existing.moderationNote,
+    reviewedBy: nextStatus !== existing.status ? auth.email || "admin@creatorx.app" : existing.reviewedBy,
+    reviewedAt: nextStatus !== existing.status ? now : existing.reviewedAt,
+    updatedAt: now
+  };
+
+  await persistTrackRecord(updated);
+  return { success: true, status: 200, track: updated };
+}
+
+function tryDeleteLocalMediaUrl(mediaUrl?: string) {
+  if (!mediaUrl || !mediaUrl.startsWith("/api/media/file/")) return;
+  const filename = mediaUrl.slice("/api/media/file/".length);
+  if (!/^[a-zA-Z0-9_-]+\.(mp4|webm|mov|jpg|png|webp|mp3|wav|ogg|m4a)$/.test(filename)) return;
+  try {
+    const { uploadsDir } = getDataPaths();
+    const resolved = path.resolve(uploadsDir, filename);
+    if (resolved.startsWith(uploadsDir + path.sep) && fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+  } catch {
+    // ignore cleanup failure
+  }
+}
+
+export async function deleteAdminMusicTrack(
+  trackId: string
+): Promise<{ success: boolean; status: number; error?: string }> {
+  const all = await fetchAllMusicTracksFromSources({ adminView: true });
+  const target = all.find((t) => t.id === trackId);
+  if (!target) {
+    return { success: false, status: 404, error: "Track not found." };
+  }
+
+  // Remove from local JSON store
+  const local = readLocalMusicTracks();
+  writeLocalMusicTracks(local.filter((t) => t.id !== trackId));
+
+  // Remove from Supabase creator_music
+  try {
+    const serviceClient = getSupabaseServiceRoleClient();
+    if (serviceClient) {
+      await serviceClient.from("creator_music").delete().eq("id", trackId);
+      // Clean up Supabase Storage object if stored in creator-music bucket
+      const extractBucketPath = (u?: string) => {
+        if (!u) return null;
+        const marker = "/storage/v1/object/public/creator-music/";
+        const idx = u.indexOf(marker);
+        return idx >= 0 ? decodeURIComponent(u.slice(idx + marker.length)) : null;
+      };
+      const pathsToRemove = [extractBucketPath(target.audioUrl), extractBucketPath(target.coverUrl)].filter(
+        (p): p is string => Boolean(p)
+      );
+      if (pathsToRemove.length > 0) {
+        await serviceClient.storage.from("creator-music").remove(pathsToRemove);
+      }
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+
+  tryDeleteLocalMediaUrl(target.audioUrl);
+  tryDeleteLocalMediaUrl(target.coverUrl);
+
+  return { success: true, status: 200 };
+}

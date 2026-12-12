@@ -21,7 +21,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("Orbit AI Uncaught React Startup Error:", error, errorInfo);
+    console.error("Creator X Uncaught React Startup Error:", error, errorInfo);
   }
 
   private handleReload = () => {
@@ -49,7 +49,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="space-y-2">
               <h2 className="text-xl font-bold tracking-tight">Startup Recovered</h2>
               <p className="text-sm text-slate-300">
-                Orbit AI encountered a temporary issue while starting up. Tap reload below to continue.
+                Creator X encountered a temporary issue while starting up. Tap reload below to continue.
               </p>
             </div>
 
@@ -65,7 +65,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-4 rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 text-sm cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
-                <span>Reload Orbit AI</span>
+                <span>Reload Creator X</span>
               </button>
 
               <button

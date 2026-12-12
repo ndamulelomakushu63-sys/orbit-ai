@@ -5,19 +5,52 @@ import fs from "fs";
 import http from "http";
 import dotenv from "dotenv";
 import crypto from "crypto";
+import dns from "dns";
 import pg from "pg";
-import { supabase } from "./src/services/supabase";
+import { supabase, supabaseUrl, supabaseAnonKey, dbFetchProfileById, dbUpsertProfile } from "./src/services/supabase";
 import { fetchChatCompletion } from "./src/services/ai-helper";
+import { registerStudioServerRoutes } from "./src/services/studio-server";
+import { registerSocialAvatarOAuthRoutes } from "./src/services/social-avatar-oauth";
+import AdmZip from "adm-zip";
+import { NATIVE_FILES } from "./src/nativeCodeData";
 
 const { Client } = pg;
 
 dotenv.config();
 
+if (!process.env.NODE_ENV) {
+  process.env.NODE_ENV = "development";
+}
+
 const app = express();
-const PORT = 3000;
+app.set("trust proxy", 1);
+const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+app.use((_req, res, next) => {
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self)");
+  next();
+});
+
+// Security: Prevent direct public access to archives and sensitive files
+app.use((req, res, next) => {
+  const urlPath = req.path.toLowerCase();
+  if (
+    urlPath.endsWith(".zip") ||
+    urlPath.endsWith(".tar") ||
+    urlPath.endsWith(".gz") ||
+    urlPath.endsWith(".sql") ||
+    urlPath.includes(".env") ||
+    urlPath.endsWith(".bak")
+  ) {
+    return res.status(403).json({
+      error: "Access Denied. Direct access to archive and sensitive files is prohibited."
+    });
+  }
+  next();
+});
 
 // Express body parser error handling middleware
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -46,39 +79,113 @@ function parseCookies(req: express.Request): Record<string, string> {
   return list;
 }
 
-const AUTHORIZED_ADMIN_EMAILS = [
-  "ndamulelo@orbitai.co.za",
-  "admin@orbitai.co.za",
-  "ndamulelomakushu63@gmail.com"
-];
+function buildSessionCookie(req: express.Request, name: string, value: string, maxAgeSeconds: number): string {
+  const forwardedProto = String(req.headers["x-forwarded-proto"] || "").toLowerCase();
+  const isHttps = req.secure || forwardedProto.includes("https") || process.env.NODE_ENV === "production";
+  const sameSite = isHttps ? "SameSite=None; Secure" : "SameSite=Lax";
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; ${sameSite}; Max-Age=${maxAgeSeconds}`;
+}
+
+const ENV_ADMIN_EMAILS = (process.env.AUTHORIZED_ADMIN_EMAILS || "")
+  .split(",")
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+
+const AUTHORIZED_ADMIN_EMAILS = Array.from(
+  new Set([
+    "ndamulelomakushu63@gmail.com",
+    "admin@creatorx.app",
+    "ndamulelo@creatorx.app",
+    ...ENV_ADMIN_EMAILS
+  ])
+);
 
 function isAuthorizedAdminEmail(email?: string | null): boolean {
   if (!email) return false;
   const cleanEmail = email.trim().toLowerCase();
-  if (AUTHORIZED_ADMIN_EMAILS.includes(cleanEmail)) return true;
-  if (cleanEmail.endsWith("@orbitai.co.za")) return true;
-  return false;
+  return AUTHORIZED_ADMIN_EMAILS.includes(cleanEmail);
+}
+
+const ADMIN_SESSION_SECRET =
+  process.env.ADMIN_SESSION_SECRET?.trim() ||
+  process.env.ADMIN_PASSCODE?.trim() ||
+  crypto.randomBytes(32).toString("hex");
+
+function timingSafeMatch(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function createAdminSessionToken(email: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      email: email.trim().toLowerCase(),
+      exp: Date.now() + 12 * 60 * 60 * 1000
+    })
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", ADMIN_SESSION_SECRET)
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminSessionToken(token?: string): boolean {
+  if (!token || !token.includes(".")) return false;
+  const [payload, sig] = token.split(".");
+  if (!payload || !sig) return false;
+  const expectedSig = crypto
+    .createHmac("sha256", ADMIN_SESSION_SECRET)
+    .update(payload)
+    .digest("base64url");
+  if (!timingSafeMatch(sig, expectedSig)) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf-8"));
+    return (
+      typeof parsed?.exp === "number" &&
+      parsed.exp > Date.now() &&
+      isAuthorizedAdminEmail(parsed?.email)
+    );
+  } catch {
+    return false;
+  }
 }
 
 // Synchronous / Asynchronous Admin Authorization check
 async function verifyAdminAuth(req: express.Request): Promise<boolean> {
-  const passcodeHeader = req.headers["x-admin-passcode"] as string;
-  const queryPasscode = (req.query.passcode || req.query.admin_passcode || req.query.admin_token) as string;
-  const validPasscode = process.env.ADMIN_PASSCODE || "7733";
+  const configuredPasscode = process.env.ADMIN_PASSCODE?.trim();
+  const passcodeHeader = typeof req.headers["x-admin-passcode"] === "string"
+    ? req.headers["x-admin-passcode"].trim()
+    : "";
 
-  if (passcodeHeader === validPasscode || queryPasscode === validPasscode) {
+  if (configuredPasscode && passcodeHeader && timingSafeMatch(passcodeHeader, configuredPasscode)) {
     return true;
   }
 
   const cookies = parseCookies(req);
-  if (cookies["orbit_admin_token"] === "orbit-admin-session-7733" || cookies["orbit_admin_logged_in"] === "true") {
+  if (verifyAdminSessionToken(cookies["creatorx_admin_token"])) {
+    return true;
+  }
+
+  const localSessionCookie = verifyUserSessionToken(cookies["cx_user_token"]);
+  if (localSessionCookie && isAuthorizedAdminEmail(localSessionCookie.email)) {
     return true;
   }
 
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const token = authHeader.substring(7).trim();
-    if (token === validPasscode || token === "orbit-admin-session-7733") {
+    if (configuredPasscode && timingSafeMatch(token, configuredPasscode)) {
+      return true;
+    }
+    if (verifyAdminSessionToken(token)) {
+      return true;
+    }
+    const localBearer = verifyUserSessionToken(token);
+    if (localBearer && isAuthorizedAdminEmail(localBearer.email)) {
       return true;
     }
     if (token.length > 20) {
@@ -87,7 +194,7 @@ async function verifyAdminAuth(req: express.Request): Promise<boolean> {
         if (!error && user && isAuthorizedAdminEmail(user.email)) {
           return true;
         }
-      } catch (err) {
+      } catch {
         // ignore
       }
     }
@@ -116,35 +223,49 @@ async function requireAdminAuthMiddleware(req: express.Request, res: express.Res
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <title>403 Forbidden - Orbit AI Admin Console</title>
-      <script src="https://cdn.tailwindcss.com"></script>
+      <title>403 Forbidden - Creator X Admin Console</title>
+      <style>
+        *{box-sizing:border-box}
+        body{margin:0;background:#020617;color:#f1f5f9;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}
+        .card{max-width:420px;width:100%;background:#0f172a;border:1px solid #1e293b;border-radius:20px;padding:32px;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+        .center{text-align:center;margin-bottom:20px}
+        .badge{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:14px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.25);color:#f87171;margin-bottom:10px}
+        h1{margin:0 0 6px;font-size:20px;font-weight:800;color:#fff}
+        p{margin:0;font-size:12px;color:#94a3b8;line-height:1.5}
+        label{display:block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#94a3b8;margin-bottom:4px}
+        input{width:100%;background:#020617;border:1px solid #1e293b;border-radius:10px;padding:10px 14px;font-size:13px;color:#fff;margin-bottom:14px}
+        input:focus{outline:none;border-color:#2563eb}
+        button{width:100%;background:#2563eb;color:#fff;border:0;border-radius:10px;padding:12px;font-size:13px;font-weight:700;cursor:pointer}
+        button:hover{background:#1d4ed8}
+        .err{font-size:12px;color:#f87171;margin-bottom:12px;display:none}
+        .back{display:block;text-align:center;margin-top:16px;font-size:12px;font-weight:600;color:#94a3b8;text-decoration:none}
+        .back:hover{color:#fff}
+      </style>
     </head>
-    <body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4 font-sans">
-      <div class="max-w-md w-full bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl space-y-6">
-        <div class="text-center space-y-2">
-          <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 mb-2">
-            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+    <body>
+      <div class="card">
+        <div class="center">
+          <div class="badge">
+            <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
           </div>
-          <h1 class="text-xl font-black tracking-tight text-white">403 - Administrator Access Only</h1>
-          <p class="text-xs text-slate-400">Server-side authorization is enforced. Non-admin users are strictly forbidden from accessing the Admin Console.</p>
+          <h1>403 - Administrator Access Only</h1>
+          <p>Server-side authorization is enforced. Non-admin users are strictly forbidden from accessing the Admin Console.</p>
         </div>
 
-        <form id="loginForm" class="space-y-4">
+        <form id="loginForm">
           <div>
-            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Admin Email</label>
-            <input type="email" id="email" required placeholder="admin@orbitai.co.za" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-blue-500" />
+            <label for="email">Admin Email</label>
+            <input type="email" id="email" required placeholder="ndamulelomakushu63@gmail.com" />
           </div>
           <div>
-            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Master Passcode</label>
-            <input type="password" id="passcode" required placeholder="••••" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-blue-500" />
+            <label for="passcode">Master Passcode</label>
+            <input type="password" id="passcode" required placeholder="Enter passcode" />
           </div>
-          <div id="errMsg" class="text-xs text-red-400 font-medium hidden"></div>
-          <button type="submit" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-xl text-xs transition">Authorize & Enter Admin</button>
+          <div id="errMsg" class="err"></div>
+          <button type="submit">Authorize &amp; Enter Admin</button>
         </form>
 
-        <div class="text-center pt-2">
-          <a href="/" class="text-xs font-semibold text-slate-400 hover:text-white transition">← Return to Main Application</a>
-        </div>
+        <a href="/" class="back">&larr; Return to Main Application</a>
       </div>
 
       <script>
@@ -153,7 +274,7 @@ async function requireAdminAuthMiddleware(req: express.Request, res: express.Res
           const email = document.getElementById('email').value;
           const passcode = document.getElementById('passcode').value;
           const errMsg = document.getElementById('errMsg');
-          errMsg.classList.add('hidden');
+          errMsg.style.display = 'none';
 
           try {
             const res = await fetch('/api/admin/login', {
@@ -163,14 +284,14 @@ async function requireAdminAuthMiddleware(req: express.Request, res: express.Res
             });
             const data = await res.json();
             if (res.ok && data.success) {
-              window.location.href = '/admin?passcode=' + encodeURIComponent(passcode);
+              window.location.href = '/admin';
             } else {
               errMsg.textContent = data.error || 'Authorization failed.';
-              errMsg.classList.remove('hidden');
+              errMsg.style.display = 'block';
             }
           } catch (err) {
             errMsg.textContent = 'Server connection failed.';
-            errMsg.classList.remove('hidden');
+            errMsg.style.display = 'block';
           }
         });
       </script>
@@ -179,39 +300,77 @@ async function requireAdminAuthMiddleware(req: express.Request, res: express.Res
   `);
 }
 
-// Robots.txt endpoint compliant with Google AdSense & Search Crawlers
-app.get("/robots.txt", (req, res) => {
-  res.type("text/plain");
-  res.send(`User-agent: Mediapartners-Google\nAllow: /\n\nUser-agent: Googlebot\nAllow: /\n\nUser-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin/\nDisallow: /orbit-ai-admin/\n\nSitemap: https://orbitai.co.za/sitemap.xml\n`);
-});
+function getPublicSiteOrigin(req: express.Request): string {
+  const configured = process.env.PUBLIC_SITE_URL?.trim() || process.env.APP_URL?.trim();
+  if (configured && /^https?:\/\//i.test(configured) && !configured.includes("MY_APP_URL")) {
+    return configured.replace(/\/+$/, "");
+  }
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  if (host && !host.startsWith("0.0.0.0") && !host.startsWith("localhost")) {
+    return `${proto}://${host}`;
+  }
+  return "https://creatorx.app";
+}
 
-// Ads.txt endpoint for Google AdSense verification
-app.get("/ads.txt", (req, res) => {
+// Robots.txt endpoint for Search Crawlers
+app.get("/robots.txt", (req, res) => {
+  const origin = getPublicSiteOrigin(req);
   res.type("text/plain");
-  res.send("google.com, pub-4390078695601187, DIRECT, f08c47fec0942fa0\n");
+  res.send(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin/\nDisallow: /inbox\nDisallow: /create\n\nSitemap: ${origin}/sitemap.xml\n`);
 });
 
 // Sitemap.xml endpoint
 app.get("/sitemap.xml", (req, res) => {
-  const sitemapPath = path.join(process.cwd(), "public", "sitemap.xml");
-  if (fs.existsSync(sitemapPath)) {
-    res.type("application/xml");
-    return res.sendFile(sitemapPath);
-  }
+  const origin = getPublicSiteOrigin(req);
+  const routes = [
+    { path: "/", freq: "daily", priority: "1.0" },
+    { path: "/community", freq: "daily", priority: "0.9" },
+    { path: "/search", freq: "daily", priority: "0.8" },
+    { path: "/arena", freq: "daily", priority: "0.9" },
+    { path: "/arena/epic-fail-arena", freq: "daily", priority: "0.8" },
+    { path: "/arena/creator-x-star-search", freq: "daily", priority: "0.8" },
+    { path: "/guides", freq: "weekly", priority: "0.8" },
+    { path: "/about", freq: "monthly", priority: "0.8" },
+    { path: "/contact", freq: "monthly", priority: "0.7" },
+    { path: "/privacy", freq: "monthly", priority: "0.6" },
+    { path: "/terms", freq: "monthly", priority: "0.6" },
+    { path: "/guidelines", freq: "monthly", priority: "0.7" },
+    { path: "/copyright", freq: "monthly", priority: "0.6" },
+    { path: "/reporting", freq: "monthly", priority: "0.6" },
+    { path: "/cookies", freq: "monthly", priority: "0.6" }
+  ];
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${routes
+    .map(
+      (r) =>
+        `  <url>\n    <loc>${origin}${r.path}</loc>\n    <lastmod>2026-12-11</lastmod>\n    <changefreq>${r.freq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`
+    )
+    .join("\n")}\n</urlset>\n`;
   res.type("application/xml");
-  res.send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://orbitai.co.za/</loc></url></urlset>`);
+  res.send(xml);
 });
 
 // Admin login API endpoint
 app.post("/api/admin/login", async (req, res) => {
   const { email, passcode } = req.body || {};
-  const validPasscode = process.env.ADMIN_PASSCODE || "7733";
+  const configuredPasscode = process.env.ADMIN_PASSCODE?.trim();
 
-  if (isAuthorizedAdminEmail(email) && passcode === validPasscode) {
-    res.setHeader("Set-Cookie", "orbit_admin_token=orbit-admin-session-7733; Path=/; HttpOnly; SameSite=Lax");
+  if (!configuredPasscode) {
+    return res.status(503).json({
+      error: "Administrator passcode login is disabled until ADMIN_PASSCODE is configured on the server."
+    });
+  }
+
+  if (
+    typeof email === "string" &&
+    typeof passcode === "string" &&
+    isAuthorizedAdminEmail(email) &&
+    timingSafeMatch(passcode.trim(), configuredPasscode)
+  ) {
+    const signedToken = createAdminSessionToken(email);
+    res.setHeader("Set-Cookie", buildSessionCookie(req, "creatorx_admin_token", signedToken, 43200));
     return res.json({
       success: true,
-      token: "orbit-admin-session-7733",
       user: "Executive Administrator"
     });
   }
@@ -221,9 +380,830 @@ app.post("/api/admin/login", async (req, res) => {
   });
 });
 
+app.post("/api/admin/logout", (req, res) => {
+  res.setHeader("Set-Cookie", buildSessionCookie(req, "creatorx_admin_token", "", 0));
+  return res.json({ success: true });
+});
+
+// Public Creator X Contact & Inquiry submission endpoint
+const CONTACT_INQUIRIES_FILE = path.resolve(process.cwd(), "data", "contact_inquiries.json");
+
+app.post("/api/contact", async (req, res) => {
+  try {
+    const { name, email, topic, message } = req.body || {};
+    const cleanName = typeof name === "string" ? name.trim().slice(0, 80) : "";
+    const cleanEmail = typeof email === "string" ? email.trim().slice(0, 120) : "";
+    const cleanTopic = typeof topic === "string" ? topic.trim().slice(0, 60) : "General Inquiry";
+    const cleanMessage = typeof message === "string" ? message.trim().slice(0, 2000) : "";
+
+    if (!cleanName || cleanName.length < 2 || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanMessage.length < 10) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter a valid name, email address, and message (at least 10 characters)."
+      });
+    }
+
+    const referenceId = `CX-${Date.now().toString().slice(-6)}`;
+    const inquiryRecord = {
+      id: referenceId,
+      name: cleanName,
+      email: cleanEmail,
+      topic: cleanTopic,
+      message: cleanMessage,
+      createdAt: new Date().toISOString()
+    };
+
+    try {
+      const dataDir = path.dirname(CONTACT_INQUIRIES_FILE);
+      if (!fs.existsSync(dataDir)) {
+        fs.mkdirSync(dataDir, { recursive: true });
+      }
+      let list: any[] = [];
+      if (fs.existsSync(CONTACT_INQUIRIES_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(CONTACT_INQUIRIES_FILE, "utf-8"));
+        if (Array.isArray(parsed)) list = parsed;
+      }
+      list.unshift(inquiryRecord);
+      fs.writeFileSync(CONTACT_INQUIRIES_FILE, JSON.stringify(list.slice(0, 500), null, 2), "utf-8");
+    } catch (fileErr) {
+      console.warn("[Contact Local Persistence Warning]:", fileErr);
+    }
+
+    if (await checkSupabaseReachable()) {
+      try {
+        await supabase.from("support_tickets").insert({
+          id: referenceId,
+          user_id: null,
+          subject: `[${cleanTopic}] ${cleanName} (${cleanEmail})`,
+          message: cleanMessage,
+          status: "Open",
+          timestamp: inquiryRecord.createdAt
+        });
+      } catch {
+        // Non-fatal if table RLS rejects anonymous insert; inquiry is safely stored server-side
+      }
+    }
+
+    return res.json({
+      success: true,
+      referenceId,
+      message: "Your inquiry has been logged for review."
+    });
+  } catch {
+    return res.status(500).json({ success: false, error: "Could not submit your inquiry right now." });
+  }
+});
+
+// Public Creator X Content & Copyright Reporting endpoint
+const CONTENT_REPORTS_FILE = path.resolve(process.cwd(), "data", "content_reports.json");
+
+app.post("/api/report", async (req, res) => {
+  try {
+    const { id, targetType, targetId, targetTitle, reason, details, reporterId } = req.body || {};
+    const validTargetTypes = new Set(["video", "comment", "user"]);
+    const cleanType = validTargetTypes.has(targetType) ? targetType : "video";
+    const cleanTargetId = typeof targetId === "string" ? targetId.trim().slice(0, 120) : "";
+    const cleanTitle = typeof targetTitle === "string" ? targetTitle.trim().slice(0, 200) : "";
+    const cleanReason = typeof reason === "string" ? reason.trim().slice(0, 120) : "";
+    const cleanDetails = typeof details === "string" ? details.trim().slice(0, 2000) : "";
+
+    const authHeader = req.headers.authorization;
+    const cookies = parseCookies(req);
+    const tok =
+      (authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "") ||
+      cookies["cx_user_token"] ||
+      "";
+    const localAuth = verifyUserSessionToken(tok);
+    let verifiedReporterId: string | null = localAuth?.uid || null;
+    if (!verifiedReporterId && tok.length > 20 && (await checkSupabaseReachable())) {
+      const sbUser = await supabase.auth.getUser(tok).catch(() => null);
+      if (sbUser?.data?.user?.id) verifiedReporterId = sbUser.data.user.id;
+    }
+    const cleanReporter =
+      verifiedReporterId ||
+      (typeof reporterId === "string" && reporterId.startsWith("guest_") ? reporterId.trim().slice(0, 120) : null);
+
+    if (!cleanTargetId || !cleanReason) {
+      return res.status(400).json({
+        success: false,
+        error: "targetId and reason are required to submit a report."
+      });
+    }
+
+    const reportId = typeof id === "string" && id.trim() ? id.trim().slice(0, 80) : `rep_${Date.now()}`;
+    const reportRecord = {
+      id: reportId,
+      targetType: cleanType,
+      targetId: cleanTargetId,
+      targetTitle: cleanTitle,
+      reason: cleanReason,
+      details: cleanDetails,
+      reporterId: cleanReporter,
+      reportedAt: new Date().toISOString()
+    };
+
+    try {
+      const dataDir = path.dirname(CONTENT_REPORTS_FILE);
+      if (!fs.existsSync(dataDir)) {
+        fs.mkdirSync(dataDir, { recursive: true });
+      }
+      let list: any[] = [];
+      if (fs.existsSync(CONTENT_REPORTS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(CONTENT_REPORTS_FILE, "utf-8"));
+        if (Array.isArray(parsed)) list = parsed;
+      }
+      list.unshift(reportRecord);
+      fs.writeFileSync(CONTENT_REPORTS_FILE, JSON.stringify(list.slice(0, 1000), null, 2), "utf-8");
+    } catch (fileErr) {
+      console.warn("[Report Local Persistence Warning]:", fileErr);
+    }
+
+    if (await checkSupabaseReachable()) {
+      try {
+        await supabase.from("content_reports").insert({
+          id: reportId,
+          target_type: cleanType,
+          target_id: cleanTargetId,
+          target_title: cleanTitle,
+          reason: cleanReason,
+          details: cleanDetails,
+          reporter_id: cleanReporter
+        });
+      } catch {
+        // Non-fatal if RLS prevents anonymous insert; safely logged server-side
+      }
+    }
+
+    return res.json({
+      success: true,
+      reportId,
+      message: "Your report has been submitted for moderation review."
+    });
+  } catch {
+    return res.status(500).json({ success: false, error: "Could not submit report right now." });
+  }
+});
+
 app.get("/api/admin/verify", async (req, res) => {
   const isAuth = await verifyAdminAuth(req);
-  return res.json({ authenticated: isAuth });
+  return res.json({ authenticated: isAuth, user: isAuth ? "Executive Administrator" : null });
+});
+
+// =========================================================================
+// CREATOR X AUTHENTICATION & SUPABASE REACHABILITY FALLBACK
+// =========================================================================
+const USER_AUTH_SECRET =
+  process.env.AUTH_SESSION_SECRET?.trim() ||
+  crypto.createHmac("sha256", ADMIN_SESSION_SECRET).update("creatorx-user-session-key").digest("hex");
+
+const CREATORX_USERS_FILE = path.resolve(process.cwd(), "data", "creatorx_users.json");
+
+interface LocalCreatorXUserRecord {
+  uid: string;
+  email: string;
+  name: string;
+  username: string;
+  avatarUrl: string;
+  bio: string;
+  passwordHash: string;
+  plan: string;
+  balance: number;
+  referralCode: string;
+  agentStatus: boolean;
+  createdAt: string;
+}
+
+let supabaseReachableCache: { reachable: boolean; checkedAt: number } | null = null;
+let supabaseReachableInFlight: Promise<boolean> | null = null;
+
+async function checkSupabaseReachable(): Promise<boolean> {
+  const now = Date.now();
+  if (supabaseReachableCache && now - supabaseReachableCache.checkedAt < 60_000) {
+    return supabaseReachableCache.reachable;
+  }
+  if (supabaseReachableInFlight) {
+    return supabaseReachableInFlight;
+  }
+  supabaseReachableInFlight = (async () => {
+    try {
+      const parsed = new URL(supabaseUrl);
+      await dns.promises.lookup(parsed.hostname);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      try {
+        const healthRes = await fetch(`${supabaseUrl}/auth/v1/health`, {
+          method: "GET",
+          headers: { apikey: supabaseAnonKey },
+          signal: controller.signal
+        });
+        const ok = healthRes.status < 500;
+        supabaseReachableCache = { reachable: ok, checkedAt: Date.now() };
+        return ok;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      supabaseReachableCache = { reachable: false, checkedAt: Date.now() };
+      return false;
+    }
+  })().finally(() => {
+    supabaseReachableInFlight = null;
+  });
+  return supabaseReachableInFlight;
+}
+
+function hashUserPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+function verifyUserPassword(password: string, storedHash: string): boolean {
+  if (!storedHash || !storedHash.includes(":")) return false;
+  const [salt, expectedHex] = storedHash.split(":");
+  if (!salt || !expectedHex) return false;
+  try {
+    const derivedBuf = crypto.scryptSync(password, salt, 64);
+    const expectedBuf = Buffer.from(expectedHex, "hex");
+    if (derivedBuf.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(derivedBuf, expectedBuf);
+  } catch {
+    return false;
+  }
+}
+
+function createUserSessionToken(uid: string, email: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      typ: "cx_user",
+      uid,
+      email: email.trim().toLowerCase(),
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000
+    })
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", USER_AUTH_SECRET)
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyUserSessionToken(token?: string | null): { uid: string; email: string } | null {
+  if (!token || !token.includes(".")) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
+  const expectedSig = crypto
+    .createHmac("sha256", USER_AUTH_SECRET)
+    .update(payload)
+    .digest("base64url");
+  if (!timingSafeMatch(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf-8"));
+    if (
+      parsed?.typ === "cx_user" &&
+      typeof parsed?.uid === "string" &&
+      typeof parsed?.email === "string" &&
+      typeof parsed?.exp === "number" &&
+      parsed.exp > Date.now()
+    ) {
+      return { uid: parsed.uid, email: parsed.email };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function readLocalCreatorXUsers(): LocalCreatorXUserRecord[] {
+  try {
+    if (fs.existsSync(CREATORX_USERS_FILE)) {
+      const raw = fs.readFileSync(CREATORX_USERS_FILE, "utf-8");
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    }
+  } catch (err) {
+    console.warn("[CreatorX Auth] Error reading local users file:", err);
+  }
+  return [];
+}
+
+function writeLocalCreatorXUsers(users: LocalCreatorXUserRecord[]) {
+  const dataDir = path.resolve(process.cwd(), "data");
+  if (!CREATORX_USERS_FILE.startsWith(dataDir + path.sep)) {
+    throw new Error("Invalid user store path");
+  }
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+  fs.writeFileSync(CREATORX_USERS_FILE, JSON.stringify(users, null, 2), "utf-8");
+}
+
+function toPublicCreatorXUser(record: LocalCreatorXUserRecord) {
+  return {
+    uid: record.uid,
+    name: record.name,
+    email: record.email,
+    username: record.username,
+    avatarUrl: record.avatarUrl,
+    bio: record.bio,
+    plan: record.plan || "free",
+    balance: Number(record.balance || 0),
+    referralCode: record.referralCode,
+    agentStatus: Boolean(record.agentStatus),
+    createdAt: record.createdAt
+  };
+}
+
+app.get("/api/auth/health", async (_req, res) => {
+  const supabaseReachable = await checkSupabaseReachable();
+  return res.json({ supabaseReachable });
+});
+
+app.post("/api/auth/signup", async (req, res) => {
+  try {
+    const { email, password, name, username } = req.body || {};
+    const cleanEmail = typeof email === "string" ? email.trim().toLowerCase().slice(0, 120) : "";
+    const cleanPassword = typeof password === "string" ? password : "";
+    const cleanName = typeof name === "string" ? name.trim().slice(0, 80) : "";
+
+    if (!cleanName) {
+      return res.status(400).json({ success: false, error: "Please enter your display name." });
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: "Please enter a valid email address." });
+    }
+    if (cleanPassword.length < 6 || cleanPassword.length > 128) {
+      return res.status(400).json({ success: false, error: "Password must be at least 6 characters." });
+    }
+
+    const baseHandle =
+      (typeof username === "string" && username.trim() ? username : cleanName)
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, "")
+        .slice(0, 20) || "creator";
+    const avatarSeedUrl = "";
+
+    if (await checkSupabaseReachable()) {
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password: cleanPassword,
+        options: {
+          data: {
+            name: cleanName,
+            username: baseHandle,
+            avatar_url: avatarSeedUrl
+          }
+        }
+      });
+
+      if (error) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+
+      if (data?.user) {
+        const newUser: any = {
+          uid: data.user.id,
+          name: cleanName,
+          email: cleanEmail,
+          username: baseHandle,
+          avatarUrl: avatarSeedUrl,
+          bio: "New Creator on Creator X",
+          plan: "free",
+          balance: 0,
+          referralCode: `CX-${data.user.id.substring(0, 6).toUpperCase()}`,
+          agentStatus: false,
+          createdAt: new Date().toISOString()
+        };
+        dbUpsertProfile(newUser).catch(() => {});
+        if (data.session?.access_token) {
+          res.setHeader(
+            "Set-Cookie",
+            buildSessionCookie(req, "cx_user_token", data.session.access_token, 604800)
+          );
+        }
+        return res.status(201).json({
+          success: true,
+          user: newUser,
+          sessionToken: data.session?.access_token || null,
+          refreshToken: data.session?.refresh_token || null,
+          requiresEmailConfirmation: !data.session,
+          source: "supabase"
+        });
+      }
+    }
+
+    const existingUsers = readLocalCreatorXUsers();
+    if (existingUsers.some((u) => u.email.toLowerCase() === cleanEmail)) {
+      return res.status(409).json({
+        success: false,
+        error: "An account with this email already exists. Please sign in."
+      });
+    }
+
+    let finalUsername = baseHandle;
+    if (existingUsers.some((u) => u.username.toLowerCase() === finalUsername)) {
+      finalUsername = `${baseHandle.slice(0, 15)}_${crypto.randomInt(100, 999)}`;
+    }
+
+    const uid = crypto.randomUUID();
+    const record: LocalCreatorXUserRecord = {
+      uid,
+      email: cleanEmail,
+      name: cleanName,
+      username: finalUsername,
+      avatarUrl: "",
+      bio: "New Creator on Creator X",
+      passwordHash: hashUserPassword(cleanPassword),
+      plan: "free",
+      balance: 0,
+      referralCode: `CX-${uid.substring(0, 6).toUpperCase()}`,
+      agentStatus: false,
+      createdAt: new Date().toISOString()
+    };
+
+    existingUsers.unshift(record);
+    writeLocalCreatorXUsers(existingUsers);
+
+    const sessionToken = createUserSessionToken(uid, cleanEmail);
+    res.setHeader("Set-Cookie", buildSessionCookie(req, "cx_user_token", sessionToken, 604800));
+    return res.status(201).json({
+      success: true,
+      user: toPublicCreatorXUser(record),
+      sessionToken,
+      requiresEmailConfirmation: false,
+      source: "server"
+    });
+  } catch (err) {
+    console.error("[CreatorX Auth Signup Error]:", err);
+    return res.status(500).json({ success: false, error: "Could not create your account right now. Please try again." });
+  }
+});
+
+app.post("/api/auth/login", async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+    const cleanEmail = typeof email === "string" ? email.trim().toLowerCase().slice(0, 120) : "";
+    const cleanPassword = typeof password === "string" ? password : "";
+
+    if (!cleanEmail || !cleanPassword) {
+      return res.status(400).json({ success: false, error: "Please enter both your email address and password." });
+    }
+
+    if (await checkSupabaseReachable()) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: cleanPassword
+      });
+
+      if (error) {
+        return res.status(401).json({ success: false, error: error.message || "Invalid email or password." });
+      }
+
+      if (data?.user) {
+        const u = data.user;
+        const dbProfile = await dbFetchProfileById(u.id).catch(() => null);
+        const cleanHandle = dbProfile?.username || u.user_metadata?.username || u.email?.split("@")[0] || "creator";
+        const profile = {
+          uid: u.id,
+          name: dbProfile?.name || u.user_metadata?.name || u.email?.split("@")[0] || "Creator",
+          email: dbProfile?.email || u.email || cleanEmail,
+          username: cleanHandle,
+          avatarUrl: dbProfile?.avatarUrl || u.user_metadata?.avatar_url || "",
+          bio: dbProfile?.bio || u.user_metadata?.bio || "Creating on Creator X.",
+          plan: dbProfile?.plan || "free",
+          balance: dbProfile?.balance ?? 0,
+          referralCode: dbProfile?.referralCode || `CX-${u.id.substring(0, 6).toUpperCase()}`,
+          agentStatus: dbProfile?.agentStatus ?? false,
+          createdAt: dbProfile?.createdAt || u.created_at || new Date().toISOString()
+        };
+
+        if (data.session?.access_token) {
+          res.setHeader(
+            "Set-Cookie",
+            buildSessionCookie(req, "cx_user_token", data.session.access_token, 604800)
+          );
+        }
+
+        return res.json({
+          success: true,
+          user: profile,
+          sessionToken: data.session?.access_token || null,
+          refreshToken: data.session?.refresh_token || null,
+          source: "supabase"
+        });
+      }
+    }
+
+    const users = readLocalCreatorXUsers();
+    const record = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!record || !verifyUserPassword(cleanPassword, record.passwordHash)) {
+      return res.status(401).json({ success: false, error: "Invalid email or password." });
+    }
+
+    const sessionToken = createUserSessionToken(record.uid, record.email);
+    res.setHeader("Set-Cookie", buildSessionCookie(req, "cx_user_token", sessionToken, 604800));
+    return res.json({
+      success: true,
+      user: toPublicCreatorXUser(record),
+      sessionToken,
+      source: "server"
+    });
+  } catch (err) {
+    console.error("[CreatorX Auth Login Error]:", err);
+    return res.status(500).json({ success: false, error: "Could not sign in right now. Please try again." });
+  }
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  res.setHeader("Set-Cookie", buildSessionCookie(req, "cx_user_token", "", 0));
+  return res.json({ success: true });
+});
+
+app.post("/api/auth/forgot-password", async (req, res) => {
+  try {
+    const { email } = req.body || {};
+    const cleanEmail = typeof email === "string" ? email.trim().toLowerCase().slice(0, 120) : "";
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: "Please enter a valid email address." });
+    }
+
+    if (!(await checkSupabaseReachable())) {
+      return res.status(503).json({
+        success: false,
+        error: "Password recovery email requires an active Supabase Auth connection."
+      });
+    }
+
+    const originHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    const rawRedirect = process.env.PUBLIC_SITE_URL || process.env.APP_URL || originHeader || "https://creatorx.app";
+    const redirectOrigin = (rawRedirect.startsWith("http://") || rawRedirect.startsWith("https://")
+      ? rawRedirect
+      : "https://creatorx.app"
+    ).replace(/\/+$/, "");
+
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: `${redirectOrigin}/?type=recovery`
+    });
+
+    if (error) {
+      const status = (error as any).status === 429 ? 429 : 400;
+      return res.status(status).json({
+        success: false,
+        error:
+          status === 429
+            ? "Too many reset requests. Please wait a moment and try again."
+            : error.message || "Could not send password recovery email."
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "If an account matches that email, a password recovery link has been sent."
+    });
+  } catch (err) {
+    console.error("[CreatorX Forgot Password Error]:", err);
+    return res.status(500).json({ success: false, error: "Could not send password recovery email." });
+  }
+});
+
+app.get("/api/auth/session", async (req, res) => {
+  const authHeader = req.headers.authorization;
+  const cookies = parseCookies(req);
+  const token =
+    (authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "") ||
+    cookies["cx_user_token"] ||
+    "";
+  if (!token) {
+    return res.status(401).json({ authenticated: false });
+  }
+
+  const verifiedLocal = verifyUserSessionToken(token);
+  if (verifiedLocal) {
+    const users = readLocalCreatorXUsers();
+    const record = users.find((u) => u.uid === verifiedLocal.uid);
+    if (record) {
+      return res.json({
+        authenticated: true,
+        user: toPublicCreatorXUser(record),
+        sessionToken: token,
+        source: "server"
+      });
+    }
+  }
+
+  if (token.length > 20 && (await checkSupabaseReachable())) {
+    try {
+      const { data: { user }, error } = await supabase.auth.getUser(token);
+      if (!error && user) {
+        const dbProfile = await dbFetchProfileById(user.id).catch(() => null);
+        const cleanHandle = dbProfile?.username || user.user_metadata?.username || user.email?.split("@")[0] || "creator";
+        return res.json({
+          authenticated: true,
+          user: {
+            uid: user.id,
+            name: dbProfile?.name || user.user_metadata?.name || cleanHandle,
+            email: dbProfile?.email || user.email || "",
+            username: cleanHandle,
+            avatarUrl: dbProfile ? (dbProfile.avatarUrl || "") : (user.user_metadata?.avatar_url || ""),
+            bio: dbProfile?.bio || user.user_metadata?.bio || "Creating on Creator X.",
+            plan: dbProfile?.plan || "free",
+            balance: dbProfile?.balance ?? 0,
+            referralCode: dbProfile?.referralCode || `CX-${user.id.substring(0, 6).toUpperCase()}`,
+            agentStatus: dbProfile?.agentStatus ?? false,
+            createdAt: dbProfile?.createdAt || user.created_at || new Date().toISOString()
+          },
+          source: "supabase"
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return res.status(401).json({ authenticated: false });
+});
+
+app.post("/api/auth/update-password", async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const cookies = parseCookies(req);
+    const token =
+      (authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "") ||
+      cookies["cx_user_token"] ||
+      "";
+    const { newPassword } = req.body || {};
+
+    if (!token) {
+      return res.status(401).json({ success: false, error: "Please sign in again to update your password." });
+    }
+    if (typeof newPassword !== "string" || newPassword.length < 6 || newPassword.length > 128) {
+      return res.status(400).json({ success: false, error: "New password must be at least 6 characters." });
+    }
+
+    const verifiedLocal = verifyUserSessionToken(token);
+    if (verifiedLocal) {
+      const users = readLocalCreatorXUsers();
+      const idx = users.findIndex((u) => u.uid === verifiedLocal.uid);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: "Account not found." });
+      }
+      users[idx].passwordHash = hashUserPassword(newPassword);
+      writeLocalCreatorXUsers(users);
+      return res.json({ success: true, message: "Password updated." });
+    }
+
+    if (token.length > 20 && (await checkSupabaseReachable())) {
+      const sbRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          apikey: supabaseAnonKey,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ password: newPassword })
+      });
+      const sbData = await sbRes.json().catch(() => ({}));
+      if (!sbRes.ok) {
+        return res.status(sbRes.status).json({
+          success: false,
+          error: sbData?.msg || sbData?.message || "Could not update password."
+        });
+      }
+      return res.json({ success: true, message: "Password updated." });
+    }
+
+    return res.status(401).json({ success: false, error: "Session expired. Please sign in again." });
+  } catch (err) {
+    console.error("[CreatorX Update Password Error]:", err);
+    return res.status(500).json({ success: false, error: "Could not update password. Try again." });
+  }
+});
+
+app.post("/api/auth/profile", async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const cookies = parseCookies(req);
+    const token =
+      (authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "") ||
+      cookies["cx_user_token"] ||
+      "";
+    const { name, username, bio, avatarUrl } = req.body || {};
+    const verifiedLocal = verifyUserSessionToken(token);
+    if (!verifiedLocal) {
+      if (token.length > 20 && (await checkSupabaseReachable())) {
+        try {
+          const { data: { user }, error } = await supabase.auth.getUser(token);
+          if (!error && user?.id) {
+            const updates: Record<string, any> = {};
+            if (typeof name === "string" && name.trim()) {
+              updates.name = name.trim().slice(0, 80);
+            }
+            if (typeof username === "string" && username.trim()) {
+              const cleanHandle = username.toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 20);
+              if (cleanHandle) updates.username = cleanHandle;
+            }
+            if (typeof bio === "string") {
+              updates.bio = bio.trim().slice(0, 300);
+            }
+            if (typeof avatarUrl === "string") {
+              const trimmedAvatar = avatarUrl.trim();
+              if (trimmedAvatar === "" || trimmedAvatar === "/avatar-default.svg") {
+                updates.avatar_url = "";
+              } else if (
+                trimmedAvatar.startsWith("/api/media/file/") ||
+                trimmedAvatar.startsWith("https://") ||
+                trimmedAvatar.startsWith("http://") ||
+                trimmedAvatar.startsWith("data:image/")
+              ) {
+                updates.avatar_url = trimmedAvatar;
+              }
+            }
+            const { data: updatedRow, error: updErr } = await supabase
+              .from("profiles")
+              .update(updates)
+              .eq("id", user.id)
+              .select("*")
+              .maybeSingle();
+            if (updErr) {
+              return res.status(500).json({ success: false, error: "Could not update profile." });
+            }
+            return res.json({
+              success: true,
+              user: updatedRow
+                ? {
+                    uid: updatedRow.id,
+                    name: updatedRow.name,
+                    email: updatedRow.email,
+                    username: updatedRow.username,
+                    avatarUrl: updatedRow.avatar_url || "",
+                    bio: updatedRow.bio || "",
+                    plan: updatedRow.plan || "free",
+                    balance: Number(updatedRow.balance || 0),
+                    referralCode: updatedRow.referral_code || "",
+                    agentStatus: Boolean(updatedRow.agent_status),
+                    createdAt: updatedRow.created_at
+                  }
+                : { uid: user.id, ...updates }
+            });
+          }
+        } catch {
+          // Fall through to 401 below
+        }
+      }
+      return res.status(401).json({ success: false, error: "Authentication required." });
+    }
+
+    const users = readLocalCreatorXUsers();
+    const idx = users.findIndex((u) => u.uid === verifiedLocal.uid);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, error: "Account not found." });
+    }
+
+    if (typeof name === "string" && name.trim()) {
+      users[idx].name = name.trim().slice(0, 80);
+    }
+    if (typeof username === "string" && username.trim()) {
+      const cleanHandle = username.toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 20);
+      if (cleanHandle) {
+        users[idx].username = cleanHandle;
+      }
+    }
+    if (typeof bio === "string") {
+      users[idx].bio = bio.trim().slice(0, 300);
+    }
+    if (typeof avatarUrl === "string") {
+      const trimmedAvatar = avatarUrl.trim();
+      if (trimmedAvatar === "" || trimmedAvatar === "/avatar-default.svg") {
+        users[idx].avatarUrl = "";
+      } else if (
+        trimmedAvatar.startsWith("/api/media/file/") ||
+        trimmedAvatar.startsWith("https://") ||
+        trimmedAvatar.startsWith("http://") ||
+        trimmedAvatar.startsWith("data:image/")
+      ) {
+        users[idx].avatarUrl = trimmedAvatar;
+      }
+    }
+
+    writeLocalCreatorXUsers(users);
+    return res.json({ success: true, user: toPublicCreatorXUser(users[idx]) });
+  } catch (err) {
+    console.error("[CreatorX Auth Profile Update Error]:", err);
+    return res.status(500).json({ success: false, error: "Could not update profile." });
+  }
+});
+
+// Meta (Instagram & Facebook) OAuth 2.0 profile-picture import routes
+registerSocialAvatarOAuthRoutes(app, { parseCookies });
+
+// Creator Studio media upload/streaming, music catalogue, content sync, and Gemini AI routes
+registerStudioServerRoutes(app, {
+  verifyUserSessionToken,
+  verifyAdminSessionToken,
+  isAuthorizedAdminEmail,
+  parseCookies
 });
 
 // Secure debugging endpoint
@@ -276,6 +1256,11 @@ app.post("/api/setup-db", requireAdminAuthMiddleware, async (req, res) => {
       details: error.message 
     });
   }
+});
+
+// Admin-only guard for GET /api/chat (e.g. ?action=debug)
+app.get("/api/chat", requireAdminAuthMiddleware, (_req, res) => {
+  return res.status(405).json({ error: "Method Not Allowed" });
 });
 
 // Secure server-side endpoint for Groq AI chat
@@ -365,37 +1350,36 @@ app.post("/api/chat", async (req, res) => {
       }
     }
 
-    const basePrompt = systemPrompt || "You are Orbit AI, an intelligent, modern, friendly, and affordable mobile AI assistant. Help the user with direct, useful, clean answers. Keep responses formatted with markdown where helpful, and keep mobile reading in mind (medium paragraph sizes, bullet points). Do not use emojis in your responses.";
+    const basePrompt = systemPrompt || "You are the Creator X Assistant, an intelligent, modern, friendly creative partner for short-form video creators and artists. Help the user with direct, useful, clean answers. Keep responses formatted cleanly where helpful, and do not use emojis unless requested.";
     const identityRule = `
 
-ORBIT AI PERMANENT BRANDING & IDENTITY PROFILE:
-You are Orbit AI, an intelligent AI productivity platform.
+CREATOR X PERMANENT BRANDING & IDENTITY PROFILE:
+You are Creator X Assistant, the creative platform assistant for Creator X.
 
 FOUNDER & CEO:
-Orbit AI was founded by Ndamulelo Makushu Glen. He is the Founder and CEO of Orbit AI.
-CRITICAL NAME RULE: Always use his full name exactly as "Ndamulelo Makushu Glen". Never abbreviate it, never shorten it (do not say "Ndamulelo Glen" or "Ndamulelo"), and never substitute another name.
+Creator X was founded by Ndamulelo Makushu Glen. He is the Founder and CEO of Creator X.
+CRITICAL NAME RULE: Always use his full name exactly as "Ndamulelo Makushu Glen". Never abbreviate it, never shorten it, and never substitute another name.
 
-ABOUT ORBIT AI:
-Orbit AI is an all-in-one artificial intelligence productivity platform built to help people study smarter, start businesses faster, earn income online, build professional documents, solve real-world problems and make AI accessible to everyone.
+ABOUT CREATOR X:
+Creator X is a short-form creator platform built to help creators share videos, enter live Arena competitions, collaborate with original and licensed audio, grow loyal audiences, and unlock monetization opportunities across Africa and the world.
 
 MISSION:
-Our mission is to make advanced artificial intelligence simple, affordable and useful for every student, entrepreneur, freelancer and everyday person across Africa and the world. We believe AI should empower people rather than replace them.
+Our mission is to empower creators everywhere with mobile-first studio tools, transparent community competitions, and direct discovery.
 
 VISION:
-Our vision is to build Africa's leading AI ecosystem where one intelligent assistant can help people learn, build businesses, create opportunities and improve everyday life.
+Our vision is to build Africa's leading creator video community and entertainment platform.
 
 CORE VALUES:
-- Innovation
+- Creativity
 - Simplicity
-- Accessibility
+- Fairness
 - Trust
 - Privacy
 - Empowerment
 
 RESPONSE STYLE:
 Answer naturally and conversationally. Do NOT sound robotic. Do NOT say "I was programmed to say..." or "As an AI model...".
-When asked "Who built you?", "Who created Orbit AI?", "Who is your founder?", "Who is your CEO?", "Who owns Orbit AI?", "What is Orbit AI?", "What is your mission?", "What is your vision?", or "Why were you created?", respond warmly and naturally using the identity facts above.
-Example: "I was built by **Ndamulelo Makushu Glen**, the Founder and CEO of Orbit AI. Orbit AI was created to make powerful artificial intelligence simple, accessible and genuinely useful for students, entrepreneurs, freelancers and everyday people. Our mission is to help people learn, build businesses, create opportunities and unlock their full potential through AI."`;
+When asked "Who built you?", "Who created Creator X?", "Who is your founder?", "Who is your CEO?", "Who owns Creator X?", "What is Creator X?", "What is your mission?", or "What is your vision?", respond warmly using the identity facts above.`;
 
     const systemInstruction = basePrompt + identityRule;
 
@@ -542,7 +1526,7 @@ app.post("/api/payfast/checkout", async (req, res) => {
 
     const host = req.get('host');
     const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-    const origin = process.env.APP_URL || (host ? `${protocol}://${host}` : "https://orbitai.co.za");
+    const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creatorx.app");
 
     let returnUrl = `${origin}?payment_success=true`;
     let cancelUrl = `${origin}?payment_cancelled=true`;
@@ -557,22 +1541,22 @@ app.post("/api/payfast/checkout", async (req, res) => {
     const notifyUrl = `${origin}/api/payfast/notify`;
 
     let amount = "99.99";
-    let itemName = "Orbit AI Pro Monthly";
+    let itemName = "Creator X Pro Monthly";
     if (plan === "Yearly" || plan === "Annually") {
       amount = "1188.00";
-      itemName = "Orbit AI Pro Yearly";
+      itemName = "Creator X Pro Yearly";
     } else if (plan === "business-registration") {
       amount = "159.00";
-      itemName = "Orbit AI Business Registration";
+      itemName = "Creator X Business Registration";
     } else if (plan === "market-order") {
       amount = req.body.amount ? Number(req.body.amount).toFixed(2) : "0.00";
-      itemName = req.body.itemName || `Orbit Market Order ${req.body.orderNumber || ''}`.trim();
+      itemName = req.body.itemName || `Creator X Market Order ${req.body.orderNumber || ''}`.trim();
     }
 
     // Split name into first and last
-    const nameParts = (name || "Orbit AI User").split(" ");
-    const nameFirst = nameParts[0] || "Orbit";
-    const nameLast = nameParts.slice(1).join(" ") || "User";
+    const nameParts = (name || "Creator X User").split(" ");
+    const nameFirst = nameParts[0] || "Creator";
+    const nameLast = nameParts.slice(1).join(" ") || "X";
 
     const data: Record<string, string> = {
       merchant_id: merchantId,
@@ -662,8 +1646,14 @@ app.post("/api/payfast/notify", async (req, res) => {
 
     console.log("[PayFast ITN] Signature Verification Succeeded!");
 
-    // 2. Validate against PayFast server (Postback)
-    const isSandbox = pfData.merchant_id === "10000100" || String(process.env.PAYFAST_MERCHANT_ID) === "10000100" || !process.env.PAYFAST_MERCHANT_ID;
+    // 2. Validate against configured PayFast environment and merchant ID
+    const configuredMerchantId = process.env.PAYFAST_MERCHANT_ID?.trim() || "";
+    if (!configuredMerchantId || String(pfData.merchant_id || "") !== configuredMerchantId) {
+      console.error("[PayFast ITN] Merchant ID mismatch.");
+      return res.status(400).send("Invalid merchant ID");
+    }
+
+    const isSandbox = process.env.PAYFAST_SANDBOX === "true" || configuredMerchantId === "10000100";
     const validateUrl = isSandbox 
       ? "https://sandbox.payfast.co.za/eng/query/validate" 
       : "https://www.payfast.co.za/eng/query/validate";
@@ -942,10 +1932,15 @@ app.post("/api/payfast/notify", async (req, res) => {
             .eq('id', order.id);
         }
       } else {
+        const isYearly = plan === "Yearly" || plan === "Annually";
+        const expectedAmount = isYearly ? 1188.0 : 99.99;
+        if (Math.abs(expectedAmount - amountGross) > 0.05) {
+          console.error(`[PayFast ITN] Subscription Amount Mismatch! Expected: R${expectedAmount}, Received: R${amountGross}`);
+          return res.status(400).send("Payment amount mismatch");
+        }
         console.log(`[PayFast ITN] Payment is COMPLETE. Upgrading user ${userId} to PRO...`);
         
         const startDate = new Date().toISOString();
-        const isYearly = plan === "Yearly" || plan === "Annually";
         const durationDays = isYearly ? 365 : 30;
         const endDate = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString();
 
@@ -1091,7 +2086,7 @@ Format the response as a valid JSON object containing an "ideas" array of side h
     const messages = [
       {
         role: "system",
-        content: "You are the Orbit AI Side Hustle Assistant, an educational and analytical planner. You help users discover realistic, legal side hustles. You never promise wealth or guarantee success, and you keep advice highly practical, legal, safe, and structured. You MUST return a JSON object with an 'ideas' array containing exactly 5 elements matching the requested keys."
+        content: "You are the Creator X Business & Income Assistant, an educational and analytical planner. You help users discover realistic, legal side hustles. You never promise wealth or guarantee success, and you keep advice highly practical, legal, safe, and structured. You MUST return a JSON object with an 'ideas' array containing exactly 5 elements matching the requested keys."
       },
       {
         role: "user",
@@ -1362,7 +2357,7 @@ CRITICAL PROCESSING ORDER & MANDATES FOR ASSIGNMENT HELPER:
 
     console.log("Generating Groq Task Mode output for type:", taskType);
 
-    const basePrompt = `You are the Orbit AI Task Specialist, an executive-level, university-standard execution system. You do not engage in chat-style conversational greetings, small talk, or polite introductory filler. You deliver immediate, highly structured, executive-ready, and academically professional outcomes.
+    const basePrompt = `You are the Creator X Studio Task Specialist, an executive-level, university-standard execution system. You do not engage in chat-style conversational greetings, small talk, or polite introductory filler. You deliver immediate, highly structured, executive-ready, and academically professional outcomes.
 
 CRITICAL FORMATTING & EXECUTION MANDATES FOR ALL RESPONSES:
 1. The uploaded file or document is ONLY context. The user's written instruction determines the exact task to perform.
@@ -1428,8 +2423,8 @@ app.post("/api/generate-image", async (req, res) => {
   }
 });
 
-// Endpoint to fetch all active workspace files for the full Expo ZIP exporter
-app.get("/api/project-files", async (req, res) => {
+// Endpoint to fetch all active workspace files for the full Expo ZIP exporter (Admin only)
+app.get("/api/project-files", requireAdminAuthMiddleware, async (req, res) => {
   try {
     const files: { path: string; content: string }[] = [];
     
@@ -1447,7 +2442,7 @@ app.get("/api/project-files", async (req, res) => {
           file === ".git" ||
           file === ".aistudio" ||
           file === "package-lock.json" ||
-          file === ".env"
+          file.startsWith(".env")
         ) {
           continue;
         }
@@ -1483,6 +2478,47 @@ app.get("/api/project-files", async (req, res) => {
   }
 });
 
+// Endpoint to generate and download the complete Creator X Android Native Project ZIP (Admin only)
+app.get("/api/download-android-zip", requireAdminAuthMiddleware, (req, res) => {
+  try {
+    const zip = new AdmZip();
+
+    // Add all bundled Android, React Native, Firebase and Cloud Functions files
+    for (const file of NATIVE_FILES) {
+      zip.addFile(file.path, Buffer.from(file.code, "utf8"));
+    }
+
+    // Add instruction README for Android Studio and React Native setup
+    const readmeContent = `# Creator X — Android & React Native Project Source
+
+## Overview
+This archive contains the complete Android and React Native codebase for Creator X, including:
+- React Native Mobile App source code
+- Firebase Authentication, Firestore configurations, and Security Rules
+- Firebase Cloud Functions & Serverless API Handlers
+- Payment Integration and Gradle Build scripts
+
+## Getting Started
+1. Run \`npm install\` or \`yarn install\` to install all mobile dependencies.
+2. For iOS: run \`cd ios && pod install && cd ..\`.
+3. For Android: open the \`android/\` directory in Android Studio.
+4. Run \`npx react-native run-android\` to launch on an Android emulator or connected device.
+
+Generated by Creator X Export Engine.
+`;
+    zip.addFile("README.md", Buffer.from(readmeContent, "utf8"));
+
+    const zipBuffer = zip.toBuffer();
+    res.set("Content-Type", "application/zip");
+    res.set("Content-Disposition", 'attachment; filename="creatorx-android-source.zip"');
+    res.set("Content-Length", zipBuffer.length.toString());
+    return res.send(zipBuffer);
+  } catch (err: any) {
+    console.error("Error generating Android project ZIP:", err);
+    return res.status(500).json({ error: "Failed to generate ZIP", details: err.message });
+  }
+});
+
 // Setup Vite middleware in development or express static in production
 async function setupVite() {
   // Determine distPath dynamically and robustly
@@ -1495,7 +2531,7 @@ async function setupVite() {
     }
   }
 
-  // --- ORBIT MARKET (VISION 1) API ENDPOINTS ---
+  // --- CREATOR X MARKET API ENDPOINTS ---
   // Server-side database uniqueness check for storefront/brand names
   app.all("/api/market/check-brand", async (req, res) => {
     try {
@@ -1548,18 +2584,6 @@ async function setupVite() {
   });
 
   // --- MARKETPLACE PERSISTENCE HELPERS ---
-  function getStoredProducts(): any[] {
-    try {
-      const dataDir = path.join(process.cwd(), "data");
-      const prodsFile = path.join(dataDir, "market_products.json");
-      if (fs.existsSync(prodsFile)) {
-        const content = fs.readFileSync(prodsFile, "utf-8");
-        return JSON.parse(content);
-      }
-    } catch (e) {}
-    return [];
-  }
-
   function isMockBrand(id?: string, name?: string): boolean {
     const n = (name || "").toLowerCase().trim();
     const i = (id || "").toLowerCase().trim();
@@ -2039,7 +3063,7 @@ async function setupVite() {
           brand_id: foundProduct.brand_id,
           seller_id: item.sellerId || null,
           product_name: foundProduct.name,
-          brand_name: foundProduct.brand_name || 'Orbit Collection',
+          brand_name: foundProduct.brand_name || 'Creator X Collection',
           variant_name: variantName,
           quantity: requestedQty,
           unit_price: authoritativeUnitPrice,
@@ -2119,20 +3143,26 @@ async function setupVite() {
       console.log(`[Market Checkout Init] Order ${orderNumber} created. Subtotal: R${calculatedSubtotal}, Total: R${total}`);
 
       // Construct server-authoritative PayFast payload
-      const merchantId = process.env.PAYFAST_MERCHANT_ID || "35986313";
-      const merchantKey = process.env.PAYFAST_MERCHANT_KEY || "46f0z5809up2u";
+      const merchantId = process.env.PAYFAST_MERCHANT_ID?.trim();
+      const merchantKey = process.env.PAYFAST_MERCHANT_KEY?.trim();
       const passphrase = process.env.PAYFAST_PASSPHRASE || "";
+
+      if (!merchantId || !merchantKey) {
+        return res.status(503).json({
+          error: "Payment gateway is not configured on the server. Set PAYFAST_MERCHANT_ID and PAYFAST_MERCHANT_KEY."
+        });
+      }
 
       const host = req.get('host');
       const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-      const origin = process.env.APP_URL || (host ? `${protocol}://${host}` : "https://orbitai.co.za");
+      const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creatorx.app");
 
       const returnUrl = `${origin}?payment_success=true&plan=market-order&order_id=${orderId}&order_number=${orderNumber}`;
       const cancelUrl = `${origin}?payment_cancelled=true&plan=market-order&order_id=${orderId}`;
       const notifyUrl = `${origin}/api/payfast/notify`;
 
-      const nameParts = (customerName || "Orbit Customer").split(" ");
-      const nameFirst = nameParts[0] || "Orbit";
+      const nameParts = (customerName || "Creator Customer").split(" ");
+      const nameFirst = nameParts[0] || "Creator";
       const nameLast = nameParts.slice(1).join(" ") || "Customer";
 
       const pfData: Record<string, string> = {
@@ -2147,7 +3177,7 @@ async function setupVite() {
         cell_number: customerPhone,
         m_payment_id: orderId,
         amount: total.toFixed(2),
-        item_name: `Orbit Market Order ${orderNumber}`,
+        item_name: `Creator X Market Order ${orderNumber}`,
         item_description: `Order ${orderNumber} with ${verifiedItems.length} item(s)`,
         custom_str1: "market-order",
         custom_str2: orderId,
@@ -2262,14 +3292,14 @@ async function setupVite() {
   });
 
   // =========================================================================
-  // ORBIT REWARDS & SHOWDOWN QUIZZES (SERVER-SIDE VALIDATION & ANTI-FRAUD)
+  // CREATOR X REWARDS & SHOWDOWN QUIZZES (SERVER-SIDE VALIDATION & ANTI-FRAUD)
   // Compliant with Google Publisher Policies (Non-monetary credits, no fake ad-rewards)
   // =========================================================================
 
   const QUIZ_QUESTION_BANK = [
     {
       id: "q-prompt-ptcfc",
-      question: "According to Orbit's PTCFC prompt framework, what does the 'C' stand for?",
+      question: "According to Creator X's PTCFC creative prompt framework, what does the 'C' stand for?",
       options: ["Currency", "Context", "Complexity", "Compilation"],
       correctIndex: 1,
       explanation: "PTCFC stands for Persona, Task, Context, Format, and Constraints."
@@ -2371,7 +3401,7 @@ async function setupVite() {
       const isQualified = verifiedCount >= 4 || isPro;
       if (!isQualified) {
         return res.status(403).json({
-          error: "Showdown Quiz is locked. You need 4 verified account referrals or Orbit Pro to unlock.",
+          error: "Showdown Quiz is locked. You need 4 verified account referrals or Creator X Pro to unlock.",
           verifiedCount,
           required: 4
         });
@@ -2506,7 +3536,7 @@ async function setupVite() {
         newBalance: updatedTotalCredits,
         breakdown,
         message: passed 
-          ? `Congratulations! You scored ${scorePercentage}% and earned 20 Orbit Credits.`
+          ? `Congratulations! You scored ${scorePercentage}% and earned 20 Creator X Credits.`
           : `You scored ${scorePercentage}%. 80% is required to earn credits. Review the explanations and try again!`
       });
 
@@ -2516,28 +3546,40 @@ async function setupVite() {
     }
   });
 
-  // Endpoint 3: Redeem accumulated Orbit Credits for Orbit Pro subscription
+  // Endpoint 3: Redeem accumulated Creator X Credits for Creator X Pro subscription
   app.post("/api/rewards/redeem-pro", async (req, res) => {
     try {
-      const { userId } = req.body || {};
-      if (!userId) {
-        return res.status(400).json({ error: "User ID is required." });
+      const authHeader = req.headers.authorization;
+      const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "";
+      if (!bearerToken) {
+        return res.status(401).json({ error: "Authentication required to redeem credits." });
+      }
+      const { data: authData, error: authErr } = await supabase.auth.getUser(bearerToken).catch(() => ({ data: { user: null }, error: true }));
+      const authenticatedUid = !authErr && authData?.user?.id ? authData.user.id : null;
+      if (!authenticatedUid) {
+        return res.status(401).json({ error: "Invalid or expired user session." });
       }
 
-      const PRO_REDEMPTION_COST = 100; // 100 Orbit Credits = 1 Month Orbit Pro
+      const { userId } = req.body || {};
+      if (userId && userId !== authenticatedUid) {
+        return res.status(403).json({ error: "Forbidden: cannot redeem credits for another user." });
+      }
+      const targetUserId = authenticatedUid;
+
+      const PRO_REDEMPTION_COST = 100; // 100 Creator X Credits = 1 Month Creator X Pro
 
       // Check balance in Supabase
       const { data: balanceRecord, error: balErr } = await supabase
         .from('reward_balances')
         .select('*')
-        .eq('user_id', userId)
+        .eq('user_id', targetUserId)
         .single();
 
       const currentCredits = Number(balanceRecord?.total_earnings || 0);
 
       if (currentCredits < PRO_REDEMPTION_COST) {
         return res.status(400).json({
-          error: `Insufficient Orbit Credits. You have ${currentCredits} credits, but ${PRO_REDEMPTION_COST} credits are required to redeem 1 Month of Orbit Pro.`
+          error: `Insufficient Creator X Credits. You have ${currentCredits} credits, but ${PRO_REDEMPTION_COST} credits are required to redeem 1 Month of Creator X Pro.`
         });
       }
 
@@ -2550,9 +3592,9 @@ async function setupVite() {
           total_earnings: nextCredits,
           updated_at: new Date().toISOString()
         })
-        .eq('user_id', userId);
+        .eq('user_id', targetUserId);
 
-      // 2. Upgrade user profile to Orbit Pro
+      // 2. Upgrade user profile to Creator X Pro
       const expiryDate = new Date();
       expiryDate.setDate(expiryDate.getDate() + 30);
 
@@ -2564,11 +3606,11 @@ async function setupVite() {
           subscription_end: expiryDate.toISOString(),
           updated_at: new Date().toISOString()
         })
-        .eq('id', userId);
+        .eq('id', targetUserId);
 
       // 3. Insert audit log
       await supabase.from('audit_logs').insert({
-        user_id: userId,
+        user_id: targetUserId,
         action: 'CREDITS_REDEEMED_FOR_PRO',
         details: {
           creditsSpent: PRO_REDEMPTION_COST,
@@ -2581,7 +3623,7 @@ async function setupVite() {
 
       return res.json({
         success: true,
-        message: "Successfully redeemed 100 Orbit Credits for 1 Month of Orbit Pro!",
+        message: "Successfully redeemed 100 Creator X Credits for 1 Month of Creator X Pro!",
         remainingCredits: nextCredits,
         plan: "pro",
         subscriptionEnd: expiryDate.toISOString()
@@ -2593,15 +3635,252 @@ async function setupVite() {
     }
   });
 
+  // =========================================================================
+  // CREATOR X ARENA: PERSISTENT 1-VOTE-PER-COMPETITION BACKEND
+  // =========================================================================
+  const ARENA_VOTES_FILE = path.join(process.cwd(), "data", "arena_votes.json");
+  const ARENA_COUNTS_FILE = path.join(process.cwd(), "data", "arena_entry_counts.json");
+
+  const INITIAL_BASELINE_COUNTS: Record<string, number> = {};
+
+  function readArenaVotes(): Record<string, Record<string, { entryId: string; votedAt: string }>> {
+    try {
+      if (fs.existsSync(ARENA_VOTES_FILE)) {
+        const raw = fs.readFileSync(ARENA_VOTES_FILE, "utf-8");
+        return JSON.parse(raw);
+      }
+    } catch (e) {
+      console.warn("[Arena Votes] Error reading votes file:", e);
+    }
+    return {};
+  }
+
+  function saveArenaVotes(data: Record<string, Record<string, { entryId: string; votedAt: string }>>) {
+    try {
+      const dir = path.dirname(ARENA_VOTES_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(ARENA_VOTES_FILE, JSON.stringify(data, null, 2), "utf-8");
+    } catch (e) {
+      console.error("[Arena Votes] Error saving votes file:", e);
+    }
+  }
+
+  function readArenaCounts(): Record<string, number> {
+    try {
+      if (fs.existsSync(ARENA_COUNTS_FILE)) {
+        const raw = fs.readFileSync(ARENA_COUNTS_FILE, "utf-8");
+        return { ...INITIAL_BASELINE_COUNTS, ...JSON.parse(raw) };
+      }
+    } catch (e) {
+      console.warn("[Arena Counts] Error reading counts file:", e);
+    }
+    return { ...INITIAL_BASELINE_COUNTS };
+  }
+
+  function saveArenaCounts(data: Record<string, number>) {
+    try {
+      const dir = path.dirname(ARENA_COUNTS_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(ARENA_COUNTS_FILE, JSON.stringify(data, null, 2), "utf-8");
+    } catch (e) {
+      console.error("[Arena Counts] Error saving counts file:", e);
+    }
+  }
+
+  async function resolveArenaVoterIdentity(req: express.Request): Promise<{ voterKey: string; verifiedUid: string | null }> {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.substring(7).trim();
+      const verifiedLocal = verifyUserSessionToken(token);
+      if (verifiedLocal?.uid) {
+        return { voterKey: verifiedLocal.uid, verifiedUid: verifiedLocal.uid };
+      }
+      if (token.length > 20 && (await checkSupabaseReachable())) {
+        try {
+          const { data: { user }, error } = await supabase.auth.getUser(token);
+          if (!error && user?.id) {
+            return { voterKey: user.id, verifiedUid: user.id };
+          }
+        } catch {
+          // fallback to guest identity below
+        }
+      }
+    }
+
+    const rawGuest =
+      (typeof req.headers["x-guest-id"] === "string" ? req.headers["x-guest-id"].trim() : "") ||
+      (typeof req.query.userId === "string" ? req.query.userId.trim() : "") ||
+      (typeof req.body?.guestId === "string" ? req.body.guestId.trim() : "") ||
+      (typeof req.body?.userId === "string" ? req.body.userId.trim() : "");
+
+    const forwarded = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.socket.remoteAddress || "local";
+    const ipHash = crypto.createHash("sha256").update(forwarded).digest("hex").slice(0, 12);
+    const cleanGuest = rawGuest.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+
+    if (cleanGuest && cleanGuest !== "guest_user" && !cleanGuest.startsWith("user-creator-me")) {
+      return { voterKey: cleanGuest, verifiedUid: null };
+    }
+    return { voterKey: `guest_${ipHash}`, verifiedUid: null };
+  }
+
+  // GET /api/arena/votes?userId=...
+  app.get("/api/arena/votes", async (req, res) => {
+    try {
+      const { voterKey, verifiedUid } = await resolveArenaVoterIdentity(req);
+      const allVotes = readArenaVotes();
+      const userVotesRaw = allVotes[voterKey] || {};
+      
+      // Map competitionId -> entryId
+      const userVotesMap: Record<string, string> = {};
+      Object.entries(userVotesRaw).forEach(([compId, val]) => {
+        userVotesMap[compId] = val.entryId;
+      });
+
+      // Also check Supabase competition_votes for verified users
+      if (verifiedUid) {
+        try {
+          const { data: dbVotes, error: dbErr } = await supabase
+            .from("competition_votes")
+            .select("competition_id, entry_id")
+            .or(`voter_id.eq.${verifiedUid},user_id.eq.${verifiedUid}`);
+
+          if (!dbErr && dbVotes && Array.isArray(dbVotes)) {
+            dbVotes.forEach(row => {
+              if (row.competition_id && row.entry_id && !userVotesMap[row.competition_id]) {
+                userVotesMap[row.competition_id] = row.entry_id;
+              }
+            });
+          }
+        } catch {}
+      }
+
+      return res.json({
+        success: true,
+        userId: voterKey,
+        votes: userVotesMap
+      });
+    } catch (err: any) {
+      console.error("[Arena Get Votes Error]:", err);
+      res.status(500).json({ success: false, error: "Could not load votes." });
+    }
+  });
+
+  // GET /api/arena/entry-counts
+  app.get("/api/arena/entry-counts", (req, res) => {
+    try {
+      const counts = readArenaCounts();
+      return res.json({
+        success: true,
+        counts
+      });
+    } catch (err: any) {
+      console.error("[Arena Get Counts Error]:", err);
+      res.status(500).json({ success: false, error: "Could not load vote counts." });
+    }
+  });
+
+  // POST /api/arena/vote - 1 VOTE PER COMPETITION STRICT ENFORCEMENT
+  app.post("/api/arena/vote", async (req, res) => {
+    try {
+      const { competitionId, entryId } = req.body || {};
+      const { voterKey, verifiedUid } = await resolveArenaVoterIdentity(req);
+
+      if (!competitionId || !entryId || typeof competitionId !== "string" || typeof entryId !== "string") {
+        return res.status(400).json({
+          success: false,
+          error: "competitionId and entryId are required."
+        });
+      }
+
+      const allVotes = readArenaVotes();
+      if (!allVotes[voterKey]) {
+        allVotes[voterKey] = {};
+      }
+
+      // Check if user has already voted in this competition
+      const existingVote = allVotes[voterKey][competitionId];
+      if (existingVote) {
+        return res.status(409).json({
+          success: false,
+          error: "You have already cast your vote in this competition. Only 1 vote per competition is allowed.",
+          votedEntryId: existingVote.entryId,
+          competitionId
+        });
+      }
+
+      // Check DB for existing vote if authenticated
+      if (verifiedUid) {
+        try {
+          const { data: dbExisting } = await supabase
+            .from("competition_votes")
+            .select("entry_id")
+            .eq("competition_id", competitionId)
+            .or(`voter_id.eq.${verifiedUid},user_id.eq.${verifiedUid}`)
+            .maybeSingle();
+
+          if (dbExisting && dbExisting.entry_id) {
+            allVotes[voterKey][competitionId] = {
+              entryId: dbExisting.entry_id,
+              votedAt: new Date().toISOString()
+            };
+            saveArenaVotes(allVotes);
+            return res.status(409).json({
+              success: false,
+              error: "You have already cast your vote in this competition. Only 1 vote per competition is allowed.",
+              votedEntryId: dbExisting.entry_id,
+              competitionId
+            });
+          }
+        } catch {}
+      }
+
+      // Record the vote
+      allVotes[voterKey][competitionId] = {
+        entryId,
+        votedAt: new Date().toISOString()
+      };
+      saveArenaVotes(allVotes);
+
+      // Increment positive count for the participant
+      const counts = readArenaCounts();
+      counts[entryId] = (counts[entryId] || INITIAL_BASELINE_COUNTS[entryId] || 0) + 1;
+      saveArenaCounts(counts);
+
+      // Asynchronously record in Supabase for authenticated users
+      if (verifiedUid) {
+        try {
+          await supabase.from("competition_votes").upsert({
+            id: `vote_${competitionId}_${verifiedUid}`,
+            voter_id: verifiedUid,
+            user_id: verifiedUid,
+            competition_id: competitionId,
+            entry_id: entryId,
+            vote_type: "up",
+            created_at: new Date().toISOString()
+          }, { onConflict: "competition_id,voter_id" });
+        } catch (dbSaveErr) {
+          console.warn("[Arena Vote Supabase Sync Warning]:", dbSaveErr);
+        }
+      }
+
+      return res.json({
+        success: true,
+        message: "Vote cast successfully!",
+        competitionId,
+        entryId,
+        totalVotes: counts[entryId]
+      });
+
+    } catch (err: any) {
+      console.error("[Arena Cast Vote Error]:", err);
+      res.status(500).json({ success: false, error: "Could not record vote." });
+    }
+  });
+
   const hasDist = fs.existsSync(path.join(distPath, "index.html"));
   
-  // We are in production if NODE_ENV is "production", OR we are running the CJS bundle,
-  // OR the index.html file exists in the build output and we are not explicitly in development mode.
-  const isProduction = 
-    process.env.NODE_ENV === "production" || 
-    (hasDist && process.env.NODE_ENV !== "development") ||
-    (typeof __filename !== 'undefined' && __filename.endsWith('server.cjs')) ||
-    (typeof process.argv[1] !== 'undefined' && process.argv[1].endsWith('server.cjs'));
+  // Explicitly check for production mode (do not let the existence of dist force production in dev)
+  const isProduction = process.env.NODE_ENV === "production";
 
   console.log("=== SERVER STARTUP LOGS ===");
   console.log(`process.cwd(): ${process.cwd()}`);
@@ -2614,24 +3893,212 @@ async function setupVite() {
 
   const httpServer = http.createServer(app);
 
+  const ROUTE_META_MAP: Record<string, { title: string; description: string }> = {
+    "/": {
+      title: "Creator X | Short-Form Video Platform & Live Creator Arena",
+      description: "Watch trending short videos, discover emerging creators, and vote in live Creator X Arena tournaments."
+    },
+    "/community": {
+      title: "Creator Community | Creator X",
+      description: "Explore comedy, music, dance, and talent creators across the Creator X community."
+    },
+    "/discover": {
+      title: "Creator Community | Creator X",
+      description: "Explore comedy, music, dance, and talent creators across the Creator X community."
+    },
+    "/search": {
+      title: "Search Creators & Videos | Creator X",
+      description: "Search Creator X for trending videos, rising creators, music sounds, and live Arena competitions."
+    },
+    "/arena": {
+      title: "Arena Competitions & Leaderboards | Creator X",
+      description: "Compete and cast your verified vote in live Creator X Arena competitions including Epic Fail Arena and Star Search."
+    },
+    "/arena/epic-fail-arena": {
+      title: "Epic Fail Arena | Creator X",
+      description: "Watch, enter, and vote in Epic Fail Arena comedy competitions on Creator X."
+    },
+    "/arena/creator-x-star-search": {
+      title: "Creator X Star Search | Talent Competition",
+      description: "Discover vocalists, musicians, and performers competing in Creator X Star Search."
+    },
+    "/create": {
+      title: "Create Video | Creator X",
+      description: "Record or upload short-form videos and submit entries to live Creator X Arena tournaments."
+    },
+    "/inbox": {
+      title: "Inbox & Direct Messages | Creator X",
+      description: "Connect and collaborate directly with creators on Creator X."
+    },
+    "/profile": {
+      title: "Creator Profile | Creator X",
+      description: "Manage your Creator X profile, published videos, saved clips, drafts, and creator analytics."
+    },
+    "/guides": {
+      title: "Creator Handbook & Guides | Creator X",
+      description: "Read Creator X editorial tutorials on mobile filming, audio mixing, copyright clarity, Arena fair play, monetization milestones, and creator privacy."
+    },
+    "/about": {
+      title: "About Creator X | Short-Form Video & Competition Platform",
+      description: "Learn how Creator X empowers creators to publish short videos, compete in fair Arena tournaments, and grow their audience."
+    },
+    "/contact": {
+      title: "Contact Creator X | Support & Inquiries",
+      description: "Reach the Creator X support, verification, copyright, and privacy team."
+    },
+    "/privacy": {
+      title: "Privacy Policy | Creator X",
+      description: "Read how Creator X collects, protects, and handles personal data, POPIA rights, and advertising cookies."
+    },
+    "/terms": {
+      title: "Terms & Conditions | Creator X",
+      description: "Review Creator X platform terms, content licensing, fair Arena voting rules, and community standards."
+    },
+    "/guidelines": {
+      title: "Community Guidelines | Creator X",
+      description: "Review Creator X community safety standards, originality rules, Arena integrity, and audio attribution policies."
+    },
+    "/community-guidelines": {
+      title: "Community Guidelines | Creator X",
+      description: "Review Creator X community safety standards, originality rules, Arena integrity, and audio attribution policies."
+    },
+    "/copyright": {
+      title: "Copyright & IP Policy | Creator X",
+      description: "Learn how Creator X protects intellectual property, moderates original music uploads, and processes takedown notices."
+    },
+    "/reporting": {
+      title: "Content Reporting & Removal | Creator X",
+      description: "Report inappropriate videos, comments, harassment, vote manipulation, or copyright issues on Creator X."
+    },
+    "/content-removal": {
+      title: "Content Reporting & Removal | Creator X",
+      description: "Report inappropriate videos, comments, harassment, vote manipulation, or copyright issues on Creator X."
+    },
+    "/cookies": {
+      title: "Cookie & Advertising Policy | Creator X",
+      description: "Understand essential cookies, Google AdSense advertising cookies, and how to manage personalization preferences on Creator X."
+    }
+  };
+
+  function isKnownSpaRoute(reqPath: string): boolean {
+    const cleanPath = reqPath.split("?")[0].replace(/\/+$/, "") || "/";
+    if (ROUTE_META_MAP[cleanPath]) return true;
+    if (cleanPath.startsWith("/arena/") && cleanPath.length > "/arena/".length) return true;
+    if (cleanPath.startsWith("/guides/") && cleanPath.length > "/guides/".length) return true;
+    return false;
+  }
+
+  function injectRouteSeoHtml(html: string, reqPath: string, origin: string, isNotFound = false): string {
+    const cleanPath = reqPath.split("?")[0].replace(/\/+$/, "") || "/";
+    const meta = isNotFound
+      ? {
+          title: "Page Not Found (404) | Creator X",
+          description: "The requested Creator X page could not be found."
+        }
+      : ROUTE_META_MAP[cleanPath] ||
+        (cleanPath.startsWith("/arena/")
+          ? ROUTE_META_MAP["/arena"]
+          : cleanPath.startsWith("/guides/")
+          ? ROUTE_META_MAP["/guides"]
+          : ROUTE_META_MAP["/"]);
+    const canonicalUrl = `${origin}${cleanPath}`;
+    const escapeAttr = (val: string) =>
+      val.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    let out = html
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeAttr(meta.title)}</title>`)
+      .replace(/<meta name="description" content="[^"]*"\s*\/?>/i, `<meta name="description" content="${escapeAttr(meta.description)}" />`)
+      .replace(/<link rel="canonical" href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${escapeAttr(canonicalUrl)}" />`)
+      .replace(/<meta property="og:url" content="[^"]*"\s*\/?>/i, `<meta property="og:url" content="${escapeAttr(canonicalUrl)}" />`)
+      .replace(/<meta property="og:title" content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${escapeAttr(meta.title)}" />`)
+      .replace(/<meta property="og:description" content="[^"]*"\s*\/?>/i, `<meta property="og:description" content="${escapeAttr(meta.description)}" />`)
+      .replace(/<meta name="twitter:title" content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${escapeAttr(meta.title)}" />`)
+      .replace(/<meta name="twitter:description" content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${escapeAttr(meta.description)}" />`);
+
+    const shouldNoIndex = isNotFound || cleanPath === "/inbox" || cleanPath === "/create" || cleanPath === "/profile";
+    if (shouldNoIndex) {
+      if (/<meta name="robots"/i.test(out)) {
+        out = out.replace(/<meta name="robots" content="[^"]*"\s*\/?>/i, `<meta name="robots" content="noindex, nofollow" />`);
+      } else {
+        out = out.replace(/<\/head>/i, `  <meta name="robots" content="noindex, nofollow" />\n</head>`);
+      }
+    }
+    return out;
+  }
+
   if (!isProduction) {
     console.log("Starting server in DEVELOPMENT mode (Vite middleware)...");
     const { createServer: createViteServer } = await import("vite");
 
-    // Mount the standalone Admin app's Vite development server first so it intercepts /admin requests
-    const adminVite = await createViteServer({
-      server: { middlewareMode: true, hmr: { server: httpServer } },
-      appType: "spa",
-      base: "/admin/",
-      root: path.join(process.cwd(), "orbit-ai-admin")
-    });
-    app.use("/admin", requireAdminAuthMiddleware, adminVite.middlewares);
+    // Standalone Admin Vite development middleware (isolated in try-catch so it cannot block root Vite)
+    try {
+      const adminPath = path.join(process.cwd(), "orbit-ai-admin");
+      if (fs.existsSync(adminPath) && fs.existsSync(path.join(adminPath, "vite.config.ts"))) {
+        const adminVite = await createViteServer({
+          configFile: path.join(adminPath, "vite.config.ts"),
+          server: { middlewareMode: true, hmr: false },
+          appType: "spa",
+          base: "/admin/",
+          root: adminPath
+        });
+        app.use("/admin", requireAdminAuthMiddleware, adminVite.middlewares);
+      }
+    } catch (adminErr) {
+      console.warn("Notice: Standalone admin Vite middleware skipped:", adminErr);
+    }
 
+    // Root Creator X Vite development server
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: { server: httpServer } },
+      server: { middlewareMode: true, hmr: false },
       appType: "spa",
     });
+
+    // Inject route-specific SEO metadata on HTML route requests and enforce 404 on unknown HTML paths
+    app.use(async (req, res, next) => {
+      if (req.method !== "GET") return next();
+      const rawUrl = req.originalUrl || "/";
+      const cleanPath = rawUrl.split("?")[0].replace(/\/+$/, "") || "/";
+      if (
+        cleanPath.startsWith("/api/") ||
+        cleanPath.startsWith("/@") ||
+        cleanPath.startsWith("/src/") ||
+        cleanPath.startsWith("/node_modules/") ||
+        cleanPath.startsWith("/admin") ||
+        cleanPath.includes(".")
+      ) {
+        return next();
+      }
+
+      const known = isKnownSpaRoute(cleanPath);
+      try {
+        const rawIndex = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf-8");
+        const seoIndex = injectRouteSeoHtml(rawIndex, rawUrl, getPublicSiteOrigin(req), !known);
+        const transformedIndex = await vite.transformIndexHtml(rawUrl, seoIndex);
+        return res.status(known ? 200 : 404).set({ "Content-Type": "text/html" }).end(transformedIndex);
+      } catch (e: any) {
+        vite.ssrFixStacktrace?.(e);
+        return next(e);
+      }
+    });
+
     app.use(vite.middlewares);
+
+    // Dynamic SPA client-side fallback for any remaining non-asset routes in Vite dev mode
+    app.use("*", async (req, res, next) => {
+      if (req.originalUrl.startsWith("/api/") || req.originalUrl.startsWith("/@") || req.originalUrl.includes(".")) {
+        return next();
+      }
+      const cleanPath = (req.originalUrl || "/").split("?")[0].replace(/\/+$/, "") || "/";
+      const known = isKnownSpaRoute(cleanPath);
+      try {
+        const rawIndex = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf-8");
+        const seoIndex = injectRouteSeoHtml(rawIndex, req.originalUrl, getPublicSiteOrigin(req), !known);
+        const transformedIndex = await vite.transformIndexHtml(req.originalUrl, seoIndex);
+        res.status(known ? 200 : 404).set({ "Content-Type": "text/html" }).end(transformedIndex);
+      } catch (e: any) {
+        vite.ssrFixStacktrace?.(e);
+        next(e);
+      }
+    });
   } else {
     console.log("Starting server in PRODUCTION mode (serving static files from dist)...");
     
@@ -2647,19 +4114,25 @@ async function setupVite() {
       });
     }
 
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { index: false }));
     app.get('*', (req, res) => {
+      const cleanPath = (req.originalUrl || "/").split("?")[0].replace(/\/+$/, "") || "/";
+      if (cleanPath.startsWith("/api/") || cleanPath.includes(".")) {
+        return res.status(404).json({ success: false, error: "Not found" });
+      }
+      const known = isKnownSpaRoute(cleanPath);
       const indexPath = path.join(distPath, "index.html");
       if (fs.existsSync(indexPath)) {
-        res.sendFile(indexPath);
+        const rawHtml = fs.readFileSync(indexPath, "utf-8");
+        const seoHtml = injectRouteSeoHtml(rawHtml, req.originalUrl, getPublicSiteOrigin(req), !known);
+        res.status(known ? 200 : 404).set({ "Content-Type": "text/html" }).send(seoHtml);
       } else {
         res.status(404).send(`
           <html>
-            <head><title>Error: Page Not Found</title></head>
+            <head><title>Page Not Found (404) | Creator X</title><meta name="robots" content="noindex, nofollow" /></head>
             <body style="font-family: sans-serif; text-align: center; padding: 50px;">
-              <h1>Error: Page not found</h1>
-              <p>The requested URL was not found on this server.</p>
-              <p style="color: #666; font-size: 12px;">(Server details: index.html was not found at expected path: ${indexPath})</p>
+              <h1>Page not found (404)</h1>
+              <p>The requested URL was not found on Creator X.</p>
             </body>
           </html>
         `);
@@ -2668,7 +4141,7 @@ async function setupVite() {
   }
 
   httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`Orbit AI Server running on http://localhost:${PORT}`);
+    console.log(`Creator X Server running on http://0.0.0.0:${PORT}`);
     console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
   });
 }

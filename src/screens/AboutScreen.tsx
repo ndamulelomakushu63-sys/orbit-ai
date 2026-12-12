@@ -16,13 +16,13 @@ export const AboutScreen: React.FC<AboutScreenProps> = ({ onBack }) => {
             <button
               onClick={onBack}
               className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-              aria-label="Back to Orbit AI"
+              aria-label="Back to Creator X"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
           )}
           <div>
-            <h1 className="text-base font-bold text-slate-900 tracking-tight">About Orbit AI</h1>
+            <h1 className="text-base font-bold text-slate-900 tracking-tight">About Creator X</h1>
             <p className="text-xs text-slate-500">South Africa's dedicated AI platform</p>
           </div>
         </div>
@@ -41,7 +41,7 @@ export const AboutScreen: React.FC<AboutScreenProps> = ({ onBack }) => {
               Empowering African Productivity with Accessible Artificial Intelligence
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Orbit AI is a mobile-first artificial intelligence companion and productivity platform tailored specifically to the South African socio-economic context. Our platform bridges the gap between advanced generative AI technologies and everyday needs—enabling students, job seekers, freelancers, and small business owners to draft professional documents, build career portfolios, launch viable side hustles, and conduct real-time research with zero friction.
+              Creator X is a mobile-first artificial intelligence companion and productivity platform tailored specifically to the South African socio-economic context. Our platform bridges the gap between advanced generative AI technologies and everyday needs—enabling students, job seekers, freelancers, and small business owners to draft professional documents, build career portfolios, launch viable side hustles, and conduct real-time research with zero friction.
             </p>
           </section>
 
@@ -55,13 +55,13 @@ export const AboutScreen: React.FC<AboutScreenProps> = ({ onBack }) => {
                 Comprehensive AI-Powered Ecosystem
               </h3>
               <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                Each module inside Orbit AI addresses practical, high-value productivity tasks:
+                Each module inside Creator X addresses practical, high-value productivity tasks:
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
               <div className="space-y-1.5">
-                <h4 className="text-sm font-semibold text-slate-900">Orbit AI Chat Companion</h4>
+                <h4 className="text-sm font-semibold text-slate-900">Creator X Chat Companion</h4>
                 <p className="text-xs text-slate-600 leading-relaxed">
                   Fast, markdown-formatted conversational intelligence running on high-speed inference engines. Assists with research, multi-lingual translations, academic inquiries, code debugging, and daily workflow automation.
                 </p>
@@ -131,10 +131,10 @@ export const AboutScreen: React.FC<AboutScreenProps> = ({ onBack }) => {
           <section className="space-y-3">
             <h3 className="text-base sm:text-lg font-bold text-slate-900">Founding &amp; Technical Governance</h3>
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Orbit AI was founded and engineered by <strong>Ndamulelo Makushu Glen</strong>. The platform is hosted with high-reliability global edge infrastructure, backed by Supabase cloud database clusters, and adheres strictly to the Protection of Personal Information Act (POPIA) and international security best practices.
+              Creator X was founded and engineered by <strong>Ndamulelo Makushu Glen</strong>. The platform is hosted with high-reliability global edge infrastructure, backed by Supabase cloud database clusters, and adheres strictly to the Protection of Personal Information Act (POPIA) and international security best practices.
             </p>
             <div className="pt-2 text-xs text-slate-500 flex flex-wrap gap-4">
-              <div><strong className="text-slate-700">Official Domain:</strong> orbitai.co.za</div>
+              <div><strong className="text-slate-700">Official Domain:</strong> creatorx.app</div>
               <div><strong className="text-slate-700">Support Email:</strong> ndamulelomakushu63@gmail.com</div>
               <div><strong className="text-slate-700">Location:</strong> Republic of South Africa</div>
             </div>
@@ -142,7 +142,7 @@ export const AboutScreen: React.FC<AboutScreenProps> = ({ onBack }) => {
 
           {/* Footer Info */}
           <footer className="text-xs text-slate-400 pt-4 border-t border-slate-100 space-y-1">
-            <p>&copy; 2026 Orbit AI. Built for South African productivity &amp; innovation.</p>
+            <p>&copy; 2026 Creator X. Built for South African productivity &amp; innovation.</p>
             <p>Designed and founded by Ndamulelo Makushu Glen.</p>
           </footer>
         </main>

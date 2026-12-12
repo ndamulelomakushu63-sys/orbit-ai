@@ -416,7 +416,7 @@ export const MarketSellerScreen: React.FC<MarketSellerScreenProps> = ({
                 <Tag className="w-8 h-8 text-slate-400 mx-auto" />
                 <h4 className="text-sm font-bold text-slate-900">No products added yet</h4>
                 <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                  Click "Add New Product" to list apparel, caps, or accessories on Orbit Market.
+                  Click "Add New Product" to list apparel, caps, or accessories on Creator X Market.
                 </p>
                 <button
                   onClick={() => setActiveTab('new-product')}
@@ -514,7 +514,7 @@ export const MarketSellerScreen: React.FC<MarketSellerScreenProps> = ({
                 Add Product to {userBrand?.name || 'Storefront'}
               </h3>
               <p className="text-xs text-slate-500 font-medium">
-                Upload product photos, set pricing in Rand, specify sizes, and publish to Orbit Market.
+                Upload product photos, set pricing in Rand, specify sizes, and publish to Creator X Market.
               </p>
             </div>
 
@@ -776,7 +776,7 @@ export const MarketSellerScreen: React.FC<MarketSellerScreenProps> = ({
                   Seller Fulfillment Pipeline
                 </h3>
                 <p className="text-xs text-slate-500 font-medium">
-                  Pack items safely and update status. Orbit couriers will arrive to collect and deliver.
+                  Pack items safely and update status. Creator X couriers will arrive to collect and deliver.
                 </p>
               </div>
               <div className="text-xs bg-white px-3 py-1.5 rounded-xl border border-slate-200 text-slate-700 font-medium">
@@ -865,7 +865,7 @@ export const MarketSellerScreen: React.FC<MarketSellerScreenProps> = ({
                             onClick={() => updateOrderStatus(order.id, 'READY FOR COLLECTION')}
                             className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-all cursor-pointer"
                           >
-                            Ready for Orbit Courier Collection
+                            Ready for Creator X Courier Collection
                           </button>
                         )}
                         {order.orderStatus === 'READY FOR COLLECTION' && (

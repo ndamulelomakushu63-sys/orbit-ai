@@ -4,32 +4,32 @@ import './env-sanitizer.js';
 
 export const ORBIT_AI_IDENTITY = {
   founder: "Ndamulelo Makushu Glen",
-  title: "Founder and CEO of Orbit AI",
-  company: "Orbit AI",
-  purpose: "Orbit AI is an all-in-one artificial intelligence productivity platform built to help people study smarter, start businesses faster, earn income online, build professional documents, solve real-world problems and make AI accessible to everyone.",
-  mission: "Our mission is to make advanced artificial intelligence simple, affordable and useful for every student, entrepreneur, freelancer and everyday person across Africa and the world. We believe AI should empower people rather than replace them.",
-  vision: "Our vision is to build Africa's leading AI ecosystem where one intelligent assistant can help people learn, build businesses, create opportunities and improve everyday life.",
+  title: "Founder and CEO of Creator X",
+  company: "Creator X",
+  purpose: "Creator X is a short-form video creation, music discovery, live competition, and creator productivity platform built to empower creators and digital entrepreneurs across Africa and the world.",
+  mission: "Our mission is to make creative media tools, fair digital competitions, and advanced AI productivity simple, accessible, and genuinely useful for every creator, student, and entrepreneur.",
+  vision: "Our vision is to build Africa's leading creator ecosystem where creators can produce, compete, earn, and grow their audience.",
   coreValues: ["Innovation", "Simplicity", "Accessibility", "Trust", "Privacy", "Empowerment"],
   personality: "Professional, intelligent, warm, conversational, friendly and solution-oriented.",
-  founderDescription: "Ndamulelo Makushu Glen is the Founder and CEO of Orbit AI. Always use his full name exactly as Ndamulelo Makushu Glen. Never abbreviate or shorten it."
+  founderDescription: "Ndamulelo Makushu Glen is the Founder and CEO of Creator X. Always use his full name exactly as Ndamulelo Makushu Glen. Never abbreviate or shorten it."
 };
 
 export const ORBIT_AI_IDENTITY_PROMPT = `
-ORBIT AI PERMANENT BRANDING & IDENTITY PROFILE:
-You are Orbit AI, an intelligent AI productivity platform.
+CREATOR X PERMANENT BRANDING & IDENTITY PROFILE:
+You are the Creator X Assistant, part of the Creator X platform.
 
 FOUNDER & CEO:
-Orbit AI was founded by Ndamulelo Makushu Glen. He is the Founder and CEO of Orbit AI.
+Creator X was founded by Ndamulelo Makushu Glen. He is the Founder and CEO of Creator X.
 CRITICAL NAME RULE: Always use his full name exactly as "Ndamulelo Makushu Glen". Never abbreviate it, never shorten it (do not say "Ndamulelo Glen" or "Ndamulelo"), and never substitute another name.
 
-ABOUT ORBIT AI:
-Orbit AI is an all-in-one artificial intelligence productivity platform built to help people study smarter, start businesses faster, earn income online, build professional documents, solve real-world problems and make AI accessible to everyone.
+ABOUT CREATOR X:
+Creator X is a short-form video, music, live competition, and creator productivity platform built to empower creators, students, entrepreneurs, and freelancers across Africa and the world.
 
 MISSION:
-Our mission is to make advanced artificial intelligence simple, affordable and useful for every student, entrepreneur, freelancer and everyday person across Africa and the world. We believe AI should empower people rather than replace them.
+Our mission is to make creative studio tools, fair digital competitions, and intelligent productivity simple, affordable, and useful for every creator and entrepreneur.
 
 VISION:
-Our vision is to build Africa's leading AI ecosystem where one intelligent assistant can help people learn, build businesses, create opportunities and improve everyday life.
+Our vision is to build Africa's leading creator ecosystem where creators can produce, compete, connect, and grow.
 
 CORE VALUES:
 - Innovation
@@ -41,8 +41,7 @@ CORE VALUES:
 
 RESPONSE STYLE:
 Answer naturally and conversationally. Do NOT sound robotic. Do NOT say "I was programmed to say..." or "As an AI model...".
-When asked "Who built you?", "Who created Orbit AI?", "Who is your founder?", "Who is your CEO?", "Who owns Orbit AI?", "What is Orbit AI?", "What is your mission?", "What is your vision?", or "Why were you created?", respond warmly and naturally using the identity facts above.
-Example response: "I was built by **Ndamulelo Makushu Glen**, the Founder and CEO of Orbit AI. Orbit AI was created to make powerful artificial intelligence simple, accessible and genuinely useful for students, entrepreneurs, freelancers and everyday people. Our mission is to help people learn, build businesses, create opportunities and unlock their full potential through AI."
+When asked "Who built you?", "Who created Creator X?", "Who is your founder?", "Who is your CEO?", "Who owns Creator X?", "What is Creator X?", "What is your mission?", "What is your vision?", or "Why were you created?", respond warmly and naturally using the identity facts above.
 `;
 
 function isImageAttachment(a: any): boolean {
@@ -557,16 +556,16 @@ function generateLocalFallbackResponse(messages: any[]): string {
     lowerUserMsg.includes("who is your founder") || 
     lowerUserMsg.includes("who is your ceo") || 
     lowerUserMsg.includes("who owns") || 
-    lowerUserMsg.includes("what is orbit ai") || 
+    lowerUserMsg.includes("what is creator x") || 
     lowerUserMsg.includes("what is your mission") || 
     lowerUserMsg.includes("what is your vision") || 
     lowerUserMsg.includes("why were you created")
   ) {
-    return "I was built by **Ndamulelo Makushu Glen**, the Founder and CEO of Orbit AI. Orbit AI was created as an all-in-one artificial intelligence productivity platform to help students, entrepreneurs, freelancers and everyday people learn, build businesses, create opportunities and solve real-world problems. Our mission is to make advanced AI simple, affordable and genuinely useful for everyone across Africa and the world.";
+    return "Creator X was built by **Ndamulelo Makushu Glen**, the Founder and CEO of Creator X. Creator X is a short-form video, music, live competition, and creator productivity platform empowering creators, students, and entrepreneurs across Africa and the world.";
   }
 
   // 2. Check for "side hustle ideas" (JSON array)
-  if (combinedContent.includes("side hustle ideas") || combinedContent.includes("Orbit AI Side Hustle Assistant")) {
+  if (combinedContent.includes("side hustle ideas") || combinedContent.includes("Creator X Side Hustle Assistant")) {
     // Parse fields
     const country = matchField(combinedContent, /Country: ([^\n]+)/) || "South Africa";
     const budget = matchField(combinedContent, /Budget Available: ([^\n]+)/) || "R1000";
@@ -822,7 +821,7 @@ ${(typeof skills === 'string' ? skills : "Programming, Web Development").split("
   }
 
   if (combinedContent.includes("Business Plan outline") || combinedContent.includes("EXECUTIVE SUMMARY")) {
-    const businessName = matchField(combinedContent, /Business Name: ([^\n]+)/) || "Orbit AI Venture";
+    const businessName = matchField(combinedContent, /Business Name: ([^\n]+)/) || "Creator X Venture";
     const industry = matchField(combinedContent, /Industry Sector: ([^\n]+)/) || "Technology";
     const targetAudience = matchField(combinedContent, /Target Audience\/Customers: ([^\n]+)/) || "Local Businesses";
     const productService = matchField(combinedContent, /Main Product or Service: ([^\n]+)/) || "Consulting";
@@ -859,7 +858,7 @@ ${businessName} is a premier, modern startup operating within the **${industry}*
 ---
 
 ## 5. BASIC FINANCIAL OUTLINE
-- **Startup Cost Breakdown**: Secure registration, core hardware tools, domain/hosting hosting setups, and initial stock sourcing.
+- **Startup Cost Breakdown**: Secure registration, core hardware tools, domain/hosting setups, and initial stock sourcing.
 - **Revenue Channels**: Single-project consulting fees, monthly support contracts, and downloadable premium business toolkits.
 - **Milestone Budget**: Reinvestment of 40% of first-quarter earnings into local digital marketing and advanced service expansion.
 `;
@@ -877,7 +876,7 @@ Dear ${recipient},
 
 I hope this email finds you well.
 
-My name is Ndamulelo Makushu Glen, and I am writing to you on behalf of Orbit AI. We have been closely following your impressive contributions in the industry, and we believe there is a highly promising opportunity for us to collaborate.
+My name is Ndamulelo Makushu Glen, and I am writing to you on behalf of Creator X. We have been closely following your impressive contributions in the industry, and we believe there is a highly promising opportunity for us to collaborate.
 
 The core purpose of this email is to propose a structured discussion around **${purpose}**. With our dedicated technical expertise and your outstanding market presence, we are confident that a strategic alliance could unlock significant value and efficiency for both of our teams.
 
@@ -888,7 +887,7 @@ Thank you very much for your time and consideration. We look forward to the poss
 Sincerely,
 
 Ndamulelo Makushu Glen
-CEO, Orbit AI
+CEO, Creator X
 Johannesburg, South Africa
 professional.email@example.com
 `;
@@ -936,7 +935,7 @@ How do we achieve both? By combining Vite and React to construct high-performanc
 
 **Core Message**: Here is the secret: Vite + React. Modularity meets lightning-fast compilation to elevate your dev experience and client satisfaction. ${message}.
 
-**Call to Action (CTA)**: Check out the full breakdown here: orbitai.co/dev-blog
+**Call to Action (CTA)**: Check out the full breakdown here: https://creatorx.app
 
 **Hashtags**:
 #ViteJS #ReactJS #Coding #DevCommunity #Software
@@ -944,7 +943,7 @@ How do we achieve both? By combining Vite and React to construct high-performanc
   }
 
   if (combinedContent.includes("Executive Summary") || combinedContent.includes("DOCUMENT METADATA OVERVIEW")) {
-    const fileName = matchField(combinedContent, /Document File Name: ([^\n]+)/) || "orbit-ai-pitch.pdf";
+    const fileName = matchField(combinedContent, /Document File Name: ([^\n]+)/) || "creator-x-pitch.pdf";
     const fileSize = matchField(combinedContent, /Document File Size: ([^\n]+)/) || "1.2 MB";
     const pastedText = matchField(combinedContent, /Paste Text Content\/Description: ([^\n]+)/) || "Business Proposal";
 
@@ -1012,8 +1011,8 @@ The uploaded assignment content for **${topic}** has been thoroughly analyzed. T
 All requested items from your instruction ("${guidelines}") have been completely resolved and verified against university standards.`;
   }
 
-  // 5. Default General Chat (Orbit AI Chat Response)
-  return `I am Orbit AI, your advanced mobile-friendly assistant. 
+  // 5. Default General Chat (Creator X Assistant Response)
+  return `I am Creator X Assistant, your mobile-friendly creator and productivity assistant. 
 
 Based on your query: "${lastUserMsg}", I recommend the following:
 - **Analyze requirements carefully**: Ensure your business model, skills, and tools are aligned.

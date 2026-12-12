@@ -97,7 +97,7 @@ export const LoginScreen: React.FC = () => {
         <View className="w-14 h-14 rounded-3xl bg-blue-50 flex items-center justify-center mb-4 shadow-sm">
           <Compass className="w-8 h-8 text-blue-600 animate-spin-slow" />
         </View>
-        <Text className="text-2xl font-black text-slate-900 tracking-tight font-sans">Orbit AI</Text>
+        <Text className="text-2xl font-black text-slate-900 tracking-tight font-sans">Creator X</Text>
         <Text className="text-slate-500 text-xs mt-1 font-medium tracking-wide uppercase">Clean Assistant Suite</Text>
 
         {/* Continue with Google button */}
@@ -169,7 +169,7 @@ export const LoginScreen: React.FC = () => {
           className="mx-auto"
         >
           <Text className="text-xs text-slate-500 font-medium">
-            New to Orbit AI? <Text className="text-blue-600 font-bold underline">Create accounts</Text>
+            New to Creator X? <Text className="text-blue-600 font-bold underline">Create accounts</Text>
           </Text>
         </TouchableOpacity>
       </View>

@@ -280,7 +280,7 @@ export const RegisterScreen: React.FC = () => {
         <View className="w-14 h-14 rounded-3xl bg-blue-50 flex items-center justify-center mb-3 shadow-sm">
           <Compass className="w-8 h-8 text-blue-600 animate-spin-slow" />
         </View>
-        <Text className="text-2xl font-black text-slate-900 tracking-tight font-sans">Orbit AI</Text>
+        <Text className="text-2xl font-black text-slate-900 tracking-tight font-sans">Creator X</Text>
         <Text className="text-slate-500 text-xs mt-0.5 mb-5 font-medium">Create your credentials</Text>
 
         {/* Continue with Google button */}

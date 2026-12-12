@@ -251,7 +251,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       {
         id: "conv-2",
         title: "Introduction setup",
-        lastMessage: "Hello! I am Orbit AI, your South African AI virtual companion.",
+        lastMessage: "Hello! I am Creator X, your South African AI virtual companion.",
         timestamp: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
       }
     ]);
@@ -284,7 +284,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       {
         id: "msg-4",
         conversationId: "conv-2",
-        message: "Hello! I am Orbit AI, your South African AI virtual companion. Set up your email and passcode to begin chatting in real-time.",
+        message: "Hello! I am Creator X, your South African AI virtual companion. Set up your email and passcode to begin chatting in real-time.",
         role: "model",
         timestamp: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
       }
@@ -299,7 +299,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         name: "Standard Orbit Assistant",
         category: "General",
         description: "Friendly South African mobile AI virtual companion.",
-        systemPrompt: "You are the Standard Orbit AI, a professional, smart virtual companion. Answer clearly using beautiful markdown, structure, and simple explanations. Do not use emojis in your responses."
+        systemPrompt: "You are the Standard Creator X, a professional, smart virtual companion. Answer clearly using beautiful markdown, structure, and simple explanations. Do not use emojis in your responses."
       },
       {
         id: "agent-2",
@@ -339,7 +339,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return safeGetStorageJson<AppNotification[]>("orbit_notifications", [
       {
         id: "notif-1",
-        title: "Welcome to Orbit AI",
+        title: "Welcome to Creator X",
         message: "You can now chat in real-time with our specialized AI assistant agents.",
         timestamp: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
         read: false,

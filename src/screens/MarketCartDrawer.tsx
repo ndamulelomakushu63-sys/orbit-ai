@@ -77,7 +77,7 @@ export const MarketCartDrawer: React.FC<MarketCartDrawerProps> = ({
                   Your cart is empty
                 </h4>
                 <p className="text-xs text-slate-500 max-w-xs leading-relaxed">
-                  Discover official Orbit merchandise and verified South African brands on Orbit Market.
+                  Discover official Orbit merchandise and verified South African brands on Creator X Market.
                 </p>
               </div>
               <button

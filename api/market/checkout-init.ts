@@ -213,7 +213,7 @@ export default async function handler(req: any, res: any) {
         brand_id: foundProduct.brand_id,
         seller_id: item.sellerId || null,
         product_name: foundProduct.name,
-        brand_name: foundProduct.brand_name || 'Orbit Collection',
+        brand_name: foundProduct.brand_name || 'Creator X Collection',
         variant_name: variantName,
         quantity: requestedQty,
         unit_price: authoritativeUnitPrice,
@@ -290,20 +290,26 @@ export default async function handler(req: any, res: any) {
     }
 
     // 4. Construct Secure PayFast Parameters
-    const merchantId = process.env.PAYFAST_MERCHANT_ID || "35986313";
-    const merchantKey = process.env.PAYFAST_MERCHANT_KEY || "46f0z5809up2u";
+    const merchantId = process.env.PAYFAST_MERCHANT_ID?.trim();
+    const merchantKey = process.env.PAYFAST_MERCHANT_KEY?.trim();
     const passphrase = process.env.PAYFAST_PASSPHRASE || "";
+
+    if (!merchantId || !merchantKey) {
+      return res.status(503).json({
+        error: "Payment gateway is not configured on the server. Set PAYFAST_MERCHANT_ID and PAYFAST_MERCHANT_KEY."
+      });
+    }
 
     const host = req.headers?.host;
     const protocol = req.headers?.["x-forwarded-proto"] || "https";
-    const origin = process.env.APP_URL || (host ? `${protocol}://${host}` : "https://orbitai.co.za");
+    const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creatorx.app");
 
     const returnUrl = `${origin}?payment_success=true&plan=market-order&order_id=${orderId}&order_number=${orderNumber}`;
     const cancelUrl = `${origin}?payment_cancelled=true&plan=market-order&order_id=${orderId}`;
     const notifyUrl = `${origin}/api/payfast/notify`;
 
-    const nameParts = (customerName || "Orbit Customer").trim().split(" ");
-    const nameFirst = nameParts[0] || "Orbit";
+    const nameParts = (customerName || "Creator Customer").trim().split(" ");
+    const nameFirst = nameParts[0] || "Creator";
     const nameLast = nameParts.slice(1).join(" ") || "Customer";
 
     const pfData: Record<string, string> = {
@@ -318,7 +324,7 @@ export default async function handler(req: any, res: any) {
       cell_number: customerPhone.trim(),
       m_payment_id: orderId,
       amount: total.toFixed(2),
-      item_name: `Orbit Market Order ${orderNumber}`,
+      item_name: `Creator X Market Order ${orderNumber}`,
       item_description: `Order ${orderNumber} with ${verifiedItems.length} item(s)`,
       custom_str1: "market-order",
       custom_str2: orderId,

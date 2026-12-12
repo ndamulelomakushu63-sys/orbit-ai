@@ -23,7 +23,7 @@ export const PaymentSuccessScreen: React.FC = () => {
         <View className="space-y-1">
           <Text className="text-xl font-black text-slate-950 font-sans">Payment Approved!</Text>
           <Text className="text-xs text-slate-400 font-medium leading-relaxed">
-            Congratulations! You have successfully upgraded to the <Text className="text-blue-600 font-bold">Orbit AI Pro</Text> tier.
+            Congratulations! You have successfully upgraded to the <Text className="text-blue-600 font-bold">Creator X Pro</Text> tier.
           </Text>
         </View>
 

@@ -50,17 +50,91 @@ if (!rawKey && typeof process !== 'undefined' && process?.env) {
   rawKey = process.env.VITE_SUPABASE_ANON_KEY;
 }
 
-const supabaseUrl = getValidUrl(rawUrl, DEFAULT_SUPABASE_URL);
-const supabaseAnonKey = getValidKey(rawKey, DEFAULT_SUPABASE_ANON_KEY);
+export const supabaseUrl = getValidUrl(rawUrl, DEFAULT_SUPABASE_URL);
+export const supabaseAnonKey = getValidKey(rawKey, DEFAULT_SUPABASE_ANON_KEY);
 
 if (!supabaseUrl || !supabaseAnonKey) {
   console.warn("Required Supabase environment variables are missing or empty. Using default project credentials.");
 }
 
+let browserReachableCache: { reachable: boolean; checkedAt: number } | null = null;
+let browserReachableInFlight: Promise<boolean> | null = null;
+
+export async function isBrowserSupabaseReachable(): Promise<boolean> {
+  if (typeof window === 'undefined') return true;
+  const now = Date.now();
+  if (browserReachableCache && now - browserReachableCache.checkedAt < 60_000) {
+    return browserReachableCache.reachable;
+  }
+  if (browserReachableInFlight) {
+    return browserReachableInFlight;
+  }
+  browserReachableInFlight = (async () => {
+    try {
+      const res = await fetch('/api/auth/health', { method: 'GET' });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const data = await res.json();
+        const reachable = Boolean(data?.supabaseReachable);
+        browserReachableCache = { reachable, checkedAt: Date.now() };
+        return reachable;
+      }
+    } catch {
+      // Fall back to direct Supabase auth health probe
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        const directRes = await fetch(`${supabaseUrl}/auth/v1/health`, {
+          method: 'GET',
+          headers: { apikey: supabaseAnonKey },
+          signal: controller.signal
+        });
+        const reachable = directRes.status < 500;
+        browserReachableCache = { reachable, checkedAt: Date.now() };
+        return reachable;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      const fallbackReachable = Boolean(supabaseUrl && supabaseAnonKey);
+      browserReachableCache = { reachable: fallbackReachable, checkedAt: Date.now() };
+      return fallbackReachable;
+    }
+  })().finally(() => {
+    browserReachableInFlight = null;
+  });
+  return browserReachableInFlight;
+}
+
+const safeSupabaseFetch: typeof fetch = async (input, init) => {
+  if (typeof window !== 'undefined') {
+    const reachable = await isBrowserSupabaseReachable();
+    if (!reachable) {
+      return new Response(
+        JSON.stringify({
+          error: 'supabase_unreachable',
+          message: 'Supabase project host is currently unreachable.'
+        }),
+        {
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: { 'Content-Type': 'application/json' }
+        }
+      );
+    }
+  }
+  return fetch(input, init);
+};
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
+  },
+  global: {
+    fetch: safeSupabaseFetch
   }
 });
 
@@ -68,7 +142,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 
 // --- 1. PROFILES DB OPERATIONS ---
 export function generateAgentId(): string {
-  const prefixes = ["AGT", "ORB", "GLEN"];
+  const prefixes = ["AGT", "CRX", "GLEN"];
   const prefix = prefixes[Math.floor(Math.random() * prefixes.length)];
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   let suffix = "";
@@ -79,8 +153,8 @@ export function generateAgentId(): string {
 }
 
 export function getReferralLink(referralCode: string): string {
-  const code = (referralCode || '').trim() || 'AGT82KQ';
-  return `https://orbitai.co.za/?ref=${code}`;
+  const code = (referralCode || '').trim() || 'CRX82KQ';
+  return `https://creatorx.app/?ref=${code}`;
 }
 
 export function parseProfileFromDb(item: any): UserProfile {
@@ -1993,12 +2067,12 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
   },
   {
     id: 'opp-job-3',
-    creatorId: 'emp-orbit-logistics',
-    creatorName: 'Orbit Logistics Africa',
-    creatorEmail: 'jobs@orbitlogistics.co.za',
+    creatorId: 'emp-creatorx-logistics',
+    creatorName: 'Creator X Logistics Partner',
+    creatorEmail: 'partners@creatorx.app',
     creatorPhone: '+27 21 880 4320',
     title: 'Client Support & Operations Coordinator',
-    companyOrInstitution: 'Orbit Logistics Africa',
+    companyOrInstitution: 'Creator X Logistics Partner',
     category: 'job',
     opportunityType: 'Full-time',
     workplaceType: 'Remote',
@@ -2043,7 +2117,7 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     isPublicDirectory: true,
     verified: true,
     officialApplicationUrl: 'https://www.dpsa.gov.za/vacancies/',
-    sourceDisclaimer: 'Public vacancy record sourced from DPSA Public Service Vacancy Circular. Applications must be submitted via the official department channel using the new Z83 form. Orbit AI provides preparation, qualification verification, and CV analysis.',
+    sourceDisclaimer: 'Public vacancy record sourced from DPSA Public Service Vacancy Circular. Applications must be submitted via the official department channel using the new Z83 form. Creator X provides preparation, qualification verification, and CV analysis.',
     location: 'Pretoria Central, Gauteng',
     address: 'Batho Pele House, 546 Edmond Street, Arcadia, Pretoria',
     city: 'Pretoria',
@@ -2082,7 +2156,7 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     isPublicDirectory: true,
     verified: true,
     officialApplicationUrl: 'https://sayouth.datafree.co',
-    sourceDisclaimer: 'Presidential Youth Employment Initiative (PYEI) vacancy collected from the official SAYouth datafree employment portal. Applications must be completed on SAYouth. Orbit AI provides free CV tailoring and eligibility readiness.',
+    sourceDisclaimer: 'Presidential Youth Employment Initiative (PYEI) vacancy collected from the official SAYouth datafree employment portal. Applications must be completed on SAYouth. Creator X provides free CV tailoring and eligibility readiness.',
     location: 'Soweto, Johannesburg',
     address: 'Selected Public Primary & Secondary Schools, Soweto',
     city: 'Johannesburg',
@@ -2121,7 +2195,7 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     isPublicDirectory: true,
     verified: true,
     officialApplicationUrl: 'https://transnet.erecruit.co',
-    sourceDisclaimer: 'Official vacancy collected from Transnet e-Recruit careers portal. Applications are submitted directly on the Transnet e-Recruit platform. Orbit AI helps you check requirements and evaluate your CV.',
+    sourceDisclaimer: 'Official vacancy collected from Transnet e-Recruit careers portal. Applications are submitted directly on the Transnet e-Recruit platform. Creator X helps you check requirements and evaluate your CV.',
     location: 'City Deep, Johannesburg',
     address: 'City Deep Container Terminal, Heidelberg Road',
     city: 'Johannesburg',
@@ -2160,7 +2234,7 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     isPublicDirectory: true,
     verified: true,
     officialApplicationUrl: 'https://secapps.eskom.co.za/sites/Recruitment',
-    sourceDisclaimer: 'Official vacancy record from Eskom e-Recruitment portal. Applications are processed through Eskom’s SAP recruitment system. Orbit AI provides resume analysis and requirements matching.',
+    sourceDisclaimer: 'Official vacancy record from Eskom e-Recruitment portal. Applications are processed through Eskom’s SAP recruitment system. Creator X provides resume analysis and requirements matching.',
     location: 'Brackenfell, Cape Town',
     address: 'Eskom Brackenfell Complex, Eskom Road',
     city: 'Cape Town',
@@ -2412,9 +2486,9 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     deadline: '31 October 2026',
     officialApplicationUrl: 'https://applyonline.uct.ac.za',
     applicationInstructions: 'Submit your formal application through the official UCT Online Applications portal. Upload certified copies of your SA ID/Passport and latest Grade 11 final or Grade 12 trial results. Application fee is R100 for South African applicants (automatic fee waiver available for low-income households).',
-    sourceDisclaimer: 'Public admissions directory record compiled from the official University of Cape Town prospectus and Department of Higher Education & Training (DHET). Orbit AI is an independent admissions assistance tool and is not partnered with, affiliated with, or endorsed by University of Cape Town.',
+    sourceDisclaimer: 'Public admissions directory record compiled from the official University of Cape Town prospectus and Department of Higher Education & Training (DHET). Creator X is an independent admissions assistance tool and is not partnered with, affiliated with, or endorsed by University of Cape Town.',
     posterImage: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=800&auto=format&fit=crop&q=80',
-    description: 'Ranked #1 in Africa. Comprehensive curriculum in algorithms, artificial intelligence, software engineering, systems architecture, and discrete mathematics. Orbit AI can assist you in preparing your personal statement, calculating your exact APS score, and compiling all required application documents.',
+    description: 'Ranked #1 in Africa. Comprehensive curriculum in algorithms, artificial intelligence, software engineering, systems architecture, and discrete mathematics. Creator X can assist you in preparing your personal statement, calculating your exact APS score, and compiling all required application documents.',
     requirements: [
       'National Senior Certificate (NSC) with Bachelor Degree endorsement',
       'Mathematics Level 6 (70%+) minimum',
@@ -2454,9 +2528,9 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     deadline: '30 September 2026',
     officialApplicationUrl: 'https://www.wits.ac.za/applications/',
     applicationInstructions: 'Apply via the Wits Student Admissions Portal. Enter biographical details and upload clear PDF copies of your identity document and Grade 11/12 report. Non-refundable R100 application fee applies.',
-    sourceDisclaimer: 'Public admissions directory record compiled from the official University of the Witwatersrand prospectus. Orbit AI is an independent platform and is not partnered with, affiliated with, or endorsed by University of the Witwatersrand.',
+    sourceDisclaimer: 'Public admissions directory record compiled from the official University of the Witwatersrand prospectus. Creator X is an independent platform and is not partnered with, affiliated with, or endorsed by University of the Witwatersrand.',
     posterImage: 'https://images.unsplash.com/photo-1562774053-701939374585?w=800&auto=format&fit=crop&q=80',
-    description: 'Internationally recognized engineering qualification accredited by ECSA. Specializations in telecommunications, embedded computing, smart grids, and robotics. Orbit AI can help you draft your letter of intent and verify your entry criteria.',
+    description: 'Internationally recognized engineering qualification accredited by ECSA. Specializations in telecommunications, embedded computing, smart grids, and robotics. Creator X can help you draft your letter of intent and verify your entry criteria.',
     requirements: [
       'NSC Bachelor Pass with Pure Mathematics Level 6 (70%+)',
       'Physical Science Level 6 (70%+)',
@@ -2495,8 +2569,8 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     deadline: '30 September 2026',
     officialApplicationUrl: 'https://www.up.ac.za/online-application',
     applicationInstructions: 'Apply through the UP Student Service Portal. Upload certified copy of ID and official Grade 11/12 results. Initial application processing fee is R300.',
-    sourceDisclaimer: 'Public admissions directory record compiled from the official University of Pretoria curriculum guide. Orbit AI is not partnered with, affiliated with, or endorsed by University of Pretoria.',
-    description: 'Premier SAICA-accredited program with high pass rates in the Initial Test of Competence (ITC). Prepares graduates for careers as Chartered Accountants [CA(SA)]. Orbit AI provides application motivation guidance and subject score evaluation.',
+    sourceDisclaimer: 'Public admissions directory record compiled from the official University of Pretoria curriculum guide. Creator X is not partnered with, affiliated with, or endorsed by University of Pretoria.',
+    description: 'Premier SAICA-accredited program with high pass rates in the Initial Test of Competence (ITC). Prepares graduates for careers as Chartered Accountants [CA(SA)]. Creator X provides application motivation guidance and subject score evaluation.',
     requirements: [
       'NSC with Bachelor pass',
       'Mathematics Level 5 (60%+)',
@@ -2535,7 +2609,7 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     deadline: '31 October 2026',
     officialApplicationUrl: 'https://www.uj.ac.za/admission-aid/undergraduate/',
     applicationInstructions: 'UJ online application is completely FREE for all South African citizens via the official UJ online application portal. No paper applications are accepted. Submit certified ID copy and matric results.',
-    sourceDisclaimer: 'Public admissions directory record from official DHET and UJ admissions guidelines. Orbit AI is an independent assistant and is not partnered with or endorsed by University of Johannesburg.',
+    sourceDisclaimer: 'Public admissions directory record from official DHET and UJ admissions guidelines. Creator X is an independent assistant and is not partnered with or endorsed by University of Johannesburg.',
     posterImage: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=800&auto=format&fit=crop&q=80',
     description: 'Dynamic science degree covering cloud architecture, software engineering, systems administration, and data structures. UJ offers modern computing laboratories and strong ties with Silicon Valley and local industry leaders.',
     requirements: [
@@ -2576,7 +2650,7 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     deadline: '31 July 2026',
     officialApplicationUrl: 'https://www.maties.com',
     applicationInstructions: 'Apply online via the Maties Applicant Portal. Early closing date applies for selection courses. Application fee: R100.',
-    sourceDisclaimer: 'Public admissions directory record from official Stellenbosch University prospectus. Orbit AI is not partnered with or endorsed by Stellenbosch University.',
+    sourceDisclaimer: 'Public admissions directory record from official Stellenbosch University prospectus. Creator X is not partnered with or endorsed by Stellenbosch University.',
     description: 'Cutting-edge multi-faculty program combining machine learning, computational statistics, high-performance computing, and business intelligence.',
     requirements: [
       'National Senior Certificate with Bachelor endorsement',
@@ -2616,7 +2690,7 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     deadline: '30 November 2026',
     officialApplicationUrl: 'https://www.tsc.edu.za',
     applicationInstructions: 'Apply online via the TSC Coltech portal or visit any campus registration hub. Required documents: Certified ID copy, latest school report (Grade 9 or Matric), and proof of residence. Free application.',
-    sourceDisclaimer: 'Public TVET college directory record compiled from Department of Higher Education & Training (DHET). Orbit AI is an independent portal and is not partnered with or endorsed by Tshwane South TVET College.',
+    sourceDisclaimer: 'Public TVET college directory record compiled from Department of Higher Education & Training (DHET). Creator X is an independent portal and is not partnered with or endorsed by Tshwane South TVET College.',
     posterImage: 'https://images.unsplash.com/photo-1581092918056-0c4c3acd3789?w=800&auto=format&fit=crop&q=80',
     description: 'Vocational national curriculum focused on practical networking, software installation, hardware repair, and workplace readiness. Direct pathway into IT technician and systems support roles.',
     requirements: [
@@ -2657,7 +2731,7 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     deadline: '15 December 2026',
     officialApplicationUrl: 'https://cjc.edu.za',
     applicationInstructions: 'Apply online via CJC student portal or on-campus walk-in registration. Submit certified Grade 12 certificate, ID copy, and proof of residence. Eligible for full NSFAS tuition and living allowance bursary.',
-    sourceDisclaimer: 'Public TVET college directory record from Department of Higher Education & Training (DHET). Orbit AI is not partnered with or endorsed by Central Johannesburg TVET College.',
+    sourceDisclaimer: 'Public TVET college directory record from Department of Higher Education & Training (DHET). Creator X is not partnered with or endorsed by Central Johannesburg TVET College.',
     description: 'Technical vocational program leading to the National N Diploma in Electrical Engineering. Covers power systems, electronics, industrial instruments, and electrotechnics.',
     requirements: [
       'National Senior Certificate / Matric with Mathematics and Physical Science (40%+)',
@@ -2696,7 +2770,7 @@ export const DEFAULT_OPPORTUNITIES: Opportunity[] = [
     deadline: '31 October 2026',
     officialApplicationUrl: 'https://www.falsebaycollege.co.za',
     applicationInstructions: 'Complete the online career placement evaluation on the False Bay College portal, then choose your program campus. Full bursary support through NSFAS.',
-    sourceDisclaimer: 'Public TVET college directory record from DHET. Orbit AI is not partnered with or endorsed by False Bay TVET College.',
+    sourceDisclaimer: 'Public TVET college directory record from DHET. Creator X is not partnered with or endorsed by False Bay TVET College.',
     posterImage: 'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80',
     description: 'Award-winning TVET college program equipping students with solar PV installation, electrical compliance, safety protocols, and commercial wiring certification.',
     requirements: [

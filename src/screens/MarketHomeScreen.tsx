@@ -68,7 +68,7 @@ export const MarketHomeScreen: React.FC<MarketHomeScreenProps> = ({
 
   return (
     <div className="h-full overflow-y-auto overflow-x-hidden bg-white text-slate-900 flex flex-col font-sans selection:bg-blue-50 selection:text-blue-900">
-      {/* Top Navigation Bar - Orbit AI Native Styling */}
+      {/* Top Navigation Bar - Creator X Native Styling */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-100">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-[54px] sm:h-16 flex items-center justify-between">
           
@@ -78,7 +78,7 @@ export const MarketHomeScreen: React.FC<MarketHomeScreenProps> = ({
               <button
                 onClick={onBackToChat}
                 className="p-1.5 -ml-1 sm:ml-0 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors flex items-center gap-1 cursor-pointer shrink-0"
-                title="Back to Orbit AI Chat"
+                title="Back to Creator X Chat"
               >
                 <ArrowLeft className="w-4 h-4 text-slate-600" />
                 <span className="hidden md:inline text-xs font-semibold text-slate-600">Chat</span>
@@ -86,7 +86,7 @@ export const MarketHomeScreen: React.FC<MarketHomeScreenProps> = ({
             )}
             <div className="flex items-center space-x-1.5 sm:space-x-2 truncate">
               <span className="font-extrabold text-base sm:text-lg tracking-tight text-slate-950 font-sans">
-                Orbit Market
+                Creator X Market
               </span>
             </div>
           </div>
@@ -208,7 +208,7 @@ export const MarketHomeScreen: React.FC<MarketHomeScreenProps> = ({
             <div className="flex items-center gap-2.5 text-slate-700">
               <Store className="w-4 h-4 text-blue-600 shrink-0" />
               <span className="font-medium text-slate-600">
-                Local brands will appear here dynamically as they register on Orbit Market.
+                Local brands will appear here dynamically as they register on Creator X Market.
               </span>
             </div>
             <button
@@ -324,7 +324,7 @@ export const MarketHomeScreen: React.FC<MarketHomeScreenProps> = ({
           </div>
         )}
 
-        {/* Orbit Market Guarantee Footer */}
+        {/* Creator X Market Guarantee Footer */}
         <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-3 text-slate-700 text-left">
             <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center border border-slate-200 text-blue-600 shrink-0 shadow-2xs">
@@ -339,7 +339,7 @@ export const MarketHomeScreen: React.FC<MarketHomeScreenProps> = ({
             onClick={onNavigateToSeller}
             className="text-xs font-bold text-blue-600 hover:text-blue-800 underline whitespace-nowrap cursor-pointer shrink-0"
           >
-            Sell on Orbit Market →
+            Sell on Creator X Market →
           </button>
         </div>
       </main>

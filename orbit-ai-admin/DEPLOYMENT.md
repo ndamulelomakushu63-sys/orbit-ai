@@ -1,6 +1,6 @@
-# Orbit AI Admin - Standalone Deployment Guide
+# Creator X Admin - Standalone Deployment Guide
 
-This documentation specifies the deployment steps, required environment variables, and Supabase SQL schema migrations needed to host the **Orbit AI Admin** portal as a completely separate Vercel application.
+This documentation specifies the deployment steps, required environment variables, and Supabase SQL schema migrations needed to host the **Creator X Admin** portal as a completely separate Vercel application.
 
 ---
 
@@ -81,4 +81,4 @@ Follow these steps to deploy your standalone Admin Web App:
 
 4. **Trigger Build & Validate**:
    - Click **Deploy** to compile the standalone static site.
-   - Verify that your routing rules and public routes serve the application correctly under your custom corporate domain (e.g., `admin.orbitai.co.za`).
+   - Verify that your routing rules and public routes serve the application correctly under your custom corporate domain (e.g., `https://creatorx.app/admin`).

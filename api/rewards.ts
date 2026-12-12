@@ -11,13 +11,13 @@ function getValidUrl(url: any, fallback: string): string {
 }
 
 const supabaseUrl = getValidUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL, "https://ptpnvrgzdnawvvxrkkid.supabase.co");
-const supabaseAnonKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.dummy";
-const supabase = createClient(supabaseUrl, supabaseAnonKey);
+const supabaseAnonKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
+const supabase = supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
 
 const QUIZ_QUESTION_BANK = [
   {
     id: "q-prompt-ptcfc",
-    question: "According to Orbit's PTCFC prompt framework, what does the 'C' stand for?",
+    question: "According to Creator X's PTCFC creative prompt framework, what does the 'C' stand for?",
     options: ["Currency", "Context", "Complexity", "Compilation"],
     correctIndex: 1,
     explanation: "PTCFC stands for Persona, Task, Context, Format, and Constraints."
@@ -71,17 +71,32 @@ export default async function handler(req: any, res: any) {
   const mode = (req.query.mode as string) || '';
   const isRedeem = mode === 'redeem' || url.includes('redeem');
 
-  // DISPATCH: Orbit Pro Credit Redemption
+  // DISPATCH: Creator X Pro Credit Redemption
   if (isRedeem) {
     if (req.method !== 'POST') {
       res.setHeader("Allow", ["POST"]);
       return res.status(405).json({ error: "Method not allowed" });
     }
+    if (!supabase) {
+      return res.status(503).json({ error: "Rewards database service is not configured." });
+    }
+
+    const authHeader = typeof req.headers?.authorization === "string" ? req.headers.authorization : "";
+    const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!bearerToken) {
+      return res.status(401).json({ error: "Authentication required to redeem credits." });
+    }
+    const { data: authData, error: authErr } = await supabase.auth.getUser(bearerToken).catch(() => ({ data: { user: null }, error: true }));
+    const authenticatedUid = !authErr && authData?.user?.id ? authData.user.id : null;
+    if (!authenticatedUid) {
+      return res.status(401).json({ error: "Invalid or expired user session." });
+    }
 
     const { userId } = req.body || {};
-    if (!userId) {
-      return res.status(400).json({ error: "User ID is required." });
+    if (userId && userId !== authenticatedUid) {
+      return res.status(403).json({ error: "Forbidden: cannot redeem credits for another user." });
     }
+    const targetUserId = authenticatedUid;
 
     const PRO_REDEMPTION_COST = 100;
 
@@ -89,13 +104,13 @@ export default async function handler(req: any, res: any) {
       const { data: balanceRecord } = await supabase
         .from('reward_balances')
         .select('*')
-        .eq('user_id', userId)
+        .eq('user_id', targetUserId)
         .single();
 
       const currentCredits = Number(balanceRecord?.total_earnings || 0);
       if (currentCredits < PRO_REDEMPTION_COST) {
         return res.status(400).json({
-          error: `Insufficient Orbit Credits. You have ${currentCredits} credits, but ${PRO_REDEMPTION_COST} credits are required to redeem 1 Month of Orbit Pro.`
+          error: `Insufficient Creator X Credits. You have ${currentCredits} credits, but ${PRO_REDEMPTION_COST} credits are required to redeem 1 Month of Creator X Pro.`
         });
       }
 
@@ -106,7 +121,7 @@ export default async function handler(req: any, res: any) {
       await supabase
         .from('reward_balances')
         .update({ total_earnings: nextCredits, updated_at: new Date().toISOString() })
-        .eq('user_id', userId);
+        .eq('user_id', targetUserId);
 
       await supabase
         .from('profiles')
@@ -116,11 +131,11 @@ export default async function handler(req: any, res: any) {
           subscription_end: expiryDate.toISOString(),
           updated_at: new Date().toISOString()
         })
-        .eq('id', userId);
+        .eq('id', targetUserId);
 
       return res.json({
         success: true,
-        message: "Successfully redeemed 100 Orbit Credits for 1 Month of Orbit Pro!",
+        message: "Successfully redeemed 100 Creator X Credits for 1 Month of Creator X Pro!",
         remainingCredits: nextCredits,
         plan: "pro",
         subscriptionEnd: expiryDate.toISOString()
@@ -130,7 +145,7 @@ export default async function handler(req: any, res: any) {
     }
   }
 
-  // DISPATCH: Orbit Rewards Quiz System
+  // DISPATCH: Creator X Rewards Quiz System
   if (req.method === 'GET') {
     const userId = (req.query.userId as string) || (req.headers['x-user-id'] as string);
     if (!userId) {
@@ -194,7 +209,7 @@ export default async function handler(req: any, res: any) {
       newBalance: 20,
       breakdown,
       message: passed
-        ? `Congratulations! You scored ${scorePercentage}% and earned 20 Orbit Credits.`
+        ? `Congratulations! You scored ${scorePercentage}% and earned 20 Creator X Credits.`
         : `You scored ${scorePercentage}%. 80% is required to earn credits. Review the explanations and try again!`
     });
   }

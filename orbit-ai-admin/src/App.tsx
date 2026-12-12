@@ -1,13 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Shield, Sliders, Users, DollarSign, TrendingUp, Activity, Bell, Settings, 
-  LogIn, LogOut, ChevronRight, RefreshCw, AlertCircle, FileText, CheckCircle, 
-  XCircle, Trash2, Edit, Plus, Search, HelpCircle, Mail, MapPin, Calendar, 
-  Check, Play, UserPlus, ArrowUpRight, ArrowDownRight, BadgeAlert, AlertTriangle, MessageSquare, ExternalLink
+  Shield, Sliders, Users, DollarSign, TrendingUp, Settings, 
+  LogIn, LogOut, ChevronRight, RefreshCw, AlertCircle, CheckCircle, 
+  Trash2, Edit, Search, HelpCircle, Mail, 
+  Check, UserPlus, MessageSquare
 } from 'lucide-react';
-import { dbFetchRegistrations } from './services/supabase';
+import { supabase } from './services/supabase';
 
-// Real or realistic default presets
 interface UserRecord {
   id: string;
   name: string;
@@ -45,70 +44,96 @@ interface ActivityLog {
   timestamp: string;
 }
 
-const INITIAL_USERS: UserRecord[] = [
-  { id: "usr-1", name: "Takalani Nemudzivhadi", email: "takalani@nemudz.co.za", plan: "Pro Monthly", status: "Active", joinDate: "2026-05-12" },
-  { id: "usr-2", name: "Lerato Mokoena", email: "lerato@kasicoffee.com", plan: "Pro Yearly", status: "Active", joinDate: "2026-04-18" },
-  { id: "usr-3", name: "Mulalo Ramabulana", email: "hub@vendatech.io", plan: "Pro Monthly", status: "Active", joinDate: "2026-06-01" },
-  { id: "usr-4", name: "Anesu Moyo", email: "anesu@orbitai.co.za", plan: "Free", status: "Active", joinDate: "2026-06-20" },
-  { id: "usr-5", name: "Thabo Ndlovu", email: "thabo@orbitai.co.za", plan: "Free", status: "Active", joinDate: "2026-06-22" },
-  { id: "usr-6", name: "Sipho Khumalo", email: "sipho.k@gmail.com", plan: "Pro Monthly", status: "Active", joinDate: "2026-06-25" },
-  { id: "usr-7", name: "Nomvula Gumede", email: "nomvula.g@outlook.com", plan: "Free", status: "Suspended", joinDate: "2026-03-10" }
-];
-
-const INITIAL_PAYMENTS: PaymentRecord[] = [
-  { id: "tx-201", user: "Takalani Nemudzivhadi", amount: 199.00, plan: "Pro Monthly", date: "2026-06-29", status: "Successful", method: "Credit Card" },
-  { id: "tx-202", user: "Lerato Mokoena", amount: 1990.00, plan: "Pro Yearly", date: "2026-06-28", status: "Successful", method: "EFT Payout" },
-  { id: "tx-203", user: "Mulalo Ramabulana", amount: 199.00, plan: "Pro Monthly", date: "2026-06-25", status: "Successful", method: "Credit Card" },
-  { id: "tx-204", user: "Sipho Khumalo", amount: 199.00, plan: "Pro Monthly", date: "2026-06-25", status: "Pending Approval", method: "Bank EFT Transfer" },
-  { id: "tx-205", user: "Ndamulelo Glen", amount: 450.00, plan: "Custom Agency", date: "2026-06-24", status: "Pending Approval", method: "Bank EFT Transfer" }
-];
-
-const INITIAL_TICKETS: SupportTicket[] = [
-  { id: "tkt-101", user: "Takalani Nemudzivhadi", email: "takalani@nemudz.co.za", subject: "API Integration Inquiry", message: "How do we connect the custom Venda story feed to our external website widget?", status: "Open", date: "2026-06-29" },
-  { id: "tkt-102", user: "Lerato Mokoena", email: "lerato@kasicoffee.com", subject: "Billing Query", message: "My premium billing invoice isn't reflecting the VAT component properly for corporate filing.", status: "Open", date: "2026-06-28" },
-  { id: "tkt-103", user: "Sipho Khumalo", email: "sipho.k@gmail.com", subject: "GPS Pin Update", message: "I submitted the wrong coordinate for Kasi Coffee Soweto branch. Can we change it?", status: "Resolved", date: "2026-06-24" }
-];
-
-const INITIAL_LOGS: ActivityLog[] = [
-  { id: "log-1", action: "User Created", details: "Added new staff account Thabo Ndlovu", admin_user: "Ndamulelo Glen", timestamp: "2026-06-30T10:14:00.000Z" },
-  { id: "log-2", action: "EFT Approved", details: "EFT Bank Clearance completed for Lerato Mokoena", admin_user: "Ndamulelo Glen", timestamp: "2026-06-30T11:22:00.000Z" }
-];
-
 export default function App() {
-  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
-    return localStorage.getItem("orbit_admin_logged_in") === "true";
-  });
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(false);
+  const [isVerifyingSession, setIsVerifyingSession] = useState<boolean>(true);
   const [adminUser, setAdminUser] = useState<string>(() => {
-    return localStorage.getItem("orbit_admin_user_name") || "Ndamulelo Makushu Glen";
+    return localStorage.getItem("creatorx_admin_user_name") || "Executive Administrator";
   });
   const [passcode, setPasscode] = useState<string>("");
   const [loginEmail, setLoginEmail] = useState<string>("");
   const [loginError, setLoginError] = useState<string>("");
+  const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  useEffect(() => {
+    // Purge legacy Orbit AI admin storage keys
+    try {
+      localStorage.removeItem("orbit_admin_logged_in");
+      localStorage.removeItem("orbit_admin_user_name");
+      localStorage.removeItem("orbit_admin_users");
+      localStorage.removeItem("orbit_admin_payments");
+      localStorage.removeItem("orbit_admin_tickets");
+      localStorage.removeItem("orbit_admin_logs");
+    } catch {}
+
+    let active = true;
+    fetch('/api/admin/verify', { method: 'GET', credentials: 'same-origin' })
+      .then(async (res) => {
+        if (!active) return;
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.authenticated) {
+            setIsAdminLoggedIn(true);
+            if (data.user) {
+              setAdminUser(data.user);
+              localStorage.setItem("creatorx_admin_user_name", data.user);
+            }
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsVerifyingSession(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const superAdminEmail = "ndamulelo@orbitai.co.za";
-    const acceptedPasscode = "7733"; // Secure admin authorization passcode
-
-    if (
-      (loginEmail.toLowerCase() === superAdminEmail || loginEmail.toLowerCase() === "admin@orbitai.co.za" || loginEmail.includes("@orbitai.co.za")) && 
-      passcode === acceptedPasscode
-    ) {
-      setIsAdminLoggedIn(true);
-      setAdminUser("Ndamulelo Makushu Glen");
-      localStorage.setItem("orbit_admin_logged_in", "true");
-      localStorage.setItem("orbit_admin_user_name", "Ndamulelo Makushu Glen");
-      setLoginError("");
-    } else {
-      setLoginError("Access Denied. Invalid Administrator credentials or passcode.");
+    setLoginError("");
+    setIsLoggingIn(true);
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: loginEmail.trim(),
+          passcode: passcode.trim()
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        const displayName = data.user || "Executive Administrator";
+        setIsAdminLoggedIn(true);
+        setAdminUser(displayName);
+        localStorage.setItem("creatorx_admin_user_name", displayName);
+        setPasscode("");
+      } else {
+        setLoginError(data?.error || "Access Denied. Invalid Administrator credentials or passcode.");
+      }
+    } catch {
+      setLoginError("Unable to reach authentication server. Please try again.");
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
   const handleLogout = () => {
     setIsAdminLoggedIn(false);
-    localStorage.removeItem("orbit_admin_logged_in");
-    localStorage.removeItem("orbit_admin_user_name");
+    localStorage.removeItem("creatorx_admin_user_name");
+    fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
   };
+
+  if (isVerifyingSession) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-xs font-mono">
+        Verifying Creator X administrator session...
+      </div>
+    );
+  }
 
   if (!isAdminLoggedIn) {
     return (
@@ -122,20 +147,20 @@ export default function App() {
               <Shield className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h1 className="text-2xl font-black tracking-tight text-white font-display">Orbit AI Admin</h1>
-              <p className="text-xs text-slate-400 mt-1">Authorized Professional Workstation Panel</p>
+              <h1 className="text-2xl font-black tracking-tight text-white font-display">Creator X Admin</h1>
+              <p className="text-xs text-slate-400 mt-1">Authorized Operations Console</p>
             </div>
           </div>
 
           <form onSubmit={handleLogin} className="space-y-5 text-left">
             <div className="space-y-1.5">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block font-sans">Corporate Email</label>
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block font-sans">Administrator Email</label>
               <div className="flex items-center gap-2 px-3.5 py-3 bg-slate-950/70 border border-slate-800 rounded-xl focus-within:border-blue-500 transition-all">
                 <Mail className="w-4 h-4 text-slate-500" />
                 <input 
                   type="email" 
                   required
-                  placeholder="admin@orbitai.co.za" 
+                  placeholder="ndamulelomakushu63@gmail.com" 
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
                   className="bg-transparent text-xs text-slate-200 outline-none w-full border-none p-0 focus:ring-0"
@@ -150,14 +175,11 @@ export default function App() {
                 <input 
                   type="password" 
                   required
-                  placeholder="Enter token" 
+                  placeholder="Enter admin passcode" 
                   value={passcode}
                   onChange={(e) => setPasscode(e.target.value)}
                   className="bg-transparent text-xs text-slate-200 outline-none w-full border-none p-0 focus:ring-0"
                 />
-              </div>
-              <div className="text-[10px] text-slate-500 font-sans mt-1">
-                Demo Credentials: <span className="text-blue-400">admin@orbitai.co.za</span> & passcode <span className="text-blue-400">7733</span>
               </div>
             </div>
 
@@ -170,17 +192,18 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full py-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs shadow-lg active:scale-98 transition duration-150 cursor-pointer flex items-center justify-center gap-2"
+              disabled={isLoggingIn}
+              className="w-full py-3.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl font-bold text-xs shadow-lg active:scale-98 transition duration-150 cursor-pointer flex items-center justify-center gap-2"
             >
               <Shield className="w-4 h-4" />
-              <span>Verify and Login</span>
+              <span>{isLoggingIn ? 'Verifying...' : 'Verify and Login'}</span>
             </button>
           </form>
         </div>
 
         <div className="mt-8 text-center text-slate-500 text-[11px] max-w-xs leading-normal">
           <p className="font-bold">SYSTEM WARNING</p>
-          <p className="mt-0.5">This terminal connects directly to the system database. Unauthorized access is strictly prohibited and logged.</p>
+          <p className="mt-0.5">This terminal connects directly to the Creator X production database. Unauthorized access is strictly prohibited and logged.</p>
         </div>
       </div>
     );
@@ -198,44 +221,52 @@ interface AdminPanelLayoutProps {
 
 function AdminPanelLayout({ adminUser, handleLogout }: AdminPanelLayoutProps) {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'payments' | 'analytics' | 'settings' | 'support'>('dashboard');
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   
-  // App-wide collections
   const [users, setUsers] = useState<UserRecord[]>(() => {
-    const local = localStorage.getItem("orbit_admin_users");
-    return local ? JSON.parse(local) : INITIAL_USERS;
+    try {
+      const local = localStorage.getItem("creatorx_admin_users");
+      return local ? JSON.parse(local) : [];
+    } catch { return []; }
   });
 
   const [payments, setPayments] = useState<PaymentRecord[]>(() => {
-    const local = localStorage.getItem("orbit_admin_payments");
-    return local ? JSON.parse(local) : INITIAL_PAYMENTS;
+    try {
+      const local = localStorage.getItem("creatorx_admin_payments");
+      return local ? JSON.parse(local) : [];
+    } catch { return []; }
   });
 
   const [tickets, setTickets] = useState<SupportTicket[]>(() => {
-    const local = localStorage.getItem("orbit_admin_tickets");
-    return local ? JSON.parse(local) : INITIAL_TICKETS;
+    try {
+      const local = localStorage.getItem("creatorx_admin_tickets");
+      return local ? JSON.parse(local) : [];
+    } catch { return []; }
   });
 
   const [logs, setLogs] = useState<ActivityLog[]>(() => {
-    const local = localStorage.getItem("orbit_admin_logs");
-    return local ? JSON.parse(local) : INITIAL_LOGS;
+    try {
+      const local = localStorage.getItem("creatorx_admin_logs");
+      return local ? JSON.parse(local) : [];
+    } catch { return []; }
   });
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   useEffect(() => {
-    localStorage.setItem("orbit_admin_users", JSON.stringify(users));
+    localStorage.setItem("creatorx_admin_users", JSON.stringify(users));
   }, [users]);
 
   useEffect(() => {
-    localStorage.setItem("orbit_admin_payments", JSON.stringify(payments));
+    localStorage.setItem("creatorx_admin_payments", JSON.stringify(payments));
   }, [payments]);
 
   useEffect(() => {
-    localStorage.setItem("orbit_admin_tickets", JSON.stringify(tickets));
+    localStorage.setItem("creatorx_admin_tickets", JSON.stringify(tickets));
   }, [tickets]);
 
   useEffect(() => {
-    localStorage.setItem("orbit_admin_logs", JSON.stringify(logs));
+    localStorage.setItem("creatorx_admin_logs", JSON.stringify(logs));
   }, [logs]);
 
   const addLog = (action: string, details: string) => {
@@ -252,15 +283,60 @@ function AdminPanelLayout({ adminUser, handleLogout }: AdminPanelLayoutProps) {
   const handleSyncData = async () => {
     setIsLoading(true);
     try {
-      // Simulate real-time database sync with Supabase and backend pipelines
-      await new Promise(resolve => setTimeout(resolve, 800));
-      addLog("Database Sync", "Triggered real-time cloud data pipeline synchronization");
+      const [profilesRes, subsRes, ticketsRes] = await Promise.all([
+        supabase.from('profiles').select('id, name, email, plan, created_at').order('created_at', { ascending: false }).limit(200),
+        supabase.from('subscriptions').select('id, user_id, plan, amount, status, created_at').order('created_at', { ascending: false }).limit(200),
+        supabase.from('support_tickets').select('id, user_id, subject, message, status, timestamp').order('timestamp', { ascending: false }).limit(200)
+      ]);
+
+      if (!profilesRes.error && Array.isArray(profilesRes.data)) {
+        setUsers(profilesRes.data.map((row: any) => ({
+          id: String(row.id),
+          name: String(row.name || 'Creator X Member'),
+          email: String(row.email || ''),
+          plan: row.plan === 'pro_yearly' ? 'Pro Yearly' : row.plan === 'pro_monthly' ? 'Pro Monthly' : 'Free',
+          status: 'Active',
+          joinDate: row.created_at ? String(row.created_at).slice(0, 10) : new Date().toISOString().slice(0, 10)
+        })));
+      }
+
+      if (!subsRes.error && Array.isArray(subsRes.data)) {
+        setPayments(subsRes.data.map((row: any) => ({
+          id: String(row.id),
+          user: String(row.user_id || 'Creator'),
+          amount: Number(row.amount || 0),
+          plan: String(row.plan || 'Pro'),
+          date: row.created_at ? String(row.created_at).slice(0, 10) : new Date().toISOString().slice(0, 10),
+          status: row.status === 'active' || row.status === 'paid' ? 'Successful' : row.status === 'pending' ? 'Pending Approval' : 'Failed',
+          method: 'PayFast / EFT'
+        })));
+      }
+
+      if (!ticketsRes.error && Array.isArray(ticketsRes.data)) {
+        setTickets(ticketsRes.data.map((row: any) => ({
+          id: String(row.id),
+          user: String(row.user_id || 'Creator X User'),
+          email: '',
+          subject: String(row.subject || 'Support Inquiry'),
+          message: String(row.message || ''),
+          status: row.status === 'Resolved' ? 'Resolved' : 'Open',
+          date: row.timestamp ? String(row.timestamp).slice(0, 10) : new Date().toISOString().slice(0, 10)
+        })));
+      }
+
+      addLog("Database Sync", "Synchronized profiles, subscriptions, and support tickets from Supabase");
+      setStatusNotice("Synchronized live records from Supabase.");
     } catch (e) {
       console.error(e);
+      setStatusNotice("Could not sync all tables from Supabase. Check RLS policies or network connection.");
     } finally {
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    handleSyncData();
+  }, []);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex font-sans overflow-x-hidden">
@@ -273,7 +349,7 @@ function AdminPanelLayout({ adminUser, handleLogout }: AdminPanelLayoutProps) {
               <Shield className="w-4 h-4 text-white" />
             </div>
             <div>
-              <h2 className="text-sm font-black text-white font-display tracking-wide uppercase">Orbit HQ</h2>
+              <h2 className="text-sm font-black text-white font-display tracking-wide uppercase">Creator X HQ</h2>
               <p className="text-[9px] text-slate-500 font-mono tracking-wider">Control Panel</p>
             </div>
           </div>
@@ -283,7 +359,7 @@ function AdminPanelLayout({ adminUser, handleLogout }: AdminPanelLayoutProps) {
         <div className="px-5 py-3.5 border-b border-slate-800/50 bg-slate-950/20 text-left">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-full bg-blue-950 flex items-center justify-center text-xs font-black text-blue-400 border border-blue-800/80 font-mono">
-              NM
+              CX
             </div>
             <div className="overflow-hidden">
               <p className="text-xs font-bold text-white truncate font-sans">{adminUser}</p>
@@ -423,7 +499,13 @@ function AdminPanelLayout({ adminUser, handleLogout }: AdminPanelLayoutProps) {
         </header>
 
         {/* WORKSPACE AREA */}
-        <main className="flex-1 overflow-y-auto p-8">
+        <main className="flex-1 overflow-y-auto p-8 space-y-6">
+          {statusNotice && (
+            <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-blue-950/50 border border-blue-800/50 text-xs text-blue-200">
+              <span>{statusNotice}</span>
+              <button onClick={() => setStatusNotice(null)} className="text-blue-400 hover:text-white font-bold cursor-pointer">Dismiss</button>
+            </div>
+          )}
           {activeTab === 'dashboard' && (
             <DashboardView 
               users={users} 
@@ -489,7 +571,7 @@ interface ViewProps {
   setActiveTab: (tab: any) => void;
 }
 
-function DashboardView({ users, payments, tickets, logs, setActiveTab }: ViewProps) {
+function DashboardView({ users, payments, setActiveTab }: ViewProps) {
   const activeUsersCount = users.filter(u => u.status === 'Active').length;
   const activeProCount = users.filter(u => u.plan !== 'Free' && u.status === 'Active').length;
   
@@ -737,11 +819,16 @@ function UsersView({ users, setUsers, addLog }: UsersViewProps) {
     setShowAddForm(false);
   };
 
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+
   const deleteUser = (id: string, name: string) => {
-    if (window.confirm(`Are you sure you want to delete profile: ${name}?`)) {
-      setUsers(prev => prev.filter(u => u.id !== id));
-      addLog("User Deleted", `Terminated account file for ${name}`);
+    if (confirmDeleteUserId !== id) {
+      setConfirmDeleteUserId(id);
+      return;
     }
+    setUsers(prev => prev.filter(u => u.id !== id));
+    addLog("User Deleted", `Terminated account file for ${name}`);
+    setConfirmDeleteUserId(null);
   };
 
   const filteredUsers = users.filter(u => {
@@ -776,7 +863,7 @@ function UsersView({ users, setUsers, addLog }: UsersViewProps) {
               <input 
                 type="text" 
                 required 
-                placeholder="Takalani Glen" 
+                placeholder="Creator full name" 
                 value={newName}
                 onChange={e => setNewName(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 outline-none focus:border-blue-500"
@@ -787,7 +874,7 @@ function UsersView({ users, setUsers, addLog }: UsersViewProps) {
               <input 
                 type="email" 
                 required 
-                placeholder="takalani@orbitai.co.za" 
+                placeholder="creator@creatorx.app" 
                 value={newEmail}
                 onChange={e => setNewEmail(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 outline-none focus:border-blue-500"
@@ -969,10 +1056,10 @@ function UsersView({ users, setUsers, addLog }: UsersViewProps) {
                             </button>
                             <button 
                               onClick={() => deleteUser(user.id, user.name)}
-                              className="p-1.5 hover:bg-red-950/40 rounded-lg text-slate-500 hover:text-red-400 transition cursor-pointer"
-                              title="Delete User"
+                              className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${confirmDeleteUserId === user.id ? 'bg-red-600 text-white' : 'p-1.5 hover:bg-red-950/40 text-slate-500 hover:text-red-400'}`}
+                              title={confirmDeleteUserId === user.id ? "Click again to confirm deletion" : "Delete User"}
                             >
-                              <Trash2 className="w-4 h-4" />
+                              {confirmDeleteUserId === user.id ? 'Confirm Delete' : <Trash2 className="w-4 h-4" />}
                             </button>
                           </>
                         )}
@@ -1005,18 +1092,24 @@ interface PaymentsViewProps {
 
 function PaymentsView({ payments, setPayments, addLog }: PaymentsViewProps) {
   const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'settled'>('all');
+  const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
+  const [confirmRejectTxId, setConfirmRejectTxId] = useState<string | null>(null);
 
   const approvePayout = (id: string, user: string, amount: number) => {
     setPayments(prev => prev.map(p => p.id === id ? { ...p, status: 'Successful' } : p));
     addLog("EFT Approved", `EFT Bank Clearance completed for ${user} (R${amount})`);
-    alert(`EFT Payment of R${amount} successfully cleared and approved for ${user}!`);
+    setPaymentMessage(`EFT Payment of R${amount} cleared and approved for ${user}.`);
   };
 
   const rejectPayout = (id: string, user: string) => {
-    if (window.confirm(`Are you sure you want to flag and fail payment tx: ${id}?`)) {
-      setPayments(prev => prev.map(p => p.id === id ? { ...p, status: 'Failed' } : p));
-      addLog("Payment Failed", `EFT Bank Payout Rejected / Failed for ${user}`);
+    if (confirmRejectTxId !== id) {
+      setConfirmRejectTxId(id);
+      return;
     }
+    setPayments(prev => prev.map(p => p.id === id ? { ...p, status: 'Failed' } : p));
+    addLog("Payment Failed", `EFT Bank Payout Rejected / Failed for ${user}`);
+    setConfirmRejectTxId(null);
+    setPaymentMessage(`Payment ${id} flagged as Failed.`);
   };
 
   const filteredPayments = payments.filter(p => {
@@ -1031,6 +1124,12 @@ function PaymentsView({ payments, setPayments, addLog }: PaymentsViewProps) {
         <h1 className="text-xl font-black text-white font-display uppercase tracking-tight">EFT Clearance &amp; Payments Panel</h1>
         <p className="text-xs text-slate-400 mt-1">Review manual bank EFT deposits, approve user withdrawals, and audit premium credit settled logs</p>
       </div>
+      {paymentMessage && (
+        <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-emerald-950/40 border border-emerald-800/50 text-xs text-emerald-300">
+          <span>{paymentMessage}</span>
+          <button onClick={() => setPaymentMessage(null)} className="font-bold cursor-pointer">Dismiss</button>
+        </div>
+      )}
 
       {/* FILTER BUTTON TABS */}
       <div className="flex border-b border-slate-800">
@@ -1105,9 +1204,9 @@ function PaymentsView({ payments, setPayments, addLog }: PaymentsViewProps) {
                         </button>
                         <button 
                           onClick={() => rejectPayout(pay.id, pay.user)}
-                          className="px-2 py-1 bg-slate-800 hover:bg-red-950/40 hover:text-red-400 hover:border-red-900/30 text-slate-400 rounded-lg text-[9px] font-black border border-slate-700 cursor-pointer transition"
+                          className={`px-2 py-1 rounded-lg text-[9px] font-black border cursor-pointer transition ${confirmRejectTxId === pay.id ? 'bg-red-600 border-red-500 text-white' : 'bg-slate-800 hover:bg-red-950/40 hover:text-red-400 hover:border-red-900/30 text-slate-400 border-slate-700'}`}
                         >
-                          Reject
+                          {confirmRejectTxId === pay.id ? 'Confirm Reject' : 'Reject'}
                         </button>
                       </div>
                     ) : (
@@ -1260,6 +1359,7 @@ interface SupportDeskViewProps {
 function SupportDeskView({ tickets, setTickets, addLog }: SupportDeskViewProps) {
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
   const [replyMessage, setReplyMessage] = useState("");
+  const [deskNotice, setDeskNotice] = useState<string | null>(null);
 
   const activeTicket = tickets.find(t => t.id === activeTicketId);
 
@@ -1267,7 +1367,7 @@ function SupportDeskView({ tickets, setTickets, addLog }: SupportDeskViewProps) 
     setTickets(prev => prev.map(t => t.id === id ? { ...t, status: 'Resolved' } : t));
     addLog("Support Resolved", `Closed support ticket ${id} for user ${user}`);
     setActiveTicketId(null);
-    alert(`Ticket #${id} has been marked as Resolved.`);
+    setDeskNotice(`Ticket #${id} has been marked as Resolved.`);
   };
 
   const submitReply = (e: React.FormEvent) => {
@@ -1275,7 +1375,7 @@ function SupportDeskView({ tickets, setTickets, addLog }: SupportDeskViewProps) 
     if (!replyMessage || !activeTicket) return;
     
     addLog("Support Replied", `Sent professional response to ${activeTicket.user} regarding ticket ${activeTicket.id}`);
-    alert(`Your support message has been sent to ${activeTicket.email} successfully.`);
+    setDeskNotice(`Support response logged for ${activeTicket.user} (${activeTicket.id}).`);
     setReplyMessage("");
     setTickets(prev => prev.map(t => t.id === activeTicket.id ? { ...t, status: 'Resolved' } : t));
     setActiveTicketId(null);
@@ -1285,8 +1385,14 @@ function SupportDeskView({ tickets, setTickets, addLog }: SupportDeskViewProps) 
     <div className="space-y-6 animate-fade-in text-left">
       <div>
         <h1 className="text-xl font-black text-white font-display uppercase tracking-tight">Active Customer Support Desk</h1>
-        <p className="text-xs text-slate-400 mt-1">Answer, manage, and resolve enterprise support files from paying Orbit members</p>
+        <p className="text-xs text-slate-400 mt-1">Answer, manage, and resolve support tickets from Creator X members</p>
       </div>
+      {deskNotice && (
+        <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-blue-950/40 border border-blue-800/50 text-xs text-blue-200">
+          <span>{deskNotice}</span>
+          <button onClick={() => setDeskNotice(null)} className="font-bold cursor-pointer">Dismiss</button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
@@ -1404,11 +1510,16 @@ interface HQSettingsViewProps {
 }
 
 function HQSettingsView({ logs, setLogs, addLog }: HQSettingsViewProps) {
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
+
   const clearLogs = () => {
-    if (window.confirm("Are you sure you want to clear system action audit logs?")) {
-      setLogs([]);
-      addLog("Logs Cleared", "Audit Action logs wiped clean by Super Admin");
+    if (!confirmClearLogs) {
+      setConfirmClearLogs(true);
+      return;
     }
+    setLogs([]);
+    addLog("Logs Cleared", "Audit Action logs cleared by Super Admin");
+    setConfirmClearLogs(false);
   };
 
   return (
@@ -1454,12 +1565,12 @@ function HQSettingsView({ logs, setLogs, addLog }: HQSettingsViewProps) {
         {/* SECURITY AUDIT TRAIL */}
         <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl lg:col-span-2 space-y-4 text-left">
           <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-            <h3 className="text-xs font-black text-white uppercase tracking-wider">Corporate Security Audit Trail</h3>
+            <h3 className="text-xs font-black text-white uppercase tracking-wider">Security Audit Trail</h3>
             <button 
               onClick={clearLogs}
               className="text-[10px] font-bold text-red-400 hover:underline cursor-pointer"
             >
-              Clear Logs
+              {confirmClearLogs ? 'Confirm Clear Logs' : 'Clear Logs'}
             </button>
           </div>
 
@@ -1496,8 +1607,4 @@ function HQSettingsView({ logs, setLogs, addLog }: HQSettingsViewProps) {
 
     </div>
   );
-}
-
-function Text({ className, children }: { className?: string; children: React.ReactNode }) {
-  return <span className={className}>{children}</span>;
 }

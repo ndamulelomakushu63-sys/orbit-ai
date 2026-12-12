@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "name": "orbit-ai-admin",
+  "name": "creatorx-admin",
   "builds": [
     {
       "src": "package.json",

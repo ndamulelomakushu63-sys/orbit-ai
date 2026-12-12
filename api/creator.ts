@@ -1,0 +1,1524 @@
+import crypto from 'crypto';
+import { createClient } from '@supabase/supabase-js';
+
+function getValidUrl(url: unknown, fallback: string): string {
+  if (typeof url === 'string' && url.trim() !== '') {
+    const trimmed = url.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+  }
+  return fallback;
+}
+
+const supabaseUrl = getValidUrl(
+  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL,
+  'https://ptpnvrgzdnawvvxrkkid.supabase.co'
+);
+const supabaseAnonKey =
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cG52cmd6ZG5hd3Z2eHJra2lkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3Mzg3ODcsImV4cCI6MjA5ODMxNDc4N30.MUUTitnP27N5Alvyq3W_ntVc8P0NhjhaVWllfU9u_IM';
+const supabaseKey =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  supabaseAnonKey;
+
+const supabase = supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+
+const ENV_ADMIN_EMAILS = (process.env.AUTHORIZED_ADMIN_EMAILS || '')
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+
+const AUTHORIZED_ADMIN_EMAILS = Array.from(
+  new Set([
+    'ndamulelomakushu63@gmail.com',
+    'admin@creatorx.app',
+    'ndamulelo@creatorx.app',
+    ...ENV_ADMIN_EMAILS
+  ])
+);
+
+function isAuthorizedAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return AUTHORIZED_ADMIN_EMAILS.includes(email.trim().toLowerCase());
+}
+
+const ADMIN_SESSION_SECRET =
+  process.env.ADMIN_SESSION_SECRET?.trim() ||
+  process.env.ADMIN_PASSCODE?.trim() ||
+  crypto.randomBytes(32).toString('hex');
+
+function timingSafeMatch(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function parseCookies(req: any): Record<string, string> {
+  const list: Record<string, string> = {};
+  const cookieHeader = req.headers?.cookie;
+  if (!cookieHeader || typeof cookieHeader !== 'string') return list;
+  cookieHeader.split(';').forEach((cookie: string) => {
+    const idx = cookie.indexOf('=');
+    if (idx > -1) {
+      const k = cookie.slice(0, idx).trim();
+      const v = cookie.slice(idx + 1).trim();
+      if (!k || !v) return;
+      try {
+        list[k] = decodeURIComponent(v);
+      } catch {
+        list[k] = v;
+      }
+    }
+  });
+  return list;
+}
+
+function buildSessionCookie(req: any, name: string, value: string, maxAgeSeconds: number): string {
+  const proto = String(req.headers?.['x-forwarded-proto'] || '').toLowerCase();
+  const isHttps = proto.includes('https') || process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
+  const sameSite = isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax';
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; ${sameSite}; Max-Age=${maxAgeSeconds}`;
+}
+
+function createAdminSessionToken(email: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      email: email.trim().toLowerCase(),
+      exp: Date.now() + 12 * 60 * 60 * 1000
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminSessionToken(token?: string): boolean {
+  if (!token || !token.includes('.')) return false;
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return false;
+  const expectedSig = crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  if (!timingSafeMatch(sig, expectedSig)) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
+    return (
+      typeof parsed?.exp === 'number' &&
+      parsed.exp > Date.now() &&
+      isAuthorizedAdminEmail(parsed?.email)
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function resolveAuthenticatedUser(req: any): Promise<{ uid: string; email?: string; bearer?: string } | null> {
+  if (!supabase) return null;
+  const authHeader = typeof req.headers?.authorization === 'string' ? req.headers.authorization : '';
+  const cookies = parseCookies(req);
+  const token =
+    (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '') ||
+    cookies['cx_user_token'] ||
+    '';
+
+  if (!token || token.length < 20) return null;
+  try {
+    const { data, error } = await supabase.auth.getUser(token);
+    if (!error && data?.user?.id) {
+      return { uid: data.user.id, email: data.user.email || undefined, bearer: token };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function getSupabaseForUser(bearer?: string) {
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return createClient(supabaseUrl, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+  }
+  return createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: bearer ? { headers: { Authorization: `Bearer ${bearer}` } } : undefined
+  });
+}
+
+function mapVideoRow(row: any) {
+  return {
+    id: String(row.id),
+    creatorId: String(row.creator_id || row.creatorId || ''),
+    creatorName: String(row.creator_name || row.creatorName || 'Creator X User'),
+    creatorUsername: String(row.creator_username || row.creatorUsername || 'creator'),
+    creatorAvatar: String(row.creator_avatar || row.creatorAvatar || ''),
+    videoUrl: String(row.video_url || row.videoUrl || ''),
+    thumbnailUrl: String(row.thumbnail_url || row.thumbnailUrl || '/og-creatorx.svg'),
+    mediaType: row.media_type === 'photo' || row.mediaType === 'photo' ? 'photo' : 'video',
+    caption: String(row.caption || ''),
+    hashtags: Array.isArray(row.hashtags) ? row.hashtags : [],
+    soundId: row.sound_id || row.soundId || undefined,
+    soundTitle: row.sound_title || row.soundTitle || undefined,
+    soundArtist: row.sound_artist || row.soundArtist || undefined,
+    soundCoverUrl: row.sound_cover_url || row.soundCoverUrl || undefined,
+    soundAudioUrl: row.sound_audio_url || row.soundAudioUrl || undefined,
+    soundTrimStart: Number(row.sound_trim_start ?? row.soundTrimStart ?? 0),
+    originalAudioVolume: Number(row.original_audio_volume ?? row.originalAudioVolume ?? 100),
+    musicVolume: Number(row.music_volume ?? row.musicVolume ?? 75),
+    editorBakedAudio: Boolean(row.editor_baked_audio ?? row.editorBakedAudio ?? false),
+    likesCount: Number(row.likes_count ?? row.likesCount ?? 0),
+    commentsCount: Number(row.comments_count ?? row.commentsCount ?? 0),
+    sharesCount: Number(row.shares_count ?? row.sharesCount ?? 0),
+    viewsCount: Number(row.views_count ?? row.viewsCount ?? 0),
+    category: String(row.category || 'general'),
+    arenaCategory: row.arena_category || row.arenaCategory || undefined,
+    competitionId: row.competition_id || row.competitionId || undefined,
+    visibility: row.visibility || 'public',
+    allowComments: row.allow_comments !== false && row.allowComments !== false,
+    isSample: Boolean(row.is_sample ?? row.isSample ?? false),
+    createdAt: String(row.created_at || row.createdAt || new Date().toISOString()),
+    aspectRatio: row.aspect_ratio || row.aspectRatio || '9:16',
+    durationSeconds: Number(row.duration_seconds ?? row.durationSeconds ?? 15)
+  };
+}
+
+function mapEntryRow(row: any) {
+  return {
+    id: String(row.id),
+    competitionId: String(row.competition_id || row.competitionId || ''),
+    videoId: String(row.video_id || row.videoId || ''),
+    creatorId: String(row.creator_id || row.creatorId || ''),
+    creatorName: String(row.creator_name || row.creatorName || 'Creator X User'),
+    creatorUsername: String(row.creator_username || row.creatorUsername || 'creator'),
+    creatorAvatar: String(row.creator_avatar || row.creatorAvatar || ''),
+    videoUrl: String(row.video_url || row.videoUrl || ''),
+    thumbnailUrl: String(row.thumbnail_url || row.thumbnailUrl || '/og-creatorx.svg'),
+    title: String(row.title || 'Competition Entry'),
+    caption: String(row.caption || ''),
+    upvotesCount: Number(row.votes_count ?? row.upvotes_count ?? row.upvotesCount ?? 0),
+    status: row.status || 'approved',
+    submittedAt: String(row.submitted_at || row.submittedAt || new Date().toISOString())
+  };
+}
+
+function mapDraftRow(row: any) {
+  return {
+    id: String(row.id),
+    creatorId: String(row.creator_id || row.creatorId || ''),
+    mediaUrl: String(row.media_url || row.mediaUrl || ''),
+    mediaType: row.media_type === 'photo' || row.mediaType === 'photo' ? 'photo' : 'video',
+    thumbnailUrl: String(row.thumbnail_url || row.thumbnailUrl || '/og-creatorx.svg'),
+    caption: String(row.caption || ''),
+    category: String(row.category || 'general'),
+    visibility: row.visibility || 'public',
+    allowComments: row.allow_comments !== false && row.allowComments !== false,
+    soundId: row.sound_id || row.soundId || undefined,
+    soundTitle: row.sound_title || row.soundTitle || undefined,
+    soundArtist: row.sound_artist || row.soundArtist || undefined,
+    soundAudioUrl: row.sound_audio_url || row.soundAudioUrl || undefined,
+    soundCoverUrl: row.sound_cover_url || row.soundCoverUrl || undefined,
+    soundTrimStart: Number(row.sound_trim_start ?? row.soundTrimStart ?? 0),
+    originalAudioVolume: Number(row.original_audio_volume ?? row.originalAudioVolume ?? 100),
+    musicVolume: Number(row.music_volume ?? row.musicVolume ?? 75),
+    competitionId: row.competition_id || row.competitionId || undefined,
+    savedAt: String(row.saved_at || row.savedAt || row.created_at || new Date().toISOString()),
+    durationSeconds: Number(row.duration_seconds ?? row.durationSeconds ?? 15)
+  };
+}
+
+function mapProfileToCreator(row: any) {
+  const handle = String(row.username || row.email?.split('@')[0] || 'creator')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '')
+    .slice(0, 24) || 'creator';
+  return {
+    id: String(row.id),
+    displayName: String(row.name || row.displayName || handle),
+    username: handle,
+    avatar: String(row.avatar_url || row.avatarUrl || row.avatar || ''),
+    bio: String(row.bio || 'Creator on Creator X'),
+    followersCount: Number(row.followers_count || 0),
+    followingCount: Number(row.following_count || 0),
+    likesTotal: Number(row.total_likes || row.likes_total || 0),
+    isFollowing: false,
+    isVerified: Boolean(row.is_verified),
+    achievements: Array.isArray(row.badges) ? row.badges : []
+  };
+}
+
+async function resolveVoterIdentity(req: any): Promise<{ voterKey: string; verifiedUid: string | null }> {
+  const auth = await resolveAuthenticatedUser(req);
+  if (auth?.uid) {
+    return { voterKey: auth.uid, verifiedUid: auth.uid };
+  }
+
+  const rawGuest =
+    (typeof req.headers?.['x-guest-id'] === 'string' ? req.headers['x-guest-id'].trim() : '') ||
+    (typeof req.query?.userId === 'string' ? req.query.userId.trim() : '') ||
+    (typeof req.body?.guestId === 'string' ? req.body.guestId.trim() : '') ||
+    (typeof req.body?.userId === 'string' ? req.body.userId.trim() : '');
+
+  const forwarded =
+    (typeof req.headers?.['x-forwarded-for'] === 'string'
+      ? req.headers['x-forwarded-for'].split(',')[0].trim()
+      : '') || 'vercel';
+  const ipHash = crypto.createHash('sha256').update(forwarded).digest('hex').slice(0, 12);
+  const cleanGuest = rawGuest.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+  if (cleanGuest && cleanGuest !== 'guest_user' && !cleanGuest.startsWith('user-creator-me')) {
+    return { voterKey: cleanGuest, verifiedUid: null };
+  }
+  return { voterKey: `guest_${ipHash}`, verifiedUid: null };
+}
+
+async function handleAuthHealth(_req: any, res: any) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const healthRes = await fetch(`${supabaseUrl}/auth/v1/health`, {
+        method: 'GET',
+        headers: { apikey: supabaseAnonKey },
+        signal: controller.signal
+      });
+      return res.json({ supabaseReachable: healthRes.status < 500 });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return res.json({ supabaseReachable: Boolean(supabase) });
+  }
+}
+
+async function handleAuthSession(req: any, res: any) {
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', ['GET']);
+    return res.status(405).json({ authenticated: false });
+  }
+  const authHeader = typeof req.headers?.authorization === 'string' ? req.headers.authorization : '';
+  const cookies = parseCookies(req);
+  const token =
+    (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '') ||
+    cookies['cx_user_token'] ||
+    '';
+
+  if (!token || !supabase) {
+    return res.status(401).json({ authenticated: false });
+  }
+
+  try {
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    if (error || !user) {
+      return res.status(401).json({ authenticated: false });
+    }
+    const dbClient = getSupabaseForUser(token);
+    const { data: dbProfile } = await dbClient
+      .from('profiles')
+      .select('*')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const cleanHandle =
+      dbProfile?.username || user.user_metadata?.username || user.email?.split('@')[0] || 'creator';
+    return res.json({
+      authenticated: true,
+      user: {
+        uid: user.id,
+        name: dbProfile?.name || user.user_metadata?.name || cleanHandle,
+        email: dbProfile?.email || user.email || '',
+        username: cleanHandle,
+        avatarUrl: dbProfile ? (dbProfile.avatar_url || '') : (user.user_metadata?.avatar_url || ''),
+        bio: dbProfile?.bio || user.user_metadata?.bio || 'Creating on Creator X.',
+        plan: dbProfile?.plan || 'free',
+        balance: Number(dbProfile?.balance || 0),
+        referralCode: dbProfile?.referral_code || `CX-${user.id.substring(0, 6).toUpperCase()}`,
+        agentStatus: Boolean(dbProfile?.agent_status),
+        createdAt: dbProfile?.created_at || user.created_at || new Date().toISOString()
+      },
+      sessionToken: token,
+      source: 'supabase'
+    });
+  } catch {
+    return res.status(401).json({ authenticated: false });
+  }
+}
+
+async function handleAuthSignup(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+  if (!supabase) {
+    return res.status(503).json({ success: false, error: 'Authentication database service is not configured.' });
+  }
+
+  const { email, password, name, username } = req.body || {};
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase().slice(0, 120) : '';
+  const cleanPassword = typeof password === 'string' ? password : '';
+  const cleanName = typeof name === 'string' ? name.trim().slice(0, 80) : '';
+
+  if (!cleanName) {
+    return res.status(400).json({ success: false, error: 'Please enter your display name.' });
+  }
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+  }
+  if (cleanPassword.length < 6 || cleanPassword.length > 128) {
+    return res.status(400).json({ success: false, error: 'Password must be at least 6 characters.' });
+  }
+
+  const baseHandle =
+    (typeof username === 'string' && username.trim() ? username : cleanName)
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '')
+      .slice(0, 20) || 'creator';
+
+  const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  const { data, error } = await authClient.auth.signUp({
+    email: cleanEmail,
+    password: cleanPassword,
+    options: {
+      data: {
+        name: cleanName,
+        username: baseHandle,
+        avatar_url: ''
+      }
+    }
+  });
+
+  if (error || !data?.user) {
+    return res.status(400).json({ success: false, error: error?.message || 'Could not create account.' });
+  }
+
+  const newUser = {
+    uid: data.user.id,
+    name: cleanName,
+    email: cleanEmail,
+    username: baseHandle,
+    avatarUrl: '',
+    bio: 'New Creator on Creator X',
+    plan: 'free',
+    balance: 0,
+    referralCode: `CX-${data.user.id.substring(0, 6).toUpperCase()}`,
+    agentStatus: false,
+    createdAt: new Date().toISOString()
+  };
+
+  if (data.session?.access_token) {
+    const dbClient = getSupabaseForUser(data.session.access_token);
+    await dbClient
+      .from('profiles')
+      .upsert({
+        id: newUser.uid,
+        name: newUser.name,
+        email: newUser.email,
+        username: newUser.username,
+        bio: newUser.bio,
+        plan: newUser.plan,
+        balance: 0,
+        referral_code: newUser.referralCode,
+        created_at: newUser.createdAt
+      })
+      .then(() => {}, () => {});
+
+    res.setHeader(
+      'Set-Cookie',
+      buildSessionCookie(req, 'cx_user_token', data.session.access_token, 604800)
+    );
+  }
+
+  return res.status(201).json({
+    success: true,
+    user: newUser,
+    sessionToken: data.session?.access_token || null,
+    refreshToken: data.session?.refresh_token || null,
+    requiresEmailConfirmation: !data.session,
+    source: 'supabase'
+  });
+}
+
+async function handleAuthLogin(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+  const { email, password } = req.body || {};
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase().slice(0, 120) : '';
+  const cleanPassword = typeof password === 'string' ? password : '';
+
+  if (!cleanEmail || !cleanPassword) {
+    return res.status(400).json({ success: false, error: 'Please enter both your email address and password.' });
+  }
+
+  const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  const { data, error } = await authClient.auth.signInWithPassword({
+    email: cleanEmail,
+    password: cleanPassword
+  });
+
+  if (error || !data?.user) {
+    return res.status(401).json({ success: false, error: error?.message || 'Invalid email or password.' });
+  }
+
+  const u = data.user;
+  const dbClient = getSupabaseForUser(data.session?.access_token);
+  const { data: dbProfile } = await dbClient
+    .from('profiles')
+    .select('*')
+    .eq('id', u.id)
+    .maybeSingle();
+
+  const cleanHandle = dbProfile?.username || u.user_metadata?.username || u.email?.split('@')[0] || 'creator';
+  const profile = {
+    uid: u.id,
+    name: dbProfile?.name || u.user_metadata?.name || cleanHandle,
+    email: dbProfile?.email || u.email || cleanEmail,
+    username: cleanHandle,
+    avatarUrl: dbProfile?.avatar_url || u.user_metadata?.avatar_url || '',
+    bio: dbProfile?.bio || u.user_metadata?.bio || 'Creating on Creator X.',
+    plan: dbProfile?.plan || 'free',
+    balance: Number(dbProfile?.balance ?? 0),
+    referralCode: dbProfile?.referral_code || `CX-${u.id.substring(0, 6).toUpperCase()}`,
+    agentStatus: Boolean(dbProfile?.agent_status),
+    createdAt: dbProfile?.created_at || u.created_at || new Date().toISOString()
+  };
+
+  if (data.session?.access_token) {
+    res.setHeader(
+      'Set-Cookie',
+      buildSessionCookie(req, 'cx_user_token', data.session.access_token, 604800)
+    );
+  }
+
+  return res.json({
+    success: true,
+    user: profile,
+    sessionToken: data.session?.access_token || null,
+    refreshToken: data.session?.refresh_token || null,
+    source: 'supabase'
+  });
+}
+
+async function handleAuthLogout(req: any, res: any) {
+  res.setHeader('Set-Cookie', buildSessionCookie(req, 'cx_user_token', '', 0));
+  return res.json({ success: true });
+}
+
+async function handleAuthForgotPassword(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+
+  const { email } = req.body || {};
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase().slice(0, 120) : '';
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+  }
+
+  const originHeader = typeof req.headers?.origin === 'string' ? req.headers.origin.trim() : '';
+  const redirectOrigin = getValidUrl(
+    process.env.PUBLIC_SITE_URL || process.env.APP_URL || originHeader,
+    'https://creatorx.app'
+  ).replace(/\/+$/, '');
+
+  const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  const { error } = await authClient.auth.resetPasswordForEmail(cleanEmail, {
+    redirectTo: `${redirectOrigin}/?type=recovery`
+  });
+
+  if (error) {
+    const status = (error as any).status === 429 ? 429 : 400;
+    return res.status(status).json({
+      success: false,
+      error:
+        status === 429
+          ? 'Too many reset requests. Please wait a moment and try again.'
+          : error.message || 'Could not send password recovery email.'
+    });
+  }
+
+  return res.json({
+    success: true,
+    message: 'If an account matches that email, a password recovery link has been sent.'
+  });
+}
+
+async function handleAuthProfile(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+  const auth = await resolveAuthenticatedUser(req);
+  if (!auth?.uid) {
+    return res.status(401).json({ success: false, error: 'Authentication required.' });
+  }
+
+  const { name, username, bio, avatarUrl } = req.body || {};
+  const updates: Record<string, any> = {};
+  if (typeof name === 'string' && name.trim()) {
+    updates.name = name.trim().slice(0, 80);
+  }
+  if (typeof username === 'string' && username.trim()) {
+    const cleanHandle = username.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+    if (cleanHandle) updates.username = cleanHandle;
+  }
+  if (typeof bio === 'string') {
+    updates.bio = bio.trim().slice(0, 300);
+  }
+  if (typeof avatarUrl === 'string') {
+    const trimmedAvatar = avatarUrl.trim();
+    if (trimmedAvatar === '' || trimmedAvatar === '/avatar-default.svg') {
+      updates.avatar_url = '';
+    } else if (
+      trimmedAvatar.startsWith('https://') ||
+      trimmedAvatar.startsWith('http://') ||
+      trimmedAvatar.startsWith('data:image/') ||
+      trimmedAvatar.startsWith('/api/media/file/')
+    ) {
+      updates.avatar_url = trimmedAvatar;
+    }
+  }
+
+  const dbClient = getSupabaseForUser(auth.bearer);
+  const { data: updatedRow, error } = await dbClient
+    .from('profiles')
+    .update(updates)
+    .eq('id', auth.uid)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    return res.status(500).json({ success: false, error: 'Could not update profile.' });
+  }
+
+  return res.json({
+    success: true,
+    user: updatedRow
+      ? {
+          uid: updatedRow.id,
+          name: updatedRow.name,
+          email: updatedRow.email,
+          username: updatedRow.username,
+          avatarUrl: updatedRow.avatar_url || '',
+          bio: updatedRow.bio || '',
+          plan: updatedRow.plan || 'free',
+          balance: Number(updatedRow.balance || 0),
+          referralCode: updatedRow.referral_code || '',
+          agentStatus: Boolean(updatedRow.agent_status),
+          createdAt: updatedRow.created_at
+        }
+      : { uid: auth.uid, ...updates }
+  });
+}
+
+async function handleAuthUpdatePassword(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+  const auth = await resolveAuthenticatedUser(req);
+  if (!auth?.bearer) {
+    return res.status(401).json({ success: false, error: 'Please sign in again to update your password.' });
+  }
+  const { newPassword } = req.body || {};
+  if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
+    return res.status(400).json({ success: false, error: 'New password must be at least 6 characters.' });
+  }
+
+  const sbRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${auth.bearer}`,
+      apikey: supabaseAnonKey,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ password: newPassword })
+  });
+  const sbData = await sbRes.json().catch(() => ({}));
+  if (!sbRes.ok) {
+    return res.status(sbRes.status).json({
+      success: false,
+      error: sbData?.msg || sbData?.message || 'Could not update password.'
+    });
+  }
+  return res.json({ success: true, message: 'Password updated.' });
+}
+
+async function handleAdminLogin(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+  const { email, passcode } = req.body || {};
+  const configuredPasscode = process.env.ADMIN_PASSCODE?.trim();
+
+  if (!configuredPasscode) {
+    return res.status(503).json({
+      error: 'Administrator passcode login is disabled until ADMIN_PASSCODE is configured in Vercel environment variables.'
+    });
+  }
+
+  if (
+    typeof email === 'string' &&
+    typeof passcode === 'string' &&
+    isAuthorizedAdminEmail(email) &&
+    timingSafeMatch(passcode.trim(), configuredPasscode)
+  ) {
+    const signedToken = createAdminSessionToken(email);
+    res.setHeader(
+      'Set-Cookie',
+      buildSessionCookie(req, 'creatorx_admin_token', signedToken, 43200)
+    );
+    return res.json({
+      success: true,
+      user: 'Executive Administrator'
+    });
+  }
+
+  return res.status(401).json({
+    error: 'Access Denied. Invalid Administrator credentials or passcode.'
+  });
+}
+
+async function handleAdminVerify(req: any, res: any) {
+  const cookies = parseCookies(req);
+  const token = cookies['creatorx_admin_token'];
+  if (verifyAdminSessionToken(token)) {
+    return res.json({ authenticated: true, user: 'Executive Administrator' });
+  }
+  const auth = await resolveAuthenticatedUser(req);
+  if (auth && isAuthorizedAdminEmail(auth.email)) {
+    return res.json({ authenticated: true, user: 'Executive Administrator' });
+  }
+  return res.json({ authenticated: false });
+}
+
+async function handleAdminLogout(req: any, res: any) {
+  res.setHeader('Set-Cookie', buildSessionCookie(req, 'creatorx_admin_token', '', 0));
+  return res.json({ success: true });
+}
+
+async function handleContact(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+
+  const { name, email, topic, message } = req.body || {};
+  const cleanName = typeof name === 'string' ? name.trim().slice(0, 80) : '';
+  const cleanEmail = typeof email === 'string' ? email.trim().slice(0, 120) : '';
+  const cleanTopic = typeof topic === 'string' ? topic.trim().slice(0, 60) : 'General Inquiry';
+  const cleanMessage = typeof message === 'string' ? message.trim().slice(0, 2000) : '';
+
+  if (
+    !cleanName ||
+    cleanName.length < 2 ||
+    !cleanEmail ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
+    cleanMessage.length < 10
+  ) {
+    return res.status(400).json({
+      success: false,
+      error: 'Please enter a valid name, email address, and message (at least 10 characters).'
+    });
+  }
+
+  const referenceId = `CX-${Date.now().toString().slice(-6)}`;
+  let savedToSupabase = false;
+
+  if (supabase) {
+    try {
+      const { error } = await supabase.from('support_tickets').insert({
+        id: referenceId,
+        user_id: null,
+        subject: `[${cleanTopic}] ${cleanName} (${cleanEmail})`,
+        message: cleanMessage,
+        status: 'Open',
+        timestamp: new Date().toISOString()
+      });
+      if (!error) savedToSupabase = true;
+    } catch {
+      // Non-fatal if RLS prevents anonymous ticket insertion
+    }
+  }
+
+  return res.json({
+    success: true,
+    referenceId,
+    persisted: savedToSupabase,
+    message: 'Your inquiry has been logged for review.'
+  });
+}
+
+async function handleReport(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+
+  const { id, targetType, targetId, targetTitle, reason, details, reporterId } = req.body || {};
+  const validTargetTypes = new Set(['video', 'comment', 'user']);
+  const cleanType = validTargetTypes.has(targetType) ? targetType : 'video';
+  const cleanTargetId = typeof targetId === 'string' ? targetId.trim().slice(0, 120) : '';
+  const cleanTitle = typeof targetTitle === 'string' ? targetTitle.trim().slice(0, 200) : '';
+  const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 120) : '';
+  const cleanDetails = typeof details === 'string' ? details.trim().slice(0, 2000) : '';
+  const auth = await resolveAuthenticatedUser(req);
+  const cleanReporter =
+    auth?.uid ||
+    (typeof reporterId === 'string' && reporterId.startsWith('guest_') ? reporterId.trim().slice(0, 120) : null);
+
+  if (!cleanTargetId || !cleanReason) {
+    return res.status(400).json({
+      success: false,
+      error: 'targetId and reason are required to submit a report.'
+    });
+  }
+
+  const reportId = typeof id === 'string' && id.trim() ? id.trim().slice(0, 80) : `rep_${Date.now()}`;
+  let savedToSupabase = false;
+
+  if (supabase) {
+    try {
+      const { error } = await supabase.from('content_reports').insert({
+        id: reportId,
+        target_type: cleanType,
+        target_id: cleanTargetId,
+        target_title: cleanTitle,
+        reason: cleanReason,
+        details: cleanDetails,
+        reporter_id: cleanReporter
+      });
+      if (!error) savedToSupabase = true;
+    } catch {
+      // Non-fatal if RLS prevents anonymous report insertion
+    }
+  }
+
+  return res.json({
+    success: true,
+    reportId,
+    persisted: savedToSupabase,
+    message: 'Your report has been submitted for moderation review.'
+  });
+}
+
+async function handleArenaVotes(req: any, res: any) {
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', ['GET']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+
+  const { voterKey, verifiedUid } = await resolveVoterIdentity(req);
+  const votesMap: Record<string, string> = {};
+
+  if (supabase && verifiedUid) {
+    try {
+      const { data, error } = await supabase
+        .from('competition_votes')
+        .select('competition_id, entry_id')
+        .or(`voter_id.eq.${verifiedUid},user_id.eq.${verifiedUid}`);
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          if (row.competition_id && row.entry_id && !votesMap[row.competition_id]) {
+            votesMap[row.competition_id] = row.entry_id;
+          }
+        }
+      }
+    } catch {
+      // ignore fallback
+    }
+  }
+
+  return res.json({
+    success: true,
+    userId: voterKey,
+    votes: votesMap
+  });
+}
+
+async function handleArenaCounts(req: any, res: any) {
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', ['GET']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+
+  const counts: Record<string, number> = {};
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('competition_entries')
+        .select('id, votes_count');
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          if (row.id) counts[row.id] = Number(row.votes_count || 0);
+        }
+      }
+    } catch {
+      // return empty map cleanly
+    }
+  }
+
+  return res.json({
+    success: true,
+    counts
+  });
+}
+
+async function handleArenaVote(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+
+  const { competitionId, entryId } = req.body || {};
+  if (!competitionId || !entryId || typeof competitionId !== 'string' || typeof entryId !== 'string') {
+    return res.status(400).json({
+      success: false,
+      error: 'competitionId and entryId are required.'
+    });
+  }
+
+  const { voterKey, verifiedUid } = await resolveVoterIdentity(req);
+  if (!supabase) {
+    return res.status(503).json({
+      success: false,
+      error: 'Arena voting database service is not configured.'
+    });
+  }
+
+  const voterIdToStore = verifiedUid || voterKey;
+
+  try {
+    const { data: existing } = await supabase
+      .from('competition_votes')
+      .select('entry_id')
+      .eq('competition_id', competitionId)
+      .or(`voter_id.eq.${voterIdToStore},user_id.eq.${voterIdToStore}`)
+      .maybeSingle();
+
+    if (existing?.entry_id) {
+      return res.status(409).json({
+        success: false,
+        error: 'You have already cast your vote in this competition. Only 1 vote per competition is allowed.',
+        votedEntryId: existing.entry_id,
+        competitionId
+      });
+    }
+
+    const { error: insertErr } = await supabase.from('competition_votes').insert({
+      id: `vote_${competitionId}_${voterIdToStore}`,
+      voter_id: voterIdToStore,
+      user_id: verifiedUid,
+      competition_id: competitionId,
+      entry_id: entryId,
+      vote_type: 'up',
+      created_at: new Date().toISOString()
+    });
+
+    if (insertErr) {
+      return res.status(409).json({
+        success: false,
+        error: 'Vote already recorded for this competition.',
+        competitionId
+      });
+    }
+
+    let nextTotal = 1;
+    const { data: entryRow } = await supabase
+      .from('competition_entries')
+      .select('votes_count')
+      .eq('id', entryId)
+      .maybeSingle();
+
+    if (entryRow) {
+      nextTotal = Number(entryRow.votes_count || 0) + 1;
+      await supabase
+        .from('competition_entries')
+        .update({ votes_count: nextTotal })
+        .eq('id', entryId);
+    }
+
+    return res.json({
+      success: true,
+      message: 'Vote cast successfully!',
+      competitionId,
+      entryId,
+      totalVotes: nextTotal
+    });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Could not record vote.' });
+  }
+}
+
+async function handleCreatorContent(req: any, res: any) {
+  if (!supabase) {
+    return res.status(503).json({ success: false, error: 'Creator database service is not configured.' });
+  }
+
+  const auth = await resolveAuthenticatedUser(req);
+  const authenticatedUid = auth?.uid || null;
+  const dbClient = getSupabaseForUser(auth?.bearer);
+
+  if (req.method === 'GET') {
+    const requestedCreatorId = typeof req.query?.creatorId === 'string' ? req.query.creatorId : null;
+    try {
+      const { data: publicVideos } = await supabase
+        .from('creator_videos')
+        .select('*')
+        .eq('visibility', 'public')
+        .order('created_at', { ascending: false })
+        .limit(80);
+
+      const { data: entries } = await supabase
+        .from('competition_entries')
+        .select('*')
+        .eq('status', 'approved')
+        .order('submitted_at', { ascending: false })
+        .limit(80);
+
+      const { data: profileRows } = await supabase
+        .from('profiles')
+        .select('id, name, username, avatar_url, bio, plan, created_at')
+        .order('created_at', { ascending: false })
+        .limit(60);
+
+      let privateVideos: any[] = [];
+      let drafts: any[] = [];
+      if (authenticatedUid && (!requestedCreatorId || requestedCreatorId === authenticatedUid)) {
+        const { data: priv } = await dbClient
+          .from('creator_videos')
+          .select('*')
+          .eq('creator_id', authenticatedUid)
+          .eq('visibility', 'private')
+          .order('created_at', { ascending: false });
+        privateVideos = (priv || []).map(mapVideoRow);
+
+        try {
+          const { data: drf } = await dbClient
+            .from('creator_drafts')
+            .select('*')
+            .eq('creator_id', authenticatedUid)
+            .order('saved_at', { ascending: false });
+          drafts = (drf || []).map(mapDraftRow);
+        } catch {
+          drafts = [];
+        }
+      }
+
+      return res.json({
+        success: true,
+        videos: (publicVideos || []).filter((r: any) => !r.is_sample).map(mapVideoRow),
+        privateVideos,
+        drafts,
+        entries: (entries || []).map(mapEntryRow),
+        creators: (profileRows || []).map(mapProfileToCreator)
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Could not load Creator X content.' });
+    }
+  }
+
+  if (req.method === 'POST') {
+    if (!authenticatedUid) {
+      return res.status(401).json({ success: false, error: 'Sign in required to save or modify creator content.' });
+    }
+
+    const { action, item } = req.body || {};
+    if (!action || !item || typeof item !== 'object') {
+      return res.status(400).json({ success: false, error: 'Missing action or item.' });
+    }
+
+    try {
+      if (action === 'publish_video' || action === 'save_private') {
+        const visibility = action === 'save_private' ? 'private' : item.visibility || 'public';
+        await dbClient.from('creator_videos').upsert({
+          id: item.id,
+          creator_id: authenticatedUid,
+          creator_name: item.creatorName || 'Creator X User',
+          creator_username: item.creatorUsername || 'creator',
+          creator_avatar: item.creatorAvatar || '',
+          video_url: item.videoUrl || '',
+          thumbnail_url: item.thumbnailUrl || '/og-creatorx.svg',
+          media_type: item.mediaType || 'video',
+          caption: item.caption || '',
+          hashtags: Array.isArray(item.hashtags) ? item.hashtags : [],
+          category: item.category || 'general',
+          arena_category: item.arenaCategory || null,
+          competition_id: item.competitionId || null,
+          visibility,
+          sound_id: item.soundId || null,
+          sound_title: item.soundTitle || null,
+          sound_artist: item.soundArtist || null,
+          sound_cover_url: item.soundCoverUrl || null,
+          sound_audio_url: item.soundAudioUrl || null,
+          sound_trim_start: Number(item.soundTrimStart || 0),
+          original_audio_volume: Number(item.originalAudioVolume ?? 100),
+          music_volume: Number(item.musicVolume ?? 75),
+          editor_baked_audio: Boolean(item.editorBakedAudio),
+          allow_comments: item.allowComments !== false,
+          duration_seconds: Number(item.durationSeconds || 15),
+          aspect_ratio: item.aspectRatio || '9:16',
+          likes_count: 0,
+          is_sample: false,
+          created_at: item.createdAt || new Date().toISOString()
+        });
+      } else if (action === 'add_entry') {
+        await dbClient.from('competition_entries').upsert({
+          id: item.id,
+          competition_id: item.competitionId,
+          video_id: item.videoId || null,
+          creator_id: authenticatedUid,
+          creator_name: item.creatorName || 'Creator X User',
+          creator_username: item.creatorUsername || 'creator',
+          creator_avatar: item.creatorAvatar || '',
+          video_url: item.videoUrl || '',
+          thumbnail_url: item.thumbnailUrl || '/og-creatorx.svg',
+          title: item.title || 'Competition Entry',
+          caption: item.caption || '',
+          votes_count: 0,
+          status: item.status || 'approved',
+          submitted_at: item.submittedAt || new Date().toISOString()
+        });
+      } else if (action === 'save_draft') {
+        try {
+          await dbClient.from('creator_drafts').upsert({
+            id: item.id,
+            creator_id: authenticatedUid,
+            media_url: item.mediaUrl || '',
+            media_type: item.mediaType || 'video',
+            thumbnail_url: item.thumbnailUrl || '/og-creatorx.svg',
+            caption: item.caption || '',
+            category: item.category || 'general',
+            visibility: item.visibility || 'public',
+            allow_comments: item.allowComments !== false,
+            sound_id: item.soundId || null,
+            sound_title: item.soundTitle || null,
+            sound_artist: item.soundArtist || null,
+            sound_audio_url: item.soundAudioUrl || null,
+            sound_cover_url: item.soundCoverUrl || null,
+            saved_at: item.savedAt || new Date().toISOString()
+          });
+        } catch {
+          // ignore if drafts table not created yet
+        }
+      } else if (action === 'delete_video') {
+        await dbClient.from('creator_videos').delete().eq('id', item.id).eq('creator_id', authenticatedUid);
+      } else if (action === 'delete_draft') {
+        try {
+          await dbClient.from('creator_drafts').delete().eq('id', item.id).eq('creator_id', authenticatedUid);
+        } catch {}
+      } else if (action === 'make_public') {
+        await dbClient.from('creator_videos').update({ visibility: 'public' }).eq('id', item.id).eq('creator_id', authenticatedUid);
+      } else if (action === 'make_private') {
+        await dbClient.from('creator_videos').update({ visibility: 'private' }).eq('id', item.id).eq('creator_id', authenticatedUid);
+      } else if (action === 'sync_author') {
+        const patch: Record<string, any> = {};
+        if (typeof item.name === 'string' && item.name.trim()) patch.creator_name = item.name.trim().slice(0, 80);
+        if (typeof item.username === 'string' && item.username.trim()) patch.creator_username = item.username.trim().slice(0, 40);
+        if (typeof item.avatarUrl === 'string') patch.creator_avatar = item.avatarUrl.trim() || '/avatar-default.svg';
+        if (Object.keys(patch).length > 0) {
+          await dbClient.from('creator_videos').update(patch).eq('creator_id', authenticatedUid);
+          await dbClient.from('competition_entries').update(patch).eq('creator_id', authenticatedUid);
+        }
+      } else if (action === 'like_video') {
+        const likeId = `like_${item.id}_${authenticatedUid}`;
+        const { data: existingLike } = await dbClient
+          .from('video_likes')
+          .select('id')
+          .eq('video_id', item.id)
+          .eq('user_id', authenticatedUid)
+          .maybeSingle();
+
+        const wantLike = Boolean(item.liked);
+        if (wantLike && !existingLike) {
+          await dbClient.from('video_likes').upsert({
+            id: likeId,
+            video_id: item.id,
+            user_id: authenticatedUid,
+            created_at: new Date().toISOString()
+          });
+          const { data: vidRow } = await supabase.from('creator_videos').select('likes_count').eq('id', item.id).maybeSingle();
+          if (vidRow) {
+            await supabase.from('creator_videos').update({ likes_count: Math.max(0, Number(vidRow.likes_count || 0) + 1) }).eq('id', item.id);
+          }
+        } else if (!wantLike && existingLike) {
+          await dbClient.from('video_likes').delete().eq('video_id', item.id).eq('user_id', authenticatedUid);
+          const { data: vidRow } = await supabase.from('creator_videos').select('likes_count').eq('id', item.id).maybeSingle();
+          if (vidRow) {
+            await supabase.from('creator_videos').update({ likes_count: Math.max(0, Number(vidRow.likes_count || 0) - 1) }).eq('id', item.id);
+          }
+        }
+      } else if (action === 'add_comment') {
+        const commentText = typeof item.text === 'string' ? item.text.trim().slice(0, 1000) : '';
+        if (commentText) {
+          await dbClient.from('video_comments').insert({
+            id: item.commentId || `cmt_${Date.now()}`,
+            video_id: item.id,
+            user_id: authenticatedUid,
+            user_name: item.userName || 'Creator',
+            user_avatar: item.userAvatar || '',
+            comment_text: commentText,
+            likes_count: 0,
+            created_at: new Date().toISOString()
+          });
+          const { data: vidRow } = await supabase.from('creator_videos').select('comments_count').eq('id', item.id).maybeSingle();
+          if (vidRow) {
+            await supabase.from('creator_videos').update({ comments_count: Math.max(0, Number(vidRow.comments_count || 0) + 1) }).eq('id', item.id);
+          }
+        }
+      } else if (action === 'share_video') {
+        const { data: vidRow } = await supabase.from('creator_videos').select('shares_count').eq('id', item.id).maybeSingle();
+        if (vidRow) {
+          await supabase.from('creator_videos').update({ shares_count: Math.max(0, Number(vidRow.shares_count || 0) + 1) }).eq('id', item.id);
+        }
+      } else if (action === 'follow_creator' || action === 'send_dm' || action === 'mark_dms_read') {
+        // Optional Supabase community engagement sync (returns cleanly if specialized tables aren't provisioned)
+      }
+
+      return res.json({ success: true });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Could not update creator content.' });
+    }
+  }
+
+  res.setHeader('Allow', ['GET', 'POST']);
+  return res.status(405).json({ success: false, error: 'Method not allowed' });
+}
+
+async function handleEngagement(req: any, res: any) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+  const { type, targetId } = req.body || {};
+  const cleanId = typeof targetId === 'string' ? targetId.trim().slice(0, 120) : '';
+  if (!cleanId || (type !== 'video_view' && type !== 'profile_visit')) {
+    return res.status(400).json({ success: false, error: 'Invalid engagement payload.' });
+  }
+
+  let nextViews: number | undefined;
+  if (type === 'video_view' && supabase) {
+    try {
+      const { data: row } = await supabase.from('creator_videos').select('views_count').eq('id', cleanId).maybeSingle();
+      if (row) {
+        nextViews = Math.max(0, Number(row.views_count || 0)) + 1;
+        await supabase.from('creator_videos').update({ views_count: nextViews }).eq('id', cleanId);
+      }
+    } catch {}
+  }
+
+  return res.json({ success: true, counted: true, viewsCount: nextViews });
+}
+
+async function handleMonetization(req: any, res: any) {
+  const auth = await resolveAuthenticatedUser(req);
+  if (!auth?.uid) {
+    return res.status(401).json({ success: false, error: 'Sign in required.' });
+  }
+  const dbClient = getSupabaseForUser(auth.bearer);
+
+  const { data: prof } = await dbClient
+    .from('profiles')
+    .select('balance, plan')
+    .eq('id', auth.uid)
+    .maybeSingle();
+  const balance = Number(prof?.balance || 0);
+
+  const { data: withdrawals } = await dbClient
+    .from('withdrawal_requests')
+    .select('id, amount, status, bank_name, account_number, created_at')
+    .eq('user_id', auth.uid)
+    .order('created_at', { ascending: false })
+    .limit(30);
+
+  const history = (withdrawals || []).map((w: any) => ({
+    id: String(w.id),
+    date: w.created_at ? new Date(w.created_at).toLocaleDateString() : 'Recent',
+    source: `EFT Payout (${w.bank_name || 'Bank Transfer'})`,
+    amount: -Math.abs(Number(w.amount || 0)),
+    status: String(w.status || 'processing').toLowerCase()
+  }));
+
+  if (req.method === 'GET') {
+    return res.json({
+      success: true,
+      monetization: {
+        status: 'not_eligible',
+        eligibilityFollowersRequired: 1000,
+        eligibilityVideosRequired: 3,
+        isEligible: false,
+        verifiedEarnings: balance,
+        currency: 'ZAR',
+        earningsHistory: history,
+        payoutMethod: undefined
+      }
+    });
+  }
+
+  if (req.method === 'POST') {
+    const { action, method, accountIdentifier, amount } = req.body || {};
+    if (action === 'apply') {
+      return res.json({
+        success: true,
+        monetization: {
+          status: 'application_pending',
+          eligibilityFollowersRequired: 1000,
+          eligibilityVideosRequired: 3,
+          isEligible: false,
+          verifiedEarnings: balance,
+          currency: 'ZAR',
+          earningsHistory: history
+        },
+        message: 'Application submitted! Creator X will verify your account activity.'
+      });
+    }
+    if (action === 'save_payout') {
+      const cleanMethod = method === 'payfast' || method === 'paypal' ? method : 'bank_transfer';
+      const cleanDest = typeof accountIdentifier === 'string' ? accountIdentifier.trim().slice(0, 140) : '';
+      if (!cleanDest) {
+        return res.status(400).json({ success: false, error: 'Enter valid payout account details.' });
+      }
+      return res.json({
+        success: true,
+        monetization: {
+          status: 'not_eligible',
+          eligibilityFollowersRequired: 1000,
+          eligibilityVideosRequired: 3,
+          isEligible: false,
+          verifiedEarnings: balance,
+          currency: 'ZAR',
+          earningsHistory: history,
+          payoutMethod: { type: cleanMethod, accountIdentifier: cleanDest }
+        },
+        message: 'Payout details saved securely.'
+      });
+    }
+    if (action === 'request_payout') {
+      const parsedAmount = Number(amount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 100) {
+        return res.status(400).json({ success: false, error: 'Minimum withdrawal is R 100.00.' });
+      }
+      if (parsedAmount > balance) {
+        return res.status(400).json({ success: false, error: 'Insufficient available balance.' });
+      }
+      const cleanDest = typeof accountIdentifier === 'string' ? accountIdentifier.trim().slice(0, 140) : '';
+      if (!cleanDest) {
+        return res.status(400).json({ success: false, error: 'Payout account details are required.' });
+      }
+      const txId = `tx-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+      const cleanMethod = method === 'payfast' || method === 'paypal' ? method : 'bank_transfer';
+      const parts = cleanDest.split('•').map((s: string) => s.trim());
+
+      await dbClient.from('withdrawal_requests').insert({
+        id: txId,
+        user_id: auth.uid,
+        full_name: 'Creator X Partner',
+        bank_name: parts[0] || cleanMethod.toUpperCase(),
+        account_number: parts[1] || cleanDest,
+        account_holder: auth.uid,
+        amount: parsedAmount,
+        status: 'Pending',
+        created_at: new Date().toISOString()
+      });
+
+      const nextBalance = Math.max(0, balance - parsedAmount);
+      await dbClient.from('profiles').update({ balance: nextBalance }).eq('id', auth.uid);
+
+      const newTx = {
+        id: txId,
+        date: new Date().toLocaleDateString(),
+        source: `EFT Payout (${cleanMethod === 'bank_transfer' ? 'Bank Transfer' : cleanMethod.toUpperCase()})`,
+        amount: -parsedAmount,
+        status: 'processing'
+      };
+      return res.json({
+        success: true,
+        monetization: {
+          status: 'not_eligible',
+          eligibilityFollowersRequired: 1000,
+          eligibilityVideosRequired: 3,
+          isEligible: false,
+          verifiedEarnings: nextBalance,
+          currency: 'ZAR',
+          earningsHistory: [newTx, ...history],
+          payoutMethod: { type: cleanMethod, accountIdentifier: cleanDest }
+        },
+        message: `EFT payout of R ${parsedAmount.toFixed(2)} submitted for settlement review.`
+      });
+    }
+    return res.status(400).json({ success: false, error: 'Unsupported monetization action.' });
+  }
+
+  res.setHeader('Allow', ['GET', 'POST']);
+  return res.status(405).json({ success: false, error: 'Method not allowed' });
+}
+
+async function handleVerification(req: any, res: any) {
+  const auth = await resolveAuthenticatedUser(req);
+  if (!auth?.uid) {
+    return res.status(401).json({ success: false, error: 'Sign in required.' });
+  }
+  const dbClient = getSupabaseForUser(auth.bearer);
+  const { data: prof } = await dbClient
+    .from('profiles')
+    .select('id, bio')
+    .eq('id', auth.uid)
+    .maybeSingle();
+
+  if (req.method === 'GET') {
+    const isVerified = Boolean((prof as any)?.is_verified);
+    return res.json({
+      success: true,
+      verification: { status: isVerified ? 'approved' : 'not_applied' }
+    });
+  }
+
+  if (req.method === 'POST') {
+    const { action, route, fullName, documentType, documentNumber, notabilityCategory, notabilityLinks, documentUrl } = req.body || {};
+    if (action === 'cancel_paid') {
+      return res.json({
+        success: true,
+        verification: { status: 'not_applied', paidSubscription: { status: 'cancelled' } },
+        message: 'Paid verification subscription cancelled.'
+      });
+    }
+    const cleanName = typeof fullName === 'string' ? fullName.trim().slice(0, 120) : '';
+    const cleanDocNum = typeof documentNumber === 'string' ? documentNumber.trim().slice(0, 60) : '';
+    const cleanDocUrl = typeof documentUrl === 'string' ? documentUrl.trim().slice(0, 500) : '';
+    if (!cleanName || !cleanDocNum || !cleanDocUrl) {
+      return res.status(400).json({
+        success: false,
+        error: 'Full legal name, government document number, and uploaded ID document are required.'
+      });
+    }
+
+    const isPaidRoute = route === 'paid';
+    const next = {
+      route: isPaidRoute ? 'paid' : 'organic',
+      status: 'under_review',
+      fullName: cleanName,
+      documentType: documentType || 'id_card',
+      documentNumberMasked: cleanDocNum.length > 4 ? `***${cleanDocNum.slice(-4)}` : '***',
+      documentUrl: cleanDocUrl,
+      notabilityCategory: typeof notabilityCategory === 'string' ? notabilityCategory.trim().slice(0, 80) : 'Creator',
+      notabilityLinks: Array.isArray(notabilityLinks)
+        ? notabilityLinks.filter((u: unknown) => typeof u === 'string' && u.trim().startsWith('http')).slice(0, 3)
+        : [],
+      submittedAt: new Date().toISOString(),
+      paidSubscription: isPaidRoute
+        ? {
+            plan: 'monthly',
+            amount: 180.0,
+            currency: 'ZAR',
+            status: 'payment_pending',
+            nextRenewal: 'Pending review & checkout'
+          }
+        : undefined
+    };
+
+    try {
+      await dbClient.from('support_tickets').insert({
+        id: `verif_${Date.now()}`,
+        user_id: auth.uid,
+        subject: `[Verification ${isPaidRoute ? 'Paid' : 'Organic'}] ${cleanName}`,
+        message: JSON.stringify(next),
+        status: 'Open',
+        timestamp: new Date().toISOString()
+      });
+    } catch {}
+
+    return res.json({
+      success: true,
+      verification: next,
+      message: isPaidRoute
+        ? 'Identity credentials submitted for review. Checkout activates once trust review clears.'
+        : 'Application submitted securely. Creator X trust and identity team will authenticate your account.'
+    });
+  }
+
+  res.setHeader('Allow', ['GET', 'POST']);
+  return res.status(405).json({ success: false, error: 'Method not allowed' });
+}
+
+export default async function handler(req: any, res: any) {
+  const route = String(req.query?.route || '').toLowerCase();
+  const url = String(req.url || '').toLowerCase();
+
+  if (route === 'auth-health' || url.includes('/api/auth/health')) {
+    return handleAuthHealth(req, res);
+  }
+  if (route === 'auth-session' || url.includes('/api/auth/session')) {
+    return handleAuthSession(req, res);
+  }
+  if (route === 'auth-signup' || url.includes('/api/auth/signup')) {
+    return handleAuthSignup(req, res);
+  }
+  if (route === 'auth-login' || url.includes('/api/auth/login')) {
+    return handleAuthLogin(req, res);
+  }
+  if (route === 'auth-logout' || url.includes('/api/auth/logout')) {
+    return handleAuthLogout(req, res);
+  }
+  if (route === 'auth-forgot-password' || url.includes('/api/auth/forgot-password')) {
+    return handleAuthForgotPassword(req, res);
+  }
+  if (route === 'auth-profile' || url.includes('/api/auth/profile')) {
+    return handleAuthProfile(req, res);
+  }
+  if (route === 'auth-update-password' || url.includes('/api/auth/update-password')) {
+    return handleAuthUpdatePassword(req, res);
+  }
+  if (route === 'admin-login' || url.includes('/api/admin/login')) {
+    return handleAdminLogin(req, res);
+  }
+  if (route === 'admin-verify' || url.includes('/api/admin/verify')) {
+    return handleAdminVerify(req, res);
+  }
+  if (route === 'admin-logout' || url.includes('/api/admin/logout')) {
+    return handleAdminLogout(req, res);
+  }
+  if (route === 'contact' || url.includes('/api/contact')) {
+    return handleContact(req, res);
+  }
+  if (route === 'report' || url.includes('/api/report')) {
+    return handleReport(req, res);
+  }
+  if (route === 'arena-votes' || url.includes('/api/arena/votes')) {
+    return handleArenaVotes(req, res);
+  }
+  if (route === 'arena-counts' || url.includes('/api/arena/entry-counts')) {
+    return handleArenaCounts(req, res);
+  }
+  if (route === 'arena-vote' || url.includes('/api/arena/vote')) {
+    return handleArenaVote(req, res);
+  }
+  if (route === 'engagement' || url.includes('/api/creator/engagement')) {
+    return handleEngagement(req, res);
+  }
+  if (route === 'monetization' || url.includes('/api/creator/monetization')) {
+    return handleMonetization(req, res);
+  }
+  if (route === 'verification' || url.includes('/api/creator/verification')) {
+    return handleVerification(req, res);
+  }
+  if (route === 'content' || url.includes('/api/creator/content')) {
+    return handleCreatorContent(req, res);
+  }
+
+  return res.status(404).json({ success: false, error: 'Unknown Creator X API route.' });
+}

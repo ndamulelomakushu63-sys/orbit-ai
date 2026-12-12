@@ -72,7 +72,7 @@ export default async function handler(req: any, res: any) {
 
     const host = req.headers?.host;
     const protocol = req.headers?.["x-forwarded-proto"] || "https";
-    const origin = process.env.APP_URL || (host ? `${protocol}://${host}` : "https://orbitai.co.za");
+    const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creatorx.app");
 
     let returnUrl = `${origin}?payment_success=true`;
     let cancelUrl = `${origin}?payment_cancelled=true`;
@@ -83,19 +83,19 @@ export default async function handler(req: any, res: any) {
     const notifyUrl = `${origin}/api/payfast/notify`;
 
     let amount = "99.99";
-    let itemName = "Orbit AI Pro Monthly";
+    let itemName = "Creator X Pro Monthly";
     if (plan === "Yearly" || plan === "Annually") {
       amount = "1188.00";
-      itemName = "Orbit AI Pro Yearly";
+      itemName = "Creator X Pro Yearly";
     } else if (plan === "business-registration") {
       amount = "159.00";
-      itemName = "Orbit AI Business Registration";
+      itemName = "Creator X Business Registration";
     }
 
     // Split name into first and last
-    const nameParts = (name || "Orbit AI User").split(" ");
-    const nameFirst = nameParts[0] || "Orbit";
-    const nameLast = nameParts.slice(1).join(" ") || "User";
+    const nameParts = (name || "Creator X User").split(" ");
+    const nameFirst = nameParts[0] || "Creator";
+    const nameLast = nameParts.slice(1).join(" ") || "X";
 
     const data: Record<string, string> = {
       merchant_id: merchantId,

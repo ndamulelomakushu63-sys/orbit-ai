@@ -43,7 +43,7 @@ export const HelpSupportScreen: React.FC = () => {
     setSupportTickets(prev => [newTicket, ...prev]);
     setTicketSubject('');
     setTicketMsg('');
-    alert("Ticket lodged successfully! An Orbit AI technical engineer will reply inside this screen shortly.");
+    alert("Ticket lodged successfully! An Creator X technical engineer will reply inside this screen shortly.");
 
     // Simulate an offline staff resolution support reply in 4 seconds!
     setTimeout(() => {
@@ -52,7 +52,7 @@ export const HelpSupportScreen: React.FC = () => {
           return {
             ...t,
             status: "Resolved" as const,
-            reply: "Thank you for contacting Orbit AI customer support. We have processed your inquiry and verified your profile status. Your concern is now successfully resolved."
+            reply: "Thank you for contacting Creator X customer support. We have processed your inquiry and verified your profile status. Your concern is now successfully resolved."
           };
         }
         return t;

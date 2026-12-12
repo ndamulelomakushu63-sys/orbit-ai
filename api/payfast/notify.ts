@@ -62,8 +62,13 @@ export default async function handler(req: any, res: any) {
 
     console.log("[PayFast ITN] Signature Verification Succeeded!");
 
-    // 2. Validate against PayFast server (Postback)
-    const isSandbox = pfData.merchant_id === "10000100" || String(process.env.PAYFAST_MERCHANT_ID) === "10000100" || process.env.PAYFAST_SANDBOX === "true";
+    // 2. Validate against PayFast server (Postback) & configured Merchant ID
+    const configuredMerchantId = process.env.PAYFAST_MERCHANT_ID?.trim() || "";
+    if (!configuredMerchantId || String(pfData.merchant_id || "") !== configuredMerchantId) {
+      console.error("[PayFast ITN] Merchant ID mismatch.");
+      return res.status(400).send("Invalid merchant ID");
+    }
+    const isSandbox = process.env.PAYFAST_SANDBOX === "true" || configuredMerchantId === "10000100";
     const validateUrl = isSandbox 
       ? "https://sandbox.payfast.co.za/eng/query/validate" 
       : "https://www.payfast.co.za/eng/query/validate";
@@ -202,7 +207,7 @@ export default async function handler(req: any, res: any) {
       return res.status(200).send("OK");
     }
 
-    // ROUTE B: ORBIT MARKET ORDER FLOW
+    // ROUTE B: CREATOR X MARKET ORDER FLOW
     else if (plan === "market-order" || userId?.startsWith("order-") || pfData.custom_str1 === "market-order") {
       const orderId = pfData.custom_str2 || pfData.custom_str3 || userId;
       console.log(`[PayFast ITN] Processing Market Order payment for Order Ref: ${orderId}...`);
@@ -347,12 +352,18 @@ export default async function handler(req: any, res: any) {
       return res.status(200).send("OK");
     }
 
-    // ROUTE C: ORBIT PRO SUBSCRIPTION FLOW
+    // ROUTE C: CREATOR X PRO SUBSCRIPTION FLOW
     else if (paymentStatus === "COMPLETE") {
+      const isYearly = plan === "Yearly" || plan === "Annually";
+      const expectedAmount = isYearly ? 1188.0 : 99.99;
+      if (Math.abs(expectedAmount - amountGross) > 0.05) {
+        console.error(`[PayFast ITN] Pro Subscription Amount Mismatch! Expected: R${expectedAmount}, Received: R${amountGross}`);
+        return res.status(400).send("Payment amount mismatch");
+      }
+
       console.log(`[PayFast ITN] Payment is COMPLETE. Upgrading user ${userId} to PRO...`);
       
       const startDate = new Date().toISOString();
-      const isYearly = plan === "Yearly" || plan === "Annually";
       const durationDays = isYearly ? 365 : 30;
       const endDate = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString();
 
