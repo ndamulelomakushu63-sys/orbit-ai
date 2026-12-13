@@ -1,10 +1,46 @@
 import React, { useState, useEffect } from 'react';
 import { X, Eye, EyeOff, AlertCircle, CheckCircle } from 'lucide-react';
-import { supabase } from '../../services/supabase';
+import { supabase, dbFetchProfileById, dbUpsertProfile } from '../../services/supabase';
 import { useCreatorX } from '../../services/creatorxState';
+import { UserPlan, UserProfile } from '../../types';
 import { CreatorXLoader } from './CreatorXLoader';
 
 type AuthFormMode = 'login' | 'signup' | 'forgot' | 'reset';
+
+function isFetchOrServerError(err?: any, status?: number, data?: any): boolean {
+  if (typeof status === 'number' && status >= 500) return true;
+  if (data?.code === 'SUPABASE_FETCH_FAILED') return true;
+  if (!err) return false;
+  if (err?.name === 'AbortError') return false;
+  const msg = String(err?.message || err || '').toLowerCase();
+  const name = String(err?.name || '').toLowerCase();
+  return (
+    name === 'typeerror' ||
+    name.includes('authretryablefetcherror') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('fetch failed') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed')
+  );
+}
+
+function formatAuthError(err: any, fallback: string): string {
+  if (err?.name === 'AbortError') {
+    return 'The request timed out. Please check your internet connection and try again.';
+  }
+  const msg = typeof err?.message === 'string' ? err.message.trim() : '';
+  const lower = msg.toLowerCase();
+  if (
+    !msg ||
+    lower.includes('failed to fetch') ||
+    lower.includes('fetch failed') ||
+    lower.includes('networkerror') ||
+    lower.includes('load failed')
+  ) {
+    return 'Unable to reach Supabase authentication. Please verify your internet connection and Supabase configuration.';
+  }
+  return msg || fallback;
+}
 
 export const AuthModal: React.FC = () => {
   const {
@@ -79,11 +115,11 @@ export const AuthModal: React.FC = () => {
     setLoading(true);
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    const timeoutId = setTimeout(() => controller.abort(), 14000);
 
     try {
       if (isForgot) {
-        const cleanEmail = email.trim();
+        const cleanEmail = email.trim().toLowerCase();
         if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
           setErrorMsg('Please enter a valid email address.');
           setLoading(false);
@@ -91,20 +127,45 @@ export const AuthModal: React.FC = () => {
           return;
         }
 
-        const response = await fetch('/api/auth/forgot-password', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({ email: cleanEmail })
-        });
-        const data = await response.json().catch(() => null);
-        if (!response.ok || !data?.success) {
-          setErrorMsg(data?.error || 'Could not send recovery email. Please try again.');
+        let apiRes: Response | null = null;
+        let apiData: any = null;
+        let apiFetchErr: any = null;
+
+        try {
+          apiRes = await fetch('/api/auth/forgot-password', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({ email: cleanEmail })
+          });
+          apiData = await apiRes.json().catch(() => null);
+        } catch (err) {
+          apiFetchErr = err;
+        }
+
+        if (apiRes && apiRes.ok && apiData?.success) {
+          setSuccessMsg(apiData.message || 'Check your email for the Creator X password recovery link.');
+        } else if (apiRes && apiRes.status >= 400 && apiRes.status < 500 && apiData?.code !== 'SUPABASE_FETCH_FAILED') {
+          setErrorMsg(apiData?.error || 'Could not send recovery email. Please try again.');
+          setLoading(false);
+          return;
+        } else if (isFetchOrServerError(apiFetchErr, apiRes?.status, apiData)) {
+          const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creatorx.app';
+          const { error: sbErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+            redirectTo: `${origin}/?type=recovery`
+          });
+          if (sbErr) {
+            setErrorMsg(formatAuthError(sbErr, 'Could not send recovery email. Please try again.'));
+            setLoading(false);
+            return;
+          }
+          setSuccessMsg('If an account matches that email, a password recovery link has been sent.');
+        } else {
+          setErrorMsg(apiData?.error || 'Could not send recovery email. Please try again.');
           setLoading(false);
           return;
         }
-        setSuccessMsg(data.message || 'Check your email for the Creator X password recovery link.');
       } else if (isReset) {
         if (password.length < 6) {
           setErrorMsg('New password must be at least 6 characters.');
@@ -139,13 +200,13 @@ export const AuthModal: React.FC = () => {
           });
           const data = await res.json().catch(() => null);
           if (!res.ok || !data?.success) {
-            setErrorMsg(data?.error || sbErr?.message || 'Recovery session expired. Please request a new reset link.');
+            setErrorMsg(data?.error || formatAuthError(sbErr, 'Recovery session expired. Please request a new reset link.'));
             setLoading(false);
             return;
           }
           updated = true;
         } else {
-          setErrorMsg(sbErr?.message || 'Recovery session expired. Please request a new reset link.');
+          setErrorMsg(formatAuthError(sbErr, 'Recovery session expired. Please request a new reset link.'));
           setLoading(false);
           return;
         }
@@ -162,92 +223,234 @@ export const AuthModal: React.FC = () => {
           }, 900);
         }
       } else if (isRegister) {
-        if (!name.trim()) {
+        const cleanName = name.trim();
+        const rawHandle = username.trim().replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+        const cleanEmail = email.trim().toLowerCase();
+
+        if (!cleanName) {
           setErrorMsg('Please enter your full name.');
           setLoading(false);
           clearTimeout(timeoutId);
           return;
         }
+        if (!rawHandle || rawHandle.length < 3) {
+          setErrorMsg('Username must be at least 3 characters (letters, numbers, or underscores).');
+          setLoading(false);
+          clearTimeout(timeoutId);
+          return;
+        }
+        if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+          setErrorMsg('Please enter a valid email address.');
+          setLoading(false);
+          clearTimeout(timeoutId);
+          return;
+        }
+        if (password.length < 6) {
+          setErrorMsg('Password must be at least 6 characters.');
+          setLoading(false);
+          clearTimeout(timeoutId);
+          return;
+        }
 
-        const rawHandle = username.replace(/^@+/, '');
-        const cleanUsername = (rawHandle || name).toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'creator';
+        let apiRes: Response | null = null;
+        let apiData: any = null;
+        let apiFetchErr: any = null;
 
-        const response = await fetch('/api/auth/signup', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            email: email.trim(),
+        try {
+          apiRes = await fetch('/api/auth/signup', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              email: cleanEmail,
+              password,
+              name: cleanName,
+              username: rawHandle
+            })
+          });
+          apiData = await apiRes.json().catch(() => null);
+        } catch (err) {
+          apiFetchErr = err;
+        }
+
+        if (apiRes && apiRes.ok && apiData?.success && apiData?.user) {
+          if (apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
+            await supabase.auth
+              .setSession({
+                access_token: apiData.sessionToken,
+                refresh_token: apiData.refreshToken
+              })
+              .catch(() => {});
+          }
+          setAuthSessionToken(apiData.sessionToken || null);
+          setCurrentUser(apiData.user);
+          setSuccessMsg(
+            apiData.requiresEmailConfirmation
+              ? 'Account created! Check your email to confirm.'
+              : 'Account created successfully!'
+          );
+          setTimeout(() => {
+            setAuthModalOpen(false);
+          }, 750);
+        } else if (apiRes && apiRes.status >= 400 && apiRes.status < 500 && apiData?.code !== 'SUPABASE_FETCH_FAILED') {
+          setErrorMsg(apiData?.error || 'Could not create your account. Please verify your details.');
+          setLoading(false);
+          return;
+        } else if (isFetchOrServerError(apiFetchErr, apiRes?.status, apiData)) {
+          const { data: sbData, error: sbErr } = await supabase.auth.signUp({
+            email: cleanEmail,
             password,
-            name: name.trim(),
-            username: cleanUsername
-          })
-        });
+            options: {
+              data: {
+                name: cleanName,
+                username: rawHandle,
+                avatar_url: ''
+              }
+            }
+          });
 
-        const data = await response.json().catch(() => null);
-        if (!response.ok || !data?.success || !data?.user) {
-          setErrorMsg(data?.error || 'Could not create your account. Please verify your details.');
+          if (sbErr || !sbData?.user) {
+            setErrorMsg(formatAuthError(sbErr, 'Could not create your account. Please try again.'));
+            setLoading(false);
+            return;
+          }
+
+          const newUser: UserProfile = {
+            uid: sbData.user.id,
+            name: cleanName,
+            email: cleanEmail,
+            username: rawHandle,
+            avatarUrl: '',
+            bio: 'Creating on Creator X.',
+            plan: UserPlan.FREE,
+            balance: 0,
+            referralCode: `CX-${sbData.user.id.substring(0, 6).toUpperCase()}`,
+            agentStatus: false,
+            createdAt: sbData.user.created_at || new Date().toISOString()
+          };
+
+          if (sbData.session?.access_token) {
+            await dbUpsertProfile(newUser).catch(() => false);
+          }
+
+          setAuthSessionToken(sbData.session?.access_token || null);
+          setCurrentUser(newUser);
+          setSuccessMsg(
+            !sbData.session
+              ? 'Account created! Check your email to confirm.'
+              : 'Account created successfully!'
+          );
+          setTimeout(() => {
+            setAuthModalOpen(false);
+          }, 750);
+        } else {
+          setErrorMsg(apiData?.error || 'Could not create your account. Please verify your details.');
           setLoading(false);
           return;
         }
-
-        if (data.source === 'supabase' && data.sessionToken && data.refreshToken) {
-          supabase.auth.setSession({
-            access_token: data.sessionToken,
-            refresh_token: data.refreshToken
-          }).catch(() => {});
-        }
-
-        setAuthSessionToken(data.sessionToken || null);
-        setCurrentUser(data.user);
-        setSuccessMsg(data.requiresEmailConfirmation ? 'Account created! Check your email to confirm.' : 'Account created successfully!');
-        setTimeout(() => {
-          setAuthModalOpen(false);
-        }, 750);
       } else {
-        const response = await fetch('/api/auth/login', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            email: email.trim(),
-            password
-          })
-        });
-
-        const data = await response.json().catch(() => null);
-        if (!response.ok || !data?.success || !data?.user) {
-          setErrorMsg(data?.error || 'Invalid email or password.');
+        const cleanEmail = email.trim().toLowerCase();
+        if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+          setErrorMsg('Please enter a valid email address.');
           setLoading(false);
+          clearTimeout(timeoutId);
+          return;
+        }
+        if (!password) {
+          setErrorMsg('Please enter your password.');
+          setLoading(false);
+          clearTimeout(timeoutId);
           return;
         }
 
-        if (data.source === 'supabase' && data.sessionToken && data.refreshToken) {
-          supabase.auth.setSession({
-            access_token: data.sessionToken,
-            refresh_token: data.refreshToken
-          }).catch(() => {});
+        let apiRes: Response | null = null;
+        let apiData: any = null;
+        let apiFetchErr: any = null;
+
+        try {
+          apiRes = await fetch('/api/auth/login', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              email: cleanEmail,
+              password
+            })
+          });
+          apiData = await apiRes.json().catch(() => null);
+        } catch (err) {
+          apiFetchErr = err;
         }
 
-        setAuthSessionToken(data.sessionToken || null);
-        setCurrentUser(data.user);
-        setSuccessMsg('Signed in successfully!');
-        setTimeout(() => {
-          setAuthModalOpen(false);
-        }, 750);
+        if (apiRes && apiRes.ok && apiData?.success && apiData?.user) {
+          if (apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
+            await supabase.auth
+              .setSession({
+                access_token: apiData.sessionToken,
+                refresh_token: apiData.refreshToken
+              })
+              .catch(() => {});
+          }
+          setAuthSessionToken(apiData.sessionToken || null);
+          setCurrentUser(apiData.user);
+          setSuccessMsg('Signed in successfully!');
+          setTimeout(() => {
+            setAuthModalOpen(false);
+          }, 750);
+        } else if (apiRes && apiRes.status >= 400 && apiRes.status < 500 && apiData?.code !== 'SUPABASE_FETCH_FAILED') {
+          setErrorMsg(apiData?.error || 'Invalid email or password.');
+          setLoading(false);
+          return;
+        } else if (isFetchOrServerError(apiFetchErr, apiRes?.status, apiData)) {
+          const { data: sbData, error: sbErr } = await supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password
+          });
+
+          if (sbErr || !sbData?.user) {
+            setErrorMsg(formatAuthError(sbErr, 'Invalid email or password.'));
+            setLoading(false);
+            return;
+          }
+
+          const u = sbData.user;
+          const dbProfile = await dbFetchProfileById(u.id).catch(() => null);
+          const cleanHandle =
+            dbProfile?.username ||
+            u.user_metadata?.username ||
+            u.email?.split('@')[0] ||
+            'creator';
+
+          const profile: UserProfile = {
+            uid: u.id,
+            name: dbProfile?.name || u.user_metadata?.name || cleanHandle,
+            email: dbProfile?.email || u.email || cleanEmail,
+            username: cleanHandle,
+            avatarUrl: dbProfile?.avatarUrl || u.user_metadata?.avatar_url || '',
+            bio: dbProfile?.bio || u.user_metadata?.bio || 'Creating on Creator X.',
+            plan: dbProfile?.plan || UserPlan.FREE,
+            balance: Number(dbProfile?.balance ?? 0),
+            referralCode: dbProfile?.referralCode || `CX-${u.id.substring(0, 6).toUpperCase()}`,
+            agentStatus: Boolean(dbProfile?.agentStatus),
+            createdAt: dbProfile?.createdAt || u.created_at || new Date().toISOString()
+          };
+
+          setAuthSessionToken(sbData.session?.access_token || null);
+          setCurrentUser(profile);
+          setSuccessMsg('Signed in successfully!');
+          setTimeout(() => {
+            setAuthModalOpen(false);
+          }, 750);
+        } else {
+          setErrorMsg(apiData?.error || 'Invalid email or password.');
+          setLoading(false);
+          return;
+        }
       }
     } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        setErrorMsg('The request timed out. Please check your connection and try again.');
-      } else {
-        const msg =
-          typeof err?.message === 'string' && !err.message.toLowerCase().includes('failed to fetch')
-            ? err.message
-            : 'Unable to connect to the authentication service. Please try again.';
-        setErrorMsg(msg);
-      }
+      setErrorMsg(formatAuthError(err, 'Unable to connect to authentication. Please try again.'));
     } finally {
       clearTimeout(timeoutId);
       setLoading(false);
@@ -255,23 +458,23 @@ export const AuthModal: React.FC = () => {
   };
 
   const headingText = isRegister
-    ? 'Create your account.'
+    ? 'Create account'
     : isForgot
-      ? 'Reset password.'
+      ? 'Reset password'
       : isReset
-        ? 'Set new password.'
-        : 'Sign in.';
+        ? 'Set new password'
+        : 'Sign in';
 
   const subtitleText = isRegister
     ? 'Your creativity deserves to be discovered.'
     : isForgot
-      ? 'Enter your email address and we will send you a password recovery link.'
+      ? 'Enter your email for a password recovery link.'
       : isReset
-        ? 'Choose a new password for your Creator X account.'
+        ? 'Choose a new password for your account.'
         : 'Welcome back to Creator X.';
 
   const submitLabel = loading
-    ? 'Processing...'
+    ? 'Please wait...'
     : isRegister
       ? 'Create account'
       : isForgot
@@ -296,33 +499,33 @@ export const AuthModal: React.FC = () => {
       className="fixed inset-0 z-[90] w-full h-[100dvh] bg-white text-black flex flex-col overflow-hidden pt-safe pb-safe animate-fade-in"
     >
       {/* Minimal Header */}
-      <header className="shrink-0 w-full h-16 px-6 sm:px-10 flex items-center justify-between">
-        <span className="text-[18px] font-bold tracking-[0.08em] uppercase text-black select-none whitespace-nowrap">
+      <header className="shrink-0 w-full h-14 px-5 sm:px-8 flex items-center justify-between">
+        <span className="text-[15px] font-bold tracking-[0.08em] uppercase text-black select-none whitespace-nowrap">
           CREATOR <span className="text-red-600">X</span>
         </span>
         <button
           type="button"
           onClick={() => setAuthModalOpen(false)}
-          className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-neutral-900 hover:text-black transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-lg"
+          className="min-w-[40px] min-h-[40px] -mr-1.5 flex items-center justify-center text-black hover:opacity-70 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-lg"
           aria-label="Close"
         >
-          <X className="w-6 h-6 stroke-[1.75]" />
+          <X className="w-5 h-5 stroke-[1.75]" />
         </button>
       </header>
 
       {/* Scrollable Auth Body */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-        <div className="w-full max-w-[420px] mx-auto px-6 sm:px-8 pt-6 sm:pt-12 pb-8 min-h-full flex flex-col justify-between">
+        <div className="w-full max-w-[380px] mx-auto px-5 sm:px-6 pt-2 sm:pt-7 pb-5 min-h-full flex flex-col justify-between">
           <div>
-            {/* Main Heading */}
-            <div className="space-y-2">
+            {/* Compact Heading */}
+            <div className="space-y-1">
               <h1
                 id="cx-auth-heading"
-                className="text-[26px] sm:text-[30px] font-semibold tracking-tight text-black leading-tight [text-wrap:balance]"
+                className="text-[20px] sm:text-[22px] font-semibold tracking-tight text-black leading-snug"
               >
                 {headingText}
               </h1>
-              <p className="text-[15px] text-neutral-900 leading-snug">
+              <p className="text-[12.5px] sm:text-[13px] text-black leading-snug">
                 {subtitleText}
               </p>
             </div>
@@ -330,7 +533,7 @@ export const AuthModal: React.FC = () => {
             {errorMsg && (
               <div
                 role="alert"
-                className="mt-5 py-2.5 px-3 rounded-xl bg-red-50 text-red-700 text-[13px] font-medium flex items-start gap-2"
+                className="mt-3.5 py-2 px-3 rounded-lg bg-red-50 text-red-700 text-[12px] font-medium flex items-start gap-2"
               >
                 <AlertCircle className="w-4 h-4 stroke-[1.75] text-red-600 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
@@ -340,20 +543,20 @@ export const AuthModal: React.FC = () => {
             {successMsg && (
               <div
                 role="status"
-                className="mt-5 py-2.5 px-3 rounded-xl bg-blue-50 text-blue-700 text-[13px] font-medium flex items-start gap-2"
+                className="mt-3.5 py-2 px-3 rounded-lg bg-blue-50 text-blue-700 text-[12px] font-medium flex items-start gap-2"
               >
                 <CheckCircle className="w-4 h-4 stroke-[1.75] text-blue-600 shrink-0 mt-0.5" />
                 <span>{successMsg}</span>
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="mt-9 sm:mt-10 space-y-6">
+            <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-3.5">
               {isRegister && (
                 <>
                   <div className="border-b border-neutral-200 focus-within:border-blue-600 transition-colors">
                     <label
                       htmlFor="cx-auth-name"
-                      className="block text-[13px] font-medium text-neutral-900 mb-1"
+                      className="block text-[12px] font-medium text-black mb-0.5"
                     >
                       Full name
                     </label>
@@ -366,20 +569,22 @@ export const AuthModal: React.FC = () => {
                       onFocus={handleInputFocus}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="Enter your full name"
-                      className="w-full min-h-[44px] py-2 bg-transparent text-[16px] text-black placeholder-neutral-400 focus:outline-none"
+                      className="w-full min-h-[38px] py-1.5 bg-transparent text-[14px] text-black placeholder-neutral-400 focus:outline-none"
                     />
                   </div>
 
                   <div className="border-b border-neutral-200 focus-within:border-blue-600 transition-colors">
                     <label
                       htmlFor="cx-auth-username"
-                      className="block text-[13px] font-medium text-neutral-900 mb-1"
+                      className="block text-[12px] font-medium text-black mb-0.5"
                     >
                       Username
                     </label>
                     <input
                       id="cx-auth-username"
                       type="text"
+                      required
+                      minLength={3}
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
@@ -392,7 +597,7 @@ export const AuthModal: React.FC = () => {
                         setUsername(raw.startsWith('@') ? (stripped ? `@${stripped}` : '@') : stripped);
                       }}
                       placeholder="@username"
-                      className="w-full min-h-[44px] py-2 bg-transparent text-[16px] text-black placeholder-neutral-400 focus:outline-none"
+                      className="w-full min-h-[38px] py-1.5 bg-transparent text-[14px] text-black placeholder-neutral-400 focus:outline-none"
                     />
                   </div>
                 </>
@@ -402,7 +607,7 @@ export const AuthModal: React.FC = () => {
                 <div className="border-b border-neutral-200 focus-within:border-blue-600 transition-colors">
                   <label
                     htmlFor="cx-auth-email"
-                    className="block text-[13px] font-medium text-neutral-900 mb-1"
+                    className="block text-[12px] font-medium text-black mb-0.5"
                   >
                     Email address
                   </label>
@@ -417,18 +622,18 @@ export const AuthModal: React.FC = () => {
                     value={email}
                     onFocus={handleInputFocus}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Enter your email address"
-                    className="w-full min-h-[44px] py-2 bg-transparent text-[16px] text-black placeholder-neutral-400 focus:outline-none"
+                    placeholder="you@example.com"
+                    className="w-full min-h-[38px] py-1.5 bg-transparent text-[14px] text-black placeholder-neutral-400 focus:outline-none"
                   />
                 </div>
               )}
 
               {!isForgot && (
                 <div className="border-b border-neutral-200 focus-within:border-blue-600 transition-colors">
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between mb-0.5">
                     <label
                       htmlFor="cx-auth-password"
-                      className="block text-[13px] font-medium text-neutral-900"
+                      className="block text-[12px] font-medium text-black"
                     >
                       {isReset ? 'New password' : 'Password'}
                     </label>
@@ -436,13 +641,13 @@ export const AuthModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => switchMode('forgot')}
-                        className="text-[12px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                        className="text-[11.5px] font-semibold text-blue-600 hover:underline cursor-pointer"
                       >
                         Forgot password?
                       </button>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 min-h-[44px]">
+                  <div className="flex items-center gap-2 min-h-[38px]">
                     <input
                       id="cx-auth-password"
                       type={showPassword ? 'text' : 'password'}
@@ -454,20 +659,20 @@ export const AuthModal: React.FC = () => {
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={
                         isRegister
-                          ? 'Create a password'
+                          ? 'At least 6 characters'
                           : isReset
-                            ? 'Enter new password (min 6 chars)'
+                            ? 'At least 6 characters'
                             : 'Enter your password'
                       }
-                      className="w-full py-2 bg-transparent text-[16px] text-black placeholder-neutral-400 focus:outline-none"
+                      className="w-full py-1.5 bg-transparent text-[14px] text-black placeholder-neutral-400 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
-                      className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-neutral-900 hover:text-black transition-colors cursor-pointer shrink-0"
+                      className="min-w-[36px] min-h-[36px] -mr-1 flex items-center justify-center text-black hover:opacity-70 transition-opacity cursor-pointer shrink-0"
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
                     >
-                      {showPassword ? <EyeOff className="w-[18px] h-[18px]" /> : <Eye className="w-[18px] h-[18px]" />}
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                 </div>
@@ -477,7 +682,7 @@ export const AuthModal: React.FC = () => {
                 <div className="border-b border-neutral-200 focus-within:border-blue-600 transition-colors">
                   <label
                     htmlFor="cx-auth-confirm-password"
-                    className="block text-[13px] font-medium text-neutral-900 mb-1"
+                    className="block text-[12px] font-medium text-black mb-0.5"
                   >
                     Confirm new password
                   </label>
@@ -491,16 +696,16 @@ export const AuthModal: React.FC = () => {
                     onFocus={handleInputFocus}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-enter your new password"
-                    className="w-full min-h-[44px] py-2 bg-transparent text-[16px] text-black placeholder-neutral-400 focus:outline-none"
+                    className="w-full min-h-[38px] py-1.5 bg-transparent text-[14px] text-black placeholder-neutral-400 focus:outline-none"
                   />
                 </div>
               )}
 
-              <div className="pt-4">
+              <div className="pt-2.5">
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full h-[50px] bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-semibold text-[15px] rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  className="w-full h-[42px] bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-semibold text-[13.5px] rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
                   <span>{submitLabel}</span>
                   {!loading && <span aria-hidden="true">→</span>}
@@ -510,21 +715,21 @@ export const AuthModal: React.FC = () => {
           </div>
 
           {/* Centered Bottom Switch Section */}
-          <div className="pt-8 pb-2 text-center">
+          <div className="pt-5 pb-1 text-center">
             {isForgot || isReset ? (
               <button
                 type="button"
                 onClick={() => switchMode('login')}
-                className="min-h-[44px] px-3 text-[14px] text-neutral-900 transition-colors cursor-pointer"
+                className="min-h-[40px] px-3 text-[13px] text-black transition-colors cursor-pointer"
               >
                 Remembered your password?{' '}
-                <span className="font-semibold text-blue-600 hover:underline">Back to sign in</span>
+                <span className="font-semibold text-blue-600 hover:underline">Sign in</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => switchMode(isRegister ? 'login' : 'signup')}
-                className="min-h-[44px] px-3 text-[14px] text-neutral-900 transition-colors cursor-pointer"
+                className="min-h-[40px] px-3 text-[13px] text-black transition-colors cursor-pointer"
               >
                 {isRegister ? (
                   <>
@@ -548,7 +753,7 @@ export const AuthModal: React.FC = () => {
           variant="overlay"
           theme="light"
           showWordmark
-          timeoutMs={12000}
+          timeoutMs={14000}
           label={loaderLabel}
           onSkip={() => setLoading(false)}
           skipLabel="Cancel"

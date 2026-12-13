@@ -13,22 +13,33 @@ import {
 const DEFAULT_SUPABASE_URL = "https://ptpnvrgzdnawvvxrkkid.supabase.co";
 const DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cG52cmd6ZG5hd3Z2eHJra2lkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3Mzg3ODcsImV4cCI6MjA5ODMxNDc4N30.MUUTitnP27N5Alvyq3W_ntVc8P0NhjhaVWllfU9u_IM";
 
+function sanitizeClientEnv(val: any): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
 function getValidUrl(url: any, fallback: string): string {
-  if (typeof url === 'string' && url.trim() !== '') {
-    const trimmed = url.trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return trimmed;
-    }
+  const trimmed = sanitizeClientEnv(url).replace(/\/+$/, '');
+  if (
+    (trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
+    !trimmed.includes('your_supabase_') &&
+    !/[\r\n]/.test(trimmed)
+  ) {
+    return trimmed;
   }
   return fallback;
 }
 
 function getValidKey(key: any, fallback: string): string {
-  if (typeof key === 'string' && key.trim() !== '') {
-    const trimmed = key.trim();
-    if (trimmed.length > 10 && !trimmed.includes('[PASTE') && !trimmed.includes('YOUR_PUBLISHABLE_KEY')) {
-      return trimmed;
-    }
+  const trimmed = sanitizeClientEnv(key);
+  if (
+    trimmed.length > 20 &&
+    !trimmed.includes('[PASTE') &&
+    !trimmed.includes('YOUR_PUBLISHABLE_KEY') &&
+    !trimmed.includes('your_supabase_') &&
+    !/[\r\n]/.test(trimmed)
+  ) {
+    return trimmed;
   }
   return fallback;
 }

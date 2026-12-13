@@ -306,23 +306,43 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
       if (!isLocalGuest) {
         let token = authSessionToken;
         if (currentUser?.email) {
-          const verifyRes = await fetch('/api/auth/login', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              email: currentUser.email,
-              password: currentPassword
-            })
-          });
-          const verifyData = await verifyRes.json().catch(() => null);
-          if (!verifyRes.ok) {
+          let verifyRes: Response | null = null;
+          let verifyData: any = null;
+          let verifyFetchErr: any = null;
+          try {
+            verifyRes = await fetch('/api/auth/login', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                email: currentUser.email,
+                password: currentPassword
+              })
+            });
+            verifyData = await verifyRes.json().catch(() => null);
+          } catch (err) {
+            verifyFetchErr = err;
+          }
+
+          if (verifyRes && verifyRes.ok) {
+            if (verifyData?.sessionToken) {
+              token = verifyData.sessionToken;
+            }
+          } else if (verifyRes && verifyRes.status >= 400 && verifyRes.status < 500 && verifyData?.code !== 'SUPABASE_FETCH_FAILED') {
             setErrorMsg(verifyRes.status === 401 ? 'Current password is incorrect.' : (verifyData?.error || 'Could not verify your current password.'));
             setPasswordLoading(false);
             return;
-          }
-          if (verifyData?.sessionToken) {
-            token = verifyData.sessionToken;
+          } else if (verifyFetchErr || (verifyRes && verifyRes.status >= 500) || verifyData?.code === 'SUPABASE_FETCH_FAILED') {
+            const { data: sbLogin, error: sbLoginErr } = await supabase.auth.signInWithPassword({
+              email: currentUser.email,
+              password: currentPassword
+            });
+            if (sbLoginErr || !sbLogin?.session?.access_token) {
+              setErrorMsg(sbLoginErr?.message || 'Current password is incorrect.');
+              setPasswordLoading(false);
+              return;
+            }
+            token = sbLogin.session.access_token;
           }
         }
         if (!token) {
@@ -334,20 +354,38 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
           setPasswordLoading(false);
           return;
         }
-        const res = await fetch('/api/auth/update-password', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
-          },
-          body: JSON.stringify({ newPassword })
-        });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.success) {
-          setErrorMsg(data?.error || 'Could not update password. Try again.');
-          setPasswordLoading(false);
-          return;
+
+        let res: Response | null = null;
+        let data: any = null;
+        let updateFetchErr: any = null;
+        try {
+          res = await fetch('/api/auth/update-password', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`
+            },
+            body: JSON.stringify({ newPassword })
+          });
+          data = await res.json().catch(() => null);
+        } catch (err) {
+          updateFetchErr = err;
+        }
+
+        if (!res || !res.ok || !data?.success) {
+          if (updateFetchErr || (res && res.status >= 500)) {
+            const { error: sbUpdateErr } = await supabase.auth.updateUser({ password: newPassword });
+            if (sbUpdateErr) {
+              setErrorMsg(sbUpdateErr.message || 'Could not update password. Try again.');
+              setPasswordLoading(false);
+              return;
+            }
+          } else {
+            setErrorMsg(data?.error || 'Could not update password. Try again.');
+            setPasswordLoading(false);
+            return;
+          }
         }
       }
       setCurrentPassword('');

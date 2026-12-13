@@ -1,12 +1,29 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 
+function sanitizeEnvValue(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
 function getValidUrl(url: unknown, fallback: string): string {
-  if (typeof url === 'string' && url.trim() !== '') {
-    const trimmed = url.trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return trimmed;
-    }
+  const trimmed = sanitizeEnvValue(url).replace(/\/+$/, '');
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  return fallback;
+}
+
+function getValidKey(key: unknown, fallback: string): string {
+  const trimmed = sanitizeEnvValue(key);
+  if (
+    trimmed.length > 20 &&
+    !trimmed.includes('[PASTE') &&
+    !trimmed.includes('your_supabase_') &&
+    !trimmed.includes('YOUR_PUBLISHABLE_KEY') &&
+    !/[\r\n]/.test(trimmed)
+  ) {
+    return trimmed;
   }
   return fallback;
 }
@@ -15,13 +32,12 @@ const supabaseUrl = getValidUrl(
   process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL,
   'https://ptpnvrgzdnawvvxrkkid.supabase.co'
 );
-const supabaseAnonKey =
-  process.env.SUPABASE_ANON_KEY ||
-  process.env.VITE_SUPABASE_ANON_KEY ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cG52cmd6ZG5hd3Z2eHJra2lkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3Mzg3ODcsImV4cCI6MjA5ODMxNDc4N30.MUUTitnP27N5Alvyq3W_ntVc8P0NhjhaVWllfU9u_IM';
-const supabaseKey =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  supabaseAnonKey;
+const supabaseAnonKey = getValidKey(
+  process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY,
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cG52cmd6ZG5hd3Z2eHJra2lkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3Mzg3ODcsImV4cCI6MjA5ODMxNDc4N30.MUUTitnP27N5Alvyq3W_ntVc8P0NhjhaVWllfU9u_IM'
+);
+const serviceRoleKey = getValidKey(process.env.SUPABASE_SERVICE_ROLE_KEY, '');
+const supabaseKey = serviceRoleKey || supabaseAnonKey;
 
 const supabase = supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
@@ -141,8 +157,8 @@ async function resolveAuthenticatedUser(req: any): Promise<{ uid: string; email?
 }
 
 function getSupabaseForUser(bearer?: string) {
-  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    return createClient(supabaseUrl, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+  if (serviceRoleKey) {
+    return createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false }
     });
   }
@@ -150,6 +166,32 @@ function getSupabaseForUser(bearer?: string) {
     auth: { persistSession: false, autoRefreshToken: false },
     global: bearer ? { headers: { Authorization: `Bearer ${bearer}` } } : undefined
   });
+}
+
+function parseRequestBody(req: any): Record<string, any> {
+  if (!req?.body) return {};
+  if (typeof req.body === 'string') {
+    try {
+      const parsed = JSON.parse(req.body);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof req.body === 'object' ? req.body : {};
+}
+
+function isSupabaseFetchError(err: any): boolean {
+  const msg = String(err?.message || err || '').toLowerCase();
+  const name = String(err?.name || '').toLowerCase();
+  return (
+    msg.includes('fetch failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('enotfound') ||
+    msg.includes('econnrefused') ||
+    msg.includes('etimedout') ||
+    name.includes('authretryablefetcherror')
+  );
 }
 
 function mapVideoRow(row: any) {
@@ -356,16 +398,25 @@ async function handleAuthSignup(req: any, res: any) {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
   if (!supabase) {
-    return res.status(503).json({ success: false, error: 'Authentication database service is not configured.' });
+    return res.status(503).json({ success: false, code: 'SUPABASE_NOT_CONFIGURED', error: 'Authentication database service is not configured.' });
   }
 
-  const { email, password, name, username } = req.body || {};
+  const body = parseRequestBody(req);
+  const { email, password, name, username } = body;
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase().slice(0, 120) : '';
   const cleanPassword = typeof password === 'string' ? password : '';
   const cleanName = typeof name === 'string' ? name.trim().slice(0, 80) : '';
+  const rawUsername = typeof username === 'string' ? username.trim().replace(/^@+/, '') : '';
 
   if (!cleanName) {
-    return res.status(400).json({ success: false, error: 'Please enter your display name.' });
+    return res.status(400).json({ success: false, error: 'Please enter your full name.' });
+  }
+  const baseHandle = (rawUsername || cleanName)
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '')
+    .slice(0, 20);
+  if (!baseHandle || baseHandle.length < 3) {
+    return res.status(400).json({ success: false, error: 'Username must be at least 3 characters (letters, numbers, or underscores).' });
   }
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
@@ -374,76 +425,92 @@ async function handleAuthSignup(req: any, res: any) {
     return res.status(400).json({ success: false, error: 'Password must be at least 6 characters.' });
   }
 
-  const baseHandle =
-    (typeof username === 'string' && username.trim() ? username : cleanName)
-      .toLowerCase()
-      .replace(/[^a-z0-9_]/g, '')
-      .slice(0, 20) || 'creator';
-
-  const authClient = createClient(supabaseUrl, supabaseAnonKey, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-  const { data, error } = await authClient.auth.signUp({
-    email: cleanEmail,
-    password: cleanPassword,
-    options: {
-      data: {
-        name: cleanName,
-        username: baseHandle,
-        avatar_url: ''
+  try {
+    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+    const { data, error } = await authClient.auth.signUp({
+      email: cleanEmail,
+      password: cleanPassword,
+      options: {
+        data: {
+          name: cleanName,
+          username: baseHandle,
+          avatar_url: ''
+        }
       }
+    });
+
+    if (error) {
+      if (isSupabaseFetchError(error)) {
+        return res.status(502).json({
+          success: false,
+          code: 'SUPABASE_FETCH_FAILED',
+          error: 'Unable to reach Supabase authentication service from the server.'
+        });
+      }
+      return res.status(400).json({ success: false, error: error.message || 'Could not create account.' });
     }
-  });
 
-  if (error || !data?.user) {
-    return res.status(400).json({ success: false, error: error?.message || 'Could not create account.' });
+    if (!data?.user) {
+      return res.status(400).json({ success: false, error: 'Could not create account.' });
+    }
+
+    const newUser = {
+      uid: data.user.id,
+      name: cleanName,
+      email: cleanEmail,
+      username: baseHandle,
+      avatarUrl: '',
+      bio: 'New Creator on Creator X',
+      plan: 'free',
+      balance: 0,
+      referralCode: `CX-${data.user.id.substring(0, 6).toUpperCase()}`,
+      agentStatus: false,
+      createdAt: new Date().toISOString()
+    };
+
+    if (data.session?.access_token) {
+      const dbClient = getSupabaseForUser(data.session.access_token);
+      await dbClient
+        .from('profiles')
+        .upsert({
+          id: newUser.uid,
+          name: newUser.name,
+          email: newUser.email,
+          username: newUser.username,
+          bio: newUser.bio,
+          plan: newUser.plan,
+          balance: 0,
+          referral_code: newUser.referralCode,
+          created_at: newUser.createdAt
+        })
+        .then(() => {}, () => {});
+
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookie(req, 'cx_user_token', data.session.access_token, 604800)
+      );
+    }
+
+    return res.status(201).json({
+      success: true,
+      user: newUser,
+      sessionToken: data.session?.access_token || null,
+      refreshToken: data.session?.refresh_token || null,
+      requiresEmailConfirmation: !data.session,
+      source: 'supabase'
+    });
+  } catch (err: any) {
+    if (isSupabaseFetchError(err)) {
+      return res.status(502).json({
+        success: false,
+        code: 'SUPABASE_FETCH_FAILED',
+        error: 'Unable to reach Supabase authentication service from the server.'
+      });
+    }
+    return res.status(500).json({ success: false, error: 'Could not create your account right now. Please try again.' });
   }
-
-  const newUser = {
-    uid: data.user.id,
-    name: cleanName,
-    email: cleanEmail,
-    username: baseHandle,
-    avatarUrl: '',
-    bio: 'New Creator on Creator X',
-    plan: 'free',
-    balance: 0,
-    referralCode: `CX-${data.user.id.substring(0, 6).toUpperCase()}`,
-    agentStatus: false,
-    createdAt: new Date().toISOString()
-  };
-
-  if (data.session?.access_token) {
-    const dbClient = getSupabaseForUser(data.session.access_token);
-    await dbClient
-      .from('profiles')
-      .upsert({
-        id: newUser.uid,
-        name: newUser.name,
-        email: newUser.email,
-        username: newUser.username,
-        bio: newUser.bio,
-        plan: newUser.plan,
-        balance: 0,
-        referral_code: newUser.referralCode,
-        created_at: newUser.createdAt
-      })
-      .then(() => {}, () => {});
-
-    res.setHeader(
-      'Set-Cookie',
-      buildSessionCookie(req, 'cx_user_token', data.session.access_token, 604800)
-    );
-  }
-
-  return res.status(201).json({
-    success: true,
-    user: newUser,
-    sessionToken: data.session?.access_token || null,
-    refreshToken: data.session?.refresh_token || null,
-    requiresEmailConfirmation: !data.session,
-    source: 'supabase'
-  });
 }
 
 async function handleAuthLogin(req: any, res: any) {
@@ -451,7 +518,8 @@ async function handleAuthLogin(req: any, res: any) {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
-  const { email, password } = req.body || {};
+  const body = parseRequestBody(req);
+  const { email, password } = body;
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase().slice(0, 120) : '';
   const cleanPassword = typeof password === 'string' ? password : '';
 
@@ -459,55 +527,77 @@ async function handleAuthLogin(req: any, res: any) {
     return res.status(400).json({ success: false, error: 'Please enter both your email address and password.' });
   }
 
-  const authClient = createClient(supabaseUrl, supabaseAnonKey, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-  const { data, error } = await authClient.auth.signInWithPassword({
-    email: cleanEmail,
-    password: cleanPassword
-  });
+  try {
+    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+    const { data, error } = await authClient.auth.signInWithPassword({
+      email: cleanEmail,
+      password: cleanPassword
+    });
 
-  if (error || !data?.user) {
-    return res.status(401).json({ success: false, error: error?.message || 'Invalid email or password.' });
+    if (error) {
+      if (isSupabaseFetchError(error)) {
+        return res.status(502).json({
+          success: false,
+          code: 'SUPABASE_FETCH_FAILED',
+          error: 'Unable to reach Supabase authentication service from the server.'
+        });
+      }
+      return res.status(401).json({ success: false, error: error.message || 'Invalid email or password.' });
+    }
+
+    if (!data?.user) {
+      return res.status(401).json({ success: false, error: 'Invalid email or password.' });
+    }
+
+    const u = data.user;
+    const dbClient = getSupabaseForUser(data.session?.access_token);
+    const { data: dbProfile } = await dbClient
+      .from('profiles')
+      .select('*')
+      .eq('id', u.id)
+      .maybeSingle();
+
+    const cleanHandle = dbProfile?.username || u.user_metadata?.username || u.email?.split('@')[0] || 'creator';
+    const profile = {
+      uid: u.id,
+      name: dbProfile?.name || u.user_metadata?.name || cleanHandle,
+      email: dbProfile?.email || u.email || cleanEmail,
+      username: cleanHandle,
+      avatarUrl: dbProfile?.avatar_url || u.user_metadata?.avatar_url || '',
+      bio: dbProfile?.bio || u.user_metadata?.bio || 'Creating on Creator X.',
+      plan: dbProfile?.plan || 'free',
+      balance: Number(dbProfile?.balance ?? 0),
+      referralCode: dbProfile?.referral_code || `CX-${u.id.substring(0, 6).toUpperCase()}`,
+      agentStatus: Boolean(dbProfile?.agent_status),
+      createdAt: dbProfile?.created_at || u.created_at || new Date().toISOString()
+    };
+
+    if (data.session?.access_token) {
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookie(req, 'cx_user_token', data.session.access_token, 604800)
+      );
+    }
+
+    return res.json({
+      success: true,
+      user: profile,
+      sessionToken: data.session?.access_token || null,
+      refreshToken: data.session?.refresh_token || null,
+      source: 'supabase'
+    });
+  } catch (err: any) {
+    if (isSupabaseFetchError(err)) {
+      return res.status(502).json({
+        success: false,
+        code: 'SUPABASE_FETCH_FAILED',
+        error: 'Unable to reach Supabase authentication service from the server.'
+      });
+    }
+    return res.status(500).json({ success: false, error: 'Could not sign in right now. Please try again.' });
   }
-
-  const u = data.user;
-  const dbClient = getSupabaseForUser(data.session?.access_token);
-  const { data: dbProfile } = await dbClient
-    .from('profiles')
-    .select('*')
-    .eq('id', u.id)
-    .maybeSingle();
-
-  const cleanHandle = dbProfile?.username || u.user_metadata?.username || u.email?.split('@')[0] || 'creator';
-  const profile = {
-    uid: u.id,
-    name: dbProfile?.name || u.user_metadata?.name || cleanHandle,
-    email: dbProfile?.email || u.email || cleanEmail,
-    username: cleanHandle,
-    avatarUrl: dbProfile?.avatar_url || u.user_metadata?.avatar_url || '',
-    bio: dbProfile?.bio || u.user_metadata?.bio || 'Creating on Creator X.',
-    plan: dbProfile?.plan || 'free',
-    balance: Number(dbProfile?.balance ?? 0),
-    referralCode: dbProfile?.referral_code || `CX-${u.id.substring(0, 6).toUpperCase()}`,
-    agentStatus: Boolean(dbProfile?.agent_status),
-    createdAt: dbProfile?.created_at || u.created_at || new Date().toISOString()
-  };
-
-  if (data.session?.access_token) {
-    res.setHeader(
-      'Set-Cookie',
-      buildSessionCookie(req, 'cx_user_token', data.session.access_token, 604800)
-    );
-  }
-
-  return res.json({
-    success: true,
-    user: profile,
-    sessionToken: data.session?.access_token || null,
-    refreshToken: data.session?.refresh_token || null,
-    source: 'supabase'
-  });
 }
 
 async function handleAuthLogout(req: any, res: any) {
@@ -521,7 +611,8 @@ async function handleAuthForgotPassword(req: any, res: any) {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { email } = req.body || {};
+  const body = parseRequestBody(req);
+  const { email } = body;
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase().slice(0, 120) : '';
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
@@ -533,28 +624,46 @@ async function handleAuthForgotPassword(req: any, res: any) {
     'https://creatorx.app'
   ).replace(/\/+$/, '');
 
-  const authClient = createClient(supabaseUrl, supabaseAnonKey, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-  const { error } = await authClient.auth.resetPasswordForEmail(cleanEmail, {
-    redirectTo: `${redirectOrigin}/?type=recovery`
-  });
-
-  if (error) {
-    const status = (error as any).status === 429 ? 429 : 400;
-    return res.status(status).json({
-      success: false,
-      error:
-        status === 429
-          ? 'Too many reset requests. Please wait a moment and try again.'
-          : error.message || 'Could not send password recovery email.'
+  try {
+    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false }
     });
-  }
+    const { error } = await authClient.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: `${redirectOrigin}/?type=recovery`
+    });
 
-  return res.json({
-    success: true,
-    message: 'If an account matches that email, a password recovery link has been sent.'
-  });
+    if (error) {
+      if (isSupabaseFetchError(error)) {
+        return res.status(502).json({
+          success: false,
+          code: 'SUPABASE_FETCH_FAILED',
+          error: 'Unable to reach Supabase authentication service from the server.'
+        });
+      }
+      const status = (error as any).status === 429 ? 429 : 400;
+      return res.status(status).json({
+        success: false,
+        error:
+          status === 429
+            ? 'Too many reset requests. Please wait a moment and try again.'
+            : error.message || 'Could not send password recovery email.'
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: 'If an account matches that email, a password recovery link has been sent.'
+    });
+  } catch (err: any) {
+    if (isSupabaseFetchError(err)) {
+      return res.status(502).json({
+        success: false,
+        code: 'SUPABASE_FETCH_FAILED',
+        error: 'Unable to reach Supabase authentication service from the server.'
+      });
+    }
+    return res.status(500).json({ success: false, error: 'Could not send password recovery email.' });
+  }
 }
 
 async function handleAuthProfile(req: any, res: any) {
@@ -1456,69 +1565,78 @@ async function handleVerification(req: any, res: any) {
 }
 
 export default async function handler(req: any, res: any) {
-  const route = String(req.query?.route || '').toLowerCase();
-  const url = String(req.url || '').toLowerCase();
+  try {
+    const route = String(req.query?.route || '').toLowerCase();
+    const url = String(req.url || '').toLowerCase();
 
-  if (route === 'auth-health' || url.includes('/api/auth/health')) {
-    return handleAuthHealth(req, res);
-  }
-  if (route === 'auth-session' || url.includes('/api/auth/session')) {
-    return handleAuthSession(req, res);
-  }
-  if (route === 'auth-signup' || url.includes('/api/auth/signup')) {
-    return handleAuthSignup(req, res);
-  }
-  if (route === 'auth-login' || url.includes('/api/auth/login')) {
-    return handleAuthLogin(req, res);
-  }
-  if (route === 'auth-logout' || url.includes('/api/auth/logout')) {
-    return handleAuthLogout(req, res);
-  }
-  if (route === 'auth-forgot-password' || url.includes('/api/auth/forgot-password')) {
-    return handleAuthForgotPassword(req, res);
-  }
-  if (route === 'auth-profile' || url.includes('/api/auth/profile')) {
-    return handleAuthProfile(req, res);
-  }
-  if (route === 'auth-update-password' || url.includes('/api/auth/update-password')) {
-    return handleAuthUpdatePassword(req, res);
-  }
-  if (route === 'admin-login' || url.includes('/api/admin/login')) {
-    return handleAdminLogin(req, res);
-  }
-  if (route === 'admin-verify' || url.includes('/api/admin/verify')) {
-    return handleAdminVerify(req, res);
-  }
-  if (route === 'admin-logout' || url.includes('/api/admin/logout')) {
-    return handleAdminLogout(req, res);
-  }
-  if (route === 'contact' || url.includes('/api/contact')) {
-    return handleContact(req, res);
-  }
-  if (route === 'report' || url.includes('/api/report')) {
-    return handleReport(req, res);
-  }
-  if (route === 'arena-votes' || url.includes('/api/arena/votes')) {
-    return handleArenaVotes(req, res);
-  }
-  if (route === 'arena-counts' || url.includes('/api/arena/entry-counts')) {
-    return handleArenaCounts(req, res);
-  }
-  if (route === 'arena-vote' || url.includes('/api/arena/vote')) {
-    return handleArenaVote(req, res);
-  }
-  if (route === 'engagement' || url.includes('/api/creator/engagement')) {
-    return handleEngagement(req, res);
-  }
-  if (route === 'monetization' || url.includes('/api/creator/monetization')) {
-    return handleMonetization(req, res);
-  }
-  if (route === 'verification' || url.includes('/api/creator/verification')) {
-    return handleVerification(req, res);
-  }
-  if (route === 'content' || url.includes('/api/creator/content')) {
-    return handleCreatorContent(req, res);
-  }
+    if (route === 'auth-health' || url.includes('/api/auth/health')) {
+      return await handleAuthHealth(req, res);
+    }
+    if (route === 'auth-session' || url.includes('/api/auth/session')) {
+      return await handleAuthSession(req, res);
+    }
+    if (route === 'auth-signup' || url.includes('/api/auth/signup')) {
+      return await handleAuthSignup(req, res);
+    }
+    if (route === 'auth-login' || url.includes('/api/auth/login')) {
+      return await handleAuthLogin(req, res);
+    }
+    if (route === 'auth-logout' || url.includes('/api/auth/logout')) {
+      return await handleAuthLogout(req, res);
+    }
+    if (route === 'auth-forgot-password' || url.includes('/api/auth/forgot-password')) {
+      return await handleAuthForgotPassword(req, res);
+    }
+    if (route === 'auth-profile' || url.includes('/api/auth/profile')) {
+      return await handleAuthProfile(req, res);
+    }
+    if (route === 'auth-update-password' || url.includes('/api/auth/update-password')) {
+      return await handleAuthUpdatePassword(req, res);
+    }
+    if (route === 'admin-login' || url.includes('/api/admin/login')) {
+      return await handleAdminLogin(req, res);
+    }
+    if (route === 'admin-verify' || url.includes('/api/admin/verify')) {
+      return await handleAdminVerify(req, res);
+    }
+    if (route === 'admin-logout' || url.includes('/api/admin/logout')) {
+      return await handleAdminLogout(req, res);
+    }
+    if (route === 'contact' || url.includes('/api/contact')) {
+      return await handleContact(req, res);
+    }
+    if (route === 'report' || url.includes('/api/report')) {
+      return await handleReport(req, res);
+    }
+    if (route === 'arena-votes' || url.includes('/api/arena/votes')) {
+      return await handleArenaVotes(req, res);
+    }
+    if (route === 'arena-counts' || url.includes('/api/arena/entry-counts')) {
+      return await handleArenaCounts(req, res);
+    }
+    if (route === 'arena-vote' || url.includes('/api/arena/vote')) {
+      return await handleArenaVote(req, res);
+    }
+    if (route === 'engagement' || url.includes('/api/creator/engagement')) {
+      return await handleEngagement(req, res);
+    }
+    if (route === 'monetization' || url.includes('/api/creator/monetization')) {
+      return await handleMonetization(req, res);
+    }
+    if (route === 'verification' || url.includes('/api/creator/verification')) {
+      return await handleVerification(req, res);
+    }
+    if (route === 'content' || url.includes('/api/creator/content')) {
+      return await handleCreatorContent(req, res);
+    }
 
-  return res.status(404).json({ success: false, error: 'Unknown Creator X API route.' });
+    return res.status(404).json({ success: false, error: 'Unknown Creator X API route.' });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: isSupabaseFetchError(err)
+        ? 'Unable to reach Supabase authentication service from the server.'
+        : 'Server error while processing Creator X request.'
+    });
+  }
 }
