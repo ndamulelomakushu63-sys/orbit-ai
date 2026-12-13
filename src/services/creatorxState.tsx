@@ -22,9 +22,17 @@ import {
   INITIAL_VIDEO_COMMENTS, 
   INITIAL_POPULAR_CREATORS
 } from '../data/creatorxData';
-import { supabase, dbFetchProfileById, dbUpsertProfile, isBrowserSupabaseReachable } from './supabase';
+import {
+  supabase,
+  dbFetchProfileById,
+  dbUpsertProfile,
+  isBrowserSupabaseReachable,
+  getAuthenticatedSupabaseClient,
+  getSupabaseDiagnostics
+} from './supabase';
 import { uploadMediaWithProgress } from '../utils/mediaProcessor';
 import { fetchMusicCatalogue, recordSoundUsage } from './musicApi';
+import { CREATOR_GUIDES } from '../data/guidesData';
 
 export interface RecentAccountHint {
   uid: string;
@@ -62,6 +70,8 @@ interface CreatorXContextType {
   setViewingCreatorId: (id: string | null) => void;
   selectedCompetitionId: string | null;
   setSelectedCompetitionId: (id: string | null) => void;
+  selectedGuideSlug: string | null;
+  setSelectedGuideSlug: (slug: string | null) => void;
   targetCompetitionForCreate: string | null;
   setTargetCompetitionForCreate: (id: string | null) => void;
   createInitialStage: 'gallery' | 'live';
@@ -189,7 +199,7 @@ interface CreatorXContextType {
   profileVisits: number;
   recordVideoView: (videoId: string) => void;
   recordProfileVisit: (creatorId: string) => void;
-  syncServerContent: (action: string, item: any) => void;
+  syncServerContent: (action: string, item: any) => Promise<{ success: boolean; error?: string }>;
 
   // Verification Program
   verificationData: CreatorVerificationData;
@@ -305,62 +315,71 @@ function getOrCreateGuestVoterId(): string {
   }
 }
 
-function resolveRouteFromPath(pathname: string): { tab: CreatorXTab; competitionId: string | null } {
+function resolveRouteFromPath(pathname: string): {
+  tab: CreatorXTab;
+  competitionId: string | null;
+  guideSlug: string | null;
+} {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   switch (normalized) {
     case '/':
-      return { tab: 'home', competitionId: null };
+      return { tab: 'home', competitionId: null, guideSlug: null };
     case '/search':
-      return { tab: 'search', competitionId: null };
+      return { tab: 'search', competitionId: null, guideSlug: null };
     case '/community':
     case '/discover':
-      return { tab: 'community', competitionId: null };
+      return { tab: 'community', competitionId: null, guideSlug: null };
     case '/arena':
-      return { tab: 'arena', competitionId: null };
+      return { tab: 'arena', competitionId: null, guideSlug: null };
     case '/arena/epic-fail-arena':
-      return { tab: 'arena', competitionId: 'arena-epic-fail-2026' };
+      return { tab: 'arena', competitionId: 'arena-epic-fail-2026', guideSlug: null };
     case '/arena/creator-x-star-search':
-      return { tab: 'arena', competitionId: 'arena-star-search-2026' };
+      return { tab: 'arena', competitionId: 'arena-star-search-2026', guideSlug: null };
     case '/create':
-      return { tab: 'create', competitionId: null };
+      return { tab: 'create', competitionId: null, guideSlug: null };
     case '/inbox':
-      return { tab: 'inbox', competitionId: null };
+      return { tab: 'inbox', competitionId: null, guideSlug: null };
     case '/profile':
-      return { tab: 'profile', competitionId: null };
+      return { tab: 'profile', competitionId: null, guideSlug: null };
     case '/about':
-      return { tab: 'about', competitionId: null };
+      return { tab: 'about', competitionId: null, guideSlug: null };
     case '/contact':
-      return { tab: 'contact', competitionId: null };
+      return { tab: 'contact', competitionId: null, guideSlug: null };
     case '/privacy':
-      return { tab: 'privacy', competitionId: null };
+      return { tab: 'privacy', competitionId: null, guideSlug: null };
     case '/terms':
-      return { tab: 'terms', competitionId: null };
+      return { tab: 'terms', competitionId: null, guideSlug: null };
     case '/guidelines':
     case '/community-guidelines':
-      return { tab: 'guidelines', competitionId: null };
+      return { tab: 'guidelines', competitionId: null, guideSlug: null };
     case '/copyright':
-      return { tab: 'copyright', competitionId: null };
+      return { tab: 'copyright', competitionId: null, guideSlug: null };
     case '/reporting':
     case '/content-removal':
-      return { tab: 'reporting', competitionId: null };
+      return { tab: 'reporting', competitionId: null, guideSlug: null };
     case '/cookies':
-      return { tab: 'cookies', competitionId: null };
+      return { tab: 'cookies', competitionId: null, guideSlug: null };
     case '/guides':
-      return { tab: 'guides', competitionId: null };
+      return { tab: 'guides', competitionId: null, guideSlug: null };
     default: {
       if (normalized.startsWith('/guides/')) {
-        return { tab: 'guides', competitionId: null };
+        const slug = decodeURIComponent(normalized.slice('/guides/'.length));
+        const matched = CREATOR_GUIDES.find((g) => g.slug === slug);
+        if (matched) {
+          return { tab: 'guides', competitionId: null, guideSlug: matched.slug };
+        }
+        return { tab: 'not_found', competitionId: null, guideSlug: null };
       }
       if (normalized.startsWith('/arena/')) {
         const slug = normalized.slice('/arena/'.length);
-        return { tab: 'arena', competitionId: slug || null };
+        return { tab: 'arena', competitionId: slug || null, guideSlug: null };
       }
-      return { tab: 'not_found', competitionId: null };
+      return { tab: 'not_found', competitionId: null, guideSlug: null };
     }
   }
 }
 
-function getPathForState(tab: CreatorXTab, competitionId: string | null): string {
+function getPathForState(tab: CreatorXTab, competitionId: string | null, guideSlug: string | null): string {
   switch (tab) {
     case 'home':
       return '/';
@@ -404,7 +423,7 @@ function getPathForState(tab: CreatorXTab, competitionId: string | null): string
     case 'cookies':
       return '/cookies';
     case 'guides':
-      return '/guides';
+      return guideSlug ? `/guides/${encodeURIComponent(guideSlug)}` : '/guides';
     case 'not_found':
       return typeof window !== 'undefined'
         ? (window.location.pathname.replace(/\/+$/, '') || '/404')
@@ -488,12 +507,13 @@ const ROUTE_SEO_META: Record<string, { title: string; description: string }> = {
 export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialRoute = typeof window !== 'undefined'
     ? resolveRouteFromPath(window.location.pathname)
-    : { tab: 'home' as CreatorXTab, competitionId: null };
+    : { tab: 'home' as CreatorXTab, competitionId: null, guideSlug: null };
 
   // Navigation
   const [currentTab, setCurrentTabInternal] = useState<CreatorXTab>(initialRoute.tab);
   const [viewingCreatorId, setViewingCreatorId] = useState<string | null>(null);
   const [selectedCompetitionId, setSelectedCompetitionId] = useState<string | null>(initialRoute.competitionId);
+  const [selectedGuideSlug, setSelectedGuideSlug] = useState<string | null>(initialRoute.guideSlug);
   const [targetCompetitionForCreate, setTargetCompetitionForCreate] = useState<string | null>(null);
   const [createInitialStage, setCreateInitialStage] = useState<'gallery' | 'live'>('gallery');
 
@@ -1047,9 +1067,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch (e) {}
   }, []);
 
-  const fetchCreatorContentFromServer = async (tokenOverride?: string | null) => {
+  const fetchCreatorContentFromServer = async (tokenOverride?: string | null, uidOverride?: string | null) => {
     const headers: Record<string, string> = {};
     const token = tokenOverride ?? authSessionToken;
+    const resolvedUid = uidOverride ?? currentUser?.uid ?? null;
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -1075,7 +1096,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     if (Array.isArray(data.privateVideos)) {
       setPrivateVideos(prev => {
-        if (!currentUser?.uid) return [];
+        if (!resolvedUid) return [];
         const existingIds = new Set(prev.map(v => v.id));
         const serverNew = data.privateVideos.filter((v: CreatorVideo) => v?.id && !existingIds.has(v.id));
         return [...serverNew, ...prev];
@@ -1083,7 +1104,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     if (Array.isArray(data.drafts)) {
       setDrafts(prev => {
-        if (!currentUser?.uid) return [];
+        if (!resolvedUid) return [];
         const existingIds = new Set(prev.map(d => d.id));
         const serverNew = data.drafts.filter((d: VideoDraft) => d?.id && !existingIds.has(d.id));
         return [...serverNew, ...prev];
@@ -1148,7 +1169,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  // Hydrate server-backed session, uploaded music catalogue, and persisted creator content across page refreshes
+  // Hydrate server-backed session, Supabase browser session, music catalogue, and persisted creator content across page refreshes
   useEffect(() => {
     let active = true;
     const initTimeout = setTimeout(() => {
@@ -1157,17 +1178,36 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const bootstrap = async () => {
       try {
-        let resolvedToken: string | null = null;
-        const sessionRes = await fetch('/api/auth/session', { method: 'GET', credentials: 'same-origin' }).catch(() => null);
+        const sbSessionRes = await supabase.auth.getSession().catch(() => null);
+        const sbAccessToken = sbSessionRes?.data?.session?.access_token || null;
+        let resolvedToken: string | null = sbAccessToken;
+        let hydratedUid: string | null = sbSessionRes?.data?.session?.user?.id || null;
+
+        const sessionHeaders: Record<string, string> = {};
+        if (sbAccessToken) {
+          sessionHeaders['Authorization'] = `Bearer ${sbAccessToken}`;
+        }
+
+        const sessionRes = await fetch('/api/auth/session', {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: sessionHeaders
+        }).catch(() => null);
+
         if (sessionRes && sessionRes.ok) {
           const data = await sessionRes.json().catch(() => null);
           if (active && data?.authenticated && data?.user) {
             setCurrentUser(data.user);
+            hydratedUid = data.user.uid || hydratedUid;
             if (data.sessionToken) {
               resolvedToken = data.sessionToken;
               setAuthSessionToken(data.sessionToken);
+            } else if (sbAccessToken) {
+              setAuthSessionToken(sbAccessToken);
             }
           }
+        } else if (active && sbAccessToken) {
+          setAuthSessionToken(sbAccessToken);
         }
 
         await Promise.allSettled([
@@ -1177,7 +1217,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             setSounds(tracks);
             safeSetStorage("creatorx_cached_sounds", tracks.slice(0, 120));
           }),
-          fetchCreatorContentFromServer(resolvedToken)
+          fetchCreatorContentFromServer(resolvedToken, hydratedUid)
         ]);
       } finally {
         if (active) {
@@ -1272,13 +1312,39 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Sync browser URL path, popstate navigation, and per-route document metadata
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const targetPath = getPathForState(currentTab, selectedCompetitionId);
+    const targetPath = getPathForState(currentTab, selectedCompetitionId, selectedGuideSlug);
     const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
     if (currentPath !== targetPath) {
-      window.history.pushState({ tab: currentTab, competitionId: selectedCompetitionId }, '', targetPath);
+      window.history.pushState(
+        { tab: currentTab, competitionId: selectedCompetitionId, guideSlug: selectedGuideSlug },
+        '',
+        targetPath
+      );
     }
 
-    const meta = ROUTE_SEO_META[currentTab] || ROUTE_SEO_META.home;
+    let meta = ROUTE_SEO_META[currentTab] || ROUTE_SEO_META.home;
+    if (currentTab === 'arena') {
+      if (selectedCompetitionId === 'arena-epic-fail-2026' || selectedCompetitionId === 'epic-fail-arena') {
+        meta = {
+          title: 'Epic Fail Arena | Creator X',
+          description: 'Watch, enter, and vote in Epic Fail Arena comedy competitions on Creator X.'
+        };
+      } else if (selectedCompetitionId === 'arena-star-search-2026' || selectedCompetitionId === 'creator-x-star-search') {
+        meta = {
+          title: 'Creator X Star Search | Talent Competition',
+          description: 'Discover vocalists, musicians, and performers competing in Creator X Star Search.'
+        };
+      }
+    } else if (currentTab === 'guides' && selectedGuideSlug) {
+      const matchedGuide = CREATOR_GUIDES.find((g) => g.slug === selectedGuideSlug);
+      if (matchedGuide) {
+        meta = {
+          title: `${matchedGuide.title} | Creator X Handbook`,
+          description: matchedGuide.description
+        };
+      }
+    }
+
     const fullUrl = `https://creatorx.app${targetPath}`;
     document.title = meta.title;
 
@@ -1311,7 +1377,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (canonicalEl) {
       canonicalEl.setAttribute('href', fullUrl);
     }
-  }, [currentTab, selectedCompetitionId, viewingCreatorId]);
+  }, [currentTab, selectedCompetitionId, selectedGuideSlug, viewingCreatorId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1319,6 +1385,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const resolved = resolveRouteFromPath(window.location.pathname);
       setCurrentTabInternal(resolved.tab);
       setSelectedCompetitionId(resolved.competitionId);
+      setSelectedGuideSlug(resolved.guideSlug);
       if (resolved.tab !== 'profile') {
         setViewingCreatorId(null);
       }
@@ -1455,7 +1522,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   };
 
-  // Upload local blob/data/File media to Supabase Storage (when reachable) or persistent local server storage (/api/media/upload)
+  // Upload local blob/data/File media strictly to Supabase Storage `creator-videos` (with local Express fallback ONLY when running offline on localhost dev)
   const uploadCreatorMedia = async (
     mediaUrl: string | Blob,
     filePrefix: string,
@@ -1465,6 +1532,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (typeof mediaUrl === 'string' && !mediaUrl.startsWith('blob:') && !mediaUrl.startsWith('data:')) {
       onProgress?.(100);
       return mediaUrl;
+    }
+
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      throw new Error('Please sign in to upload media files to Creator X.');
     }
 
     const fallbackMime =
@@ -1482,60 +1553,101 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ? 'audio/mpeg'
         : 'video/mp4';
 
-    const canUseSupabase =
-      Boolean(currentUser && !currentUser.uid.startsWith('guest_')) &&
-      (await isBrowserSupabaseReachable().catch(() => false));
+    const blob = typeof mediaUrl === 'string' ? await (await fetch(mediaUrl)).blob() : mediaUrl;
+    if (!blob || blob.size === 0) {
+      throw new Error('Selected media file is empty or unreadable.');
+    }
+    const mime = (blob.type || fallbackMime).split(';')[0].trim().toLowerCase();
+    const ext = mime.includes('png')
+      ? 'png'
+      : mime.includes('jpeg') || mime.includes('jpg')
+      ? 'jpg'
+      : mime.includes('webp')
+      ? 'webp'
+      : mime.includes('webm')
+      ? 'webm'
+      : mime.includes('quicktime')
+      ? 'mov'
+      : mime.includes('mp4')
+      ? 'mp4'
+      : defaultExt;
 
-    if (canUseSupabase && currentUser) {
-      try {
-        const blob = typeof mediaUrl === 'string' ? await (await fetch(mediaUrl)).blob() : mediaUrl;
-        const mime = blob.type || fallbackMime;
-        const ext = mime.includes('png')
-          ? 'png'
-          : mime.includes('jpeg') || mime.includes('jpg')
-          ? 'jpg'
-          : mime.includes('webm')
-          ? 'webm'
-          : mime.includes('mp4')
-          ? 'mp4'
-          : defaultExt;
-        const storagePath = `${currentUser.uid}/${filePrefix}.${ext}`;
-        onProgress?.(35);
-        const { error: uploadErr } = await supabase.storage
-          .from('creator-videos')
-          .upload(storagePath, blob, { upsert: true, contentType: mime || undefined });
-        if (!uploadErr) {
-          const { data: pub } = supabase.storage.from('creator-videos').getPublicUrl(storagePath);
-          if (pub?.publicUrl) {
-            onProgress?.(100);
-            return pub.publicUrl;
-          }
-        }
-      } catch {
-        // Fall through to persistent same-origin upload endpoint
+    const supabaseReachable = await isBrowserSupabaseReachable().catch(() => false);
+    const { client: storageClient, accessToken: storageToken } = await getAuthenticatedSupabaseClient(authSessionToken);
+
+    if (supabaseReachable) {
+      if (!storageToken) {
+        throw new Error('Your Supabase authentication session expired. Please sign in again before uploading.');
       }
+
+      const storagePath = `${currentUser.uid}/${filePrefix}.${ext}`;
+      onProgress?.(30);
+      const { error: uploadErr } = await storageClient.storage
+        .from('creator-videos')
+        .upload(storagePath, blob, { upsert: true, contentType: mime || undefined });
+
+      if (uploadErr) {
+        const msg = uploadErr.message || 'Storage upload failed';
+        if (msg.toLowerCase().includes('row-level security') || msg.toLowerCase().includes('unauthorized') || (uploadErr as any).statusCode === '403') {
+          throw new Error(`Supabase Storage permission error (${msg}). Please sign out and sign in again, then retry.`);
+        }
+        throw new Error(`Supabase Storage upload failed: ${msg}`);
+      }
+
+      const { data: pub } = storageClient.storage.from('creator-videos').getPublicUrl(storagePath);
+      if (!pub?.publicUrl) {
+        throw new Error('Media uploaded to Supabase Storage, but public URL could not be resolved.');
+      }
+      onProgress?.(100);
+      return pub.publicUrl;
     }
 
-    const activeToken =
-      authSessionToken ||
-      (await supabase.auth.getSession().catch(() => null))?.data?.session?.access_token ||
-      null;
+    const isLocalHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+    const isServerLocalToken = Boolean(authSessionToken && authSessionToken.split('.').length === 2);
 
-    return uploadMediaWithProgress(mediaUrl, filePrefix, fallbackMime, onProgress, activeToken);
+    if (isLocalHost && (isServerLocalToken || authSessionToken)) {
+      return uploadMediaWithProgress(blob, filePrefix, mime, onProgress, authSessionToken);
+    }
+
+    const diag = getSupabaseDiagnostics();
+    throw new Error(
+      `Unable to reach Supabase Storage (${diag.host}${diag.lastHealthStatus ? ` HTTP ${diag.lastHealthStatus}` : ''}). Please check your connection and Supabase configuration.`
+    );
   };
 
-  const syncServerContent = (action: string, item: any) => {
-    if (!currentUser || currentUser.uid.startsWith('guest_')) return;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (authSessionToken) {
-      headers['Authorization'] = `Bearer ${authSessionToken}`;
+  const syncServerContent = async (action: string, item: any): Promise<{ success: boolean; error?: string }> => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      return { success: false, error: 'Authentication required.' };
     }
-    fetch('/api/creator/content', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ action, item })
-    }).catch(() => {});
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const { accessToken } = await getAuthenticatedSupabaseClient(authSessionToken);
+      const tokenToSend = authSessionToken || accessToken;
+      if (tokenToSend) {
+        headers['Authorization'] = `Bearer ${tokenToSend}`;
+      }
+      const res = await fetch('/api/creator/content', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ action, item })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        return {
+          success: false,
+          error: data?.error || `Database sync failed (HTTP ${res.status}).`
+        };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Unable to reach Creator X content API.'
+      };
+    }
   };
 
   const persistGuestDraftMediaLocally = async (mediaUrl: string): Promise<string> => {
@@ -1577,30 +1689,33 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       savedAt: 'Just now'
     };
 
-    setDrafts(prev => [newDraft, ...prev.filter(d => d.id !== editingDraft?.id)]);
-    setEditingDraft(null);
-    if (isSignedIn) {
-      syncServerContent('save_draft', newDraft);
-    }
-
     if (isSignedIn && currentUser) {
-      try {
-        await supabase.from('creator_drafts').insert({
+      const { client: dbClient, accessToken } = await getAuthenticatedSupabaseClient(authSessionToken);
+      let persistedOk = false;
+      if (accessToken && (await isBrowserSupabaseReachable().catch(() => false))) {
+        const { error: dbErr } = await dbClient.from('creator_drafts').insert({
           id: newDraft.id,
           creator_id: newDraft.creatorId,
+          media_url: newDraft.videoUrl,
+          media_type: newDraft.mediaType || 'video',
+          thumbnail_url: newDraft.thumbnailUrl || null,
           caption: newDraft.caption,
-          hashtags: newDraft.hashtags,
           category: newDraft.category,
-          video_url: newDraft.videoUrl,
           saved_at: new Date().toISOString()
         });
-      } catch {}
+        if (!dbErr) persistedOk = true;
+      }
+      if (!persistedOk) {
+        await syncServerContent('save_draft', newDraft);
+      }
     }
 
+    setDrafts(prev => [newDraft, ...prev.filter(d => d.id !== editingDraft?.id)]);
+    setEditingDraft(null);
     return { success: true, draftId };
   };
 
-  // Save video as Private
+  // Save video as Private (strict Storage + DB verification before state update)
   const saveVideoAsPrivate = async (data: {
     videoUrl: string;
     thumbnailUrl?: string;
@@ -1636,10 +1751,35 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const activeAvatar = currentUser.avatarUrl || '/avatar-default.svg';
 
     const defaultExt = data.mediaType === 'image' ? 'jpg' : 'webm';
-    const persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, data.onUploadProgress);
-    const persistedThumbUrl = data.thumbnailUrl
-      ? await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg')
-      : undefined;
+    let persistedVideoUrl = '';
+    let persistedThumbUrl: string | undefined;
+
+    try {
+      persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, (p) => {
+        data.onUploadProgress?.(Math.min(78, Math.round(p * 0.78)));
+      });
+      persistedThumbUrl = data.thumbnailUrl
+        ? await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg')
+        : data.mediaType === 'image'
+        ? persistedVideoUrl
+        : undefined;
+    } catch (uploadErr: any) {
+      return {
+        success: false,
+        videoId: '',
+        message: uploadErr?.message || 'Media upload failed. Please try again.'
+      };
+    }
+
+    if (!persistedVideoUrl || persistedVideoUrl.startsWith('blob:')) {
+      return {
+        success: false,
+        videoId: '',
+        message: 'Media upload did not return a persistent URL. Please retry.'
+      };
+    }
+
+    data.onUploadProgress?.(85);
 
     const privateVideo: CreatorVideo = {
       id: newVideoId,
@@ -1680,37 +1820,63 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       isSample: false
     };
 
-    setPrivateVideos(prev => [privateVideo, ...prev]);
-    syncServerContent('save_private', privateVideo);
+    const { client: dbClient, accessToken } = await getAuthenticatedSupabaseClient(authSessionToken);
+    const supabaseReachable = await isBrowserSupabaseReachable().catch(() => false);
+    let savedToDb = false;
+    let dbErrorMsg = '';
 
-    if (currentUser && !currentUser.uid.startsWith('guest_')) {
-      try {
-        await supabase.from('creator_videos').insert({
-          id: privateVideo.id,
-          creator_id: currentUser.uid,
-          creator_username: privateVideo.creatorUsername,
-          creator_name: privateVideo.creatorName,
-          creator_avatar: privateVideo.creatorAvatar,
-          video_url: privateVideo.videoUrl,
-          thumbnail_url: privateVideo.thumbnailUrl || null,
-          caption: privateVideo.caption,
-          hashtags: privateVideo.hashtags,
-          category: privateVideo.category,
-          sound_id: privateVideo.soundId || null,
-          sound_title: privateVideo.soundTitle || null,
-          sound_artist: privateVideo.soundArtist || null,
-          sound_cover_url: privateVideo.soundCoverUrl || null,
-          sound_audio_url: privateVideo.soundAudioUrl || null,
-          sound_trim_start: privateVideo.soundTrimStart ?? 0,
-          original_audio_volume: privateVideo.originalAudioVolume ?? 100,
-          music_volume: privateVideo.musicVolume ?? 70,
-          editor_baked_audio: Boolean(privateVideo.editorBakedAudio),
-          visibility: 'private',
-          is_sample: false
-        });
-      } catch {}
+    if (supabaseReachable && accessToken) {
+      const basePayload = {
+        id: privateVideo.id,
+        creator_id: currentUser.uid,
+        creator_username: privateVideo.creatorUsername,
+        creator_name: privateVideo.creatorName,
+        creator_avatar: privateVideo.creatorAvatar,
+        video_url: privateVideo.videoUrl,
+        thumbnail_url: privateVideo.thumbnailUrl || null,
+        caption: privateVideo.caption,
+        hashtags: privateVideo.hashtags,
+        category: privateVideo.category,
+        sound_id: privateVideo.soundId || null,
+        sound_title: privateVideo.soundTitle || null,
+        sound_artist: privateVideo.soundArtist || null,
+        visibility: 'private',
+        is_sample: false
+      };
+      let { error: dbErr } = await dbClient.from('creator_videos').insert({
+        ...basePayload,
+        media_type: privateVideo.mediaType || 'video',
+        allow_comments: privateVideo.allowComments ?? true,
+        sound_cover_url: privateVideo.soundCoverUrl || null,
+        sound_audio_url: privateVideo.soundAudioUrl || null,
+        sound_trim_start: privateVideo.soundTrimStart ?? 0,
+        original_audio_volume: privateVideo.originalAudioVolume ?? 100,
+        music_volume: privateVideo.musicVolume ?? 70,
+        editor_baked_audio: Boolean(privateVideo.editorBakedAudio)
+      });
+      if (dbErr && (dbErr.code === '42703' || dbErr.code === 'PGRST204' || dbErr.message?.toLowerCase().includes('column'))) {
+        ({ error: dbErr } = await dbClient.from('creator_videos').insert(basePayload));
+      }
+      if (!dbErr) {
+        savedToDb = true;
+      } else {
+        dbErrorMsg = dbErr.message || 'Database insert failed';
+      }
     }
 
+    const serverSyncRes = await syncServerContent('save_private', privateVideo);
+    if (!savedToDb && serverSyncRes.success) {
+      savedToDb = true;
+    } else if (!savedToDb && !serverSyncRes.success) {
+      dbErrorMsg = serverSyncRes.error || dbErrorMsg || 'Could not save private post to database.';
+    }
+
+    if (!savedToDb) {
+      return { success: false, videoId: '', message: dbErrorMsg };
+    }
+
+    data.onUploadProgress?.(100);
+    setPrivateVideos(prev => [privateVideo, ...prev]);
     return { success: true, videoId: newVideoId };
   };
 
@@ -2067,6 +2233,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     if (targetTab !== 'arena') {
       setSelectedCompetitionId(null);
+    }
+    if (targetTab !== 'guides') {
+      setSelectedGuideSlug(null);
     }
   };
 
@@ -2589,7 +2758,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   };
 
-  // Publish new video or photo post
+  // Publish new video or photo post (strictly verifies upload + DB save before updating feed state)
   const publishVideo = async (data: {
     videoUrl: string;
     thumbnailUrl?: string;
@@ -2633,13 +2802,35 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const activeAvatar = currentUser.avatarUrl || '/avatar-default.svg';
 
     const defaultExt = data.mediaType === 'image' ? 'jpg' : 'webm';
-    const persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, data.onUploadProgress);
-    const persistedThumbUrl = data.thumbnailUrl
-      ? await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg')
-      : data.mediaType === 'image'
-      ? persistedVideoUrl
-      : undefined;
+    let persistedVideoUrl = '';
+    let persistedThumbUrl: string | undefined;
 
+    try {
+      persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, (p) => {
+        data.onUploadProgress?.(Math.min(78, Math.round(p * 0.78)));
+      });
+      persistedThumbUrl = data.thumbnailUrl
+        ? await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg')
+        : data.mediaType === 'image'
+        ? persistedVideoUrl
+        : undefined;
+    } catch (uploadErr: any) {
+      return {
+        success: false,
+        videoId: '',
+        message: uploadErr?.message || 'Upload failed. Please verify your connection and retry.'
+      };
+    }
+
+    if (!persistedVideoUrl || persistedVideoUrl.startsWith('blob:')) {
+      return {
+        success: false,
+        videoId: '',
+        message: 'Media upload did not return a valid storage URL. Please try again.'
+      };
+    }
+
+    data.onUploadProgress?.(85);
     const resolvedVisibility = data.visibility || 'public';
 
     const newVideo: CreatorVideo = {
@@ -2682,66 +2873,80 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       isSample: false
     };
 
-    if (resolvedVisibility === 'private') {
-      setPrivateVideos(prev => [newVideo, ...prev]);
-      syncServerContent('save_private', newVideo);
-    } else {
-      setVideos(prev => [newVideo, ...prev]);
-      syncServerContent('publish_video', newVideo);
+    const { client: dbClient, accessToken } = await getAuthenticatedSupabaseClient(authSessionToken);
+    const supabaseReachable = await isBrowserSupabaseReachable().catch(() => false);
+
+    let savedVideoToDb = false;
+    let videoDbErrMsg = '';
+
+    if (supabaseReachable && accessToken) {
+      const basePayload = {
+        id: newVideo.id,
+        creator_id: currentUser.uid,
+        creator_username: newVideo.creatorUsername,
+        creator_name: newVideo.creatorName,
+        creator_avatar: newVideo.creatorAvatar,
+        video_url: newVideo.videoUrl,
+        thumbnail_url: newVideo.thumbnailUrl || null,
+        caption: newVideo.caption,
+        hashtags: newVideo.hashtags,
+        category: newVideo.category,
+        arena_category: newVideo.arenaCategory,
+        competition_id: newVideo.competitionId,
+        visibility: resolvedVisibility,
+        sound_id: newVideo.soundId || null,
+        sound_title: newVideo.soundTitle || null,
+        sound_artist: newVideo.soundArtist || null,
+        duration_seconds: newVideo.durationSeconds,
+        aspect_ratio: newVideo.aspectRatio,
+        is_sample: false
+      };
+      let { error: vidErr } = await dbClient.from('creator_videos').insert({
+        ...basePayload,
+        media_type: newVideo.mediaType || 'video',
+        allow_comments: newVideo.allowComments ?? true,
+        sound_cover_url: newVideo.soundCoverUrl || null,
+        sound_audio_url: newVideo.soundAudioUrl || null,
+        sound_trim_start: newVideo.soundTrimStart ?? 0,
+        original_audio_volume: newVideo.originalAudioVolume ?? 100,
+        music_volume: newVideo.musicVolume ?? 75,
+        editor_baked_audio: newVideo.editorBakedAudio ?? false
+      });
+      if (vidErr && (vidErr.code === '42703' || vidErr.code === 'PGRST204' || vidErr.message?.toLowerCase().includes('column'))) {
+        ({ error: vidErr } = await dbClient.from('creator_videos').insert(basePayload));
+      }
+      if (!vidErr) {
+        savedVideoToDb = true;
+      } else {
+        videoDbErrMsg = vidErr.message || 'Database insert failed';
+      }
     }
 
-    if (data.soundId) {
-      recordSoundUsage(data.soundId);
-      setSounds(prev => prev.map(s => (s.id === data.soundId ? { ...s, usageCount: (s.usageCount || 0) + 1 } : s)));
+    const contentAction = resolvedVisibility === 'private' ? 'save_private' : 'publish_video';
+    const serverSyncRes = await syncServerContent(contentAction, newVideo);
+    if (!savedVideoToDb && serverSyncRes.success) {
+      savedVideoToDb = true;
+    } else if (!savedVideoToDb && !serverSyncRes.success) {
+      videoDbErrMsg = serverSyncRes.error || videoDbErrMsg || 'Could not save post record to database.';
     }
 
-    if (currentUser && !currentUser.uid.startsWith('guest_')) {
-      try {
-        const basePayload = {
-          id: newVideo.id,
-          creator_id: currentUser.uid,
-          creator_username: newVideo.creatorUsername,
-          creator_name: newVideo.creatorName,
-          creator_avatar: newVideo.creatorAvatar,
-          video_url: newVideo.videoUrl,
-          thumbnail_url: newVideo.thumbnailUrl || null,
-          caption: newVideo.caption,
-          hashtags: newVideo.hashtags,
-          category: newVideo.category,
-          arena_category: newVideo.arenaCategory,
-          competition_id: newVideo.competitionId,
-          visibility: resolvedVisibility,
-          sound_id: newVideo.soundId || null,
-          sound_title: newVideo.soundTitle || null,
-          sound_artist: newVideo.soundArtist || null,
-          duration_seconds: newVideo.durationSeconds,
-          aspect_ratio: newVideo.aspectRatio,
-          is_sample: false
-        };
-        const { error: extErr } = await supabase.from('creator_videos').insert({
-          ...basePayload,
-          media_type: newVideo.mediaType || 'video',
-          allow_comments: newVideo.allowComments ?? true,
-          sound_cover_url: newVideo.soundCoverUrl || null,
-          sound_audio_url: newVideo.soundAudioUrl || null,
-          sound_trim_start: newVideo.soundTrimStart ?? 0,
-          original_audio_volume: newVideo.originalAudioVolume ?? 100,
-          music_volume: newVideo.musicVolume ?? 75,
-          editor_baked_audio: newVideo.editorBakedAudio ?? false
-        });
-        if (extErr) {
-          await supabase.from('creator_videos').insert(basePayload);
-        }
-      } catch {}
+    if (!savedVideoToDb) {
+      return {
+        success: false,
+        videoId: '',
+        message: `Your media uploaded, but saving the post to the database failed: ${videoDbErrMsg}`
+      };
     }
+
+    data.onUploadProgress?.(92);
 
     let createdEntryId: string | undefined;
+    let newEntry: CompetitionEntry | null = null;
 
-    // If entered into an arena competition, register as an entry
     if (data.competitionId) {
       const entryId = `entry_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       createdEntryId = entryId;
-      const newEntry: CompetitionEntry = {
+      newEntry = {
         id: entryId,
         competitionId: data.competitionId,
         videoId: newVideoId,
@@ -2760,36 +2965,68 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         status: "approved"
       };
 
-      setCompetitionEntries(prev => [newEntry, ...prev]);
-      syncServerContent('add_entry', newEntry);
+      let savedEntryToDb = false;
+      let entryDbErrMsg = '';
+      if (supabaseReachable && accessToken) {
+        const { error: entryErr } = await dbClient.from('competition_entries').insert({
+          id: newEntry.id,
+          competition_id: newEntry.competitionId,
+          video_id: newEntry.videoId,
+          creator_id: currentUser.uid,
+          creator_username: newEntry.creatorUsername,
+          creator_name: newEntry.creatorName,
+          creator_avatar: newEntry.creatorAvatar,
+          video_url: newEntry.videoUrl,
+          thumbnail_url: newEntry.thumbnailUrl || null,
+          title: newEntry.title,
+          caption: newEntry.caption,
+          votes_count: 0,
+          status: 'approved'
+        });
+        if (!entryErr) {
+          savedEntryToDb = true;
+        } else {
+          entryDbErrMsg = entryErr.message || 'Arena entry database insert failed';
+        }
+      }
 
-      // Increment entry count on competition
+      const entrySyncRes = await syncServerContent('add_entry', newEntry);
+      if (!savedEntryToDb && entrySyncRes.success) {
+        savedEntryToDb = true;
+      } else if (!savedEntryToDb && !entrySyncRes.success) {
+        entryDbErrMsg = entrySyncRes.error || entryDbErrMsg || 'Could not submit Arena entry.';
+      }
+
+      if (!savedEntryToDb) {
+        return {
+          success: false,
+          videoId: newVideoId,
+          message: `Post saved, but submitting to the Arena failed: ${entryDbErrMsg}`
+        };
+      }
+    }
+
+    data.onUploadProgress?.(100);
+
+    if (resolvedVisibility === 'private') {
+      setPrivateVideos(prev => [newVideo, ...prev]);
+    } else {
+      setVideos(prev => [newVideo, ...prev]);
+    }
+
+    if (data.soundId) {
+      recordSoundUsage(data.soundId);
+      setSounds(prev => prev.map(s => (s.id === data.soundId ? { ...s, usageCount: (s.usageCount || 0) + 1 } : s)));
+    }
+
+    if (newEntry && data.competitionId) {
+      setCompetitionEntries(prev => [newEntry!, ...prev]);
       setCompetitions(prev => prev.map(c => {
         if (c.id === data.competitionId) {
           return { ...c, entriesCount: (c.entriesCount || 0) + 1 };
         }
         return c;
       }));
-
-      if (currentUser && !currentUser.uid.startsWith('guest_')) {
-        try {
-          await supabase.from('competition_entries').insert({
-            id: newEntry.id,
-            competition_id: newEntry.competitionId,
-            video_id: newEntry.videoId,
-            creator_id: currentUser.uid,
-            creator_username: newEntry.creatorUsername,
-            creator_name: newEntry.creatorName,
-            creator_avatar: newEntry.creatorAvatar,
-            video_url: newEntry.videoUrl,
-            thumbnail_url: newEntry.thumbnailUrl || null,
-            title: newEntry.title,
-            caption: newEntry.caption,
-            votes_count: 0,
-            status: 'approved'
-          });
-        } catch {}
-      }
     }
 
     return {
@@ -3065,6 +3302,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setViewingCreatorId,
         selectedCompetitionId,
         setSelectedCompetitionId,
+        selectedGuideSlug,
+        setSelectedGuideSlug,
         targetCompetitionForCreate,
         setTargetCompetitionForCreate,
         createInitialStage,

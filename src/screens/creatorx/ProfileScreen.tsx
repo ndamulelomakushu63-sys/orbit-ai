@@ -1123,34 +1123,14 @@ export const ProfileScreen: React.FC = () => {
                   <p className="text-sm font-semibold text-black">No followers yet</p>
                 </div>
               ) : (
-                creators.slice(0, Math.min(creators.length, followersCount)).map((c) => {
-                  const followingThis = followedCreatorIds.includes(c.id) || followedCreatorIds.includes(c.username);
-                  return (
-                    <div key={c.id} className="py-3 flex items-center justify-between gap-3">
-                      <div
-                        onClick={() => {
-                          setConnectionsModalTab(null);
-                          setViewingCreatorId(c.id);
-                        }}
-                        className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
-                      >
-                        <img src={c.avatar} alt={c.displayName} referrerPolicy="no-referrer" className="w-10 h-10 rounded-full object-cover shrink-0 bg-neutral-100" />
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-black truncate">{c.displayName}</p>
-                          <p className="text-[11px] text-neutral-900 truncate">@{c.username}</p>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => followCreator(c.id)}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0 ${
-                          followingThis ? 'bg-neutral-100 text-black' : 'bg-blue-600 text-white hover:bg-blue-700'
-                        }`}
-                      >
-                        {followingThis ? 'Following' : 'Follow back'}
-                      </button>
-                    </div>
-                  );
-                })
+                <div className="py-10 px-3 text-center space-y-1.5">
+                  <p className="text-sm font-semibold text-black tabular-nums">
+                    {formatCompactCount(followersCount)} {followersCount === 1 ? 'follower' : 'followers'}
+                  </p>
+                  <p className="text-xs text-neutral-900 leading-relaxed">
+                    Follower counts are synced from your Creator X profile record. Individual follower profiles appear as creators interact with your posts.
+                  </p>
+                </div>
               )}
               </div>
             </div>

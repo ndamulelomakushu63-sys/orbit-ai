@@ -1,18 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { X, Eye, EyeOff, AlertCircle, CheckCircle } from 'lucide-react';
-import { supabase, supabaseUrl, supabaseAnonKey, dbFetchProfileById, dbUpsertProfile } from '../../services/supabase';
+import {
+  supabase,
+  supabaseUrl,
+  supabaseAnonKey,
+  getSupabaseDiagnostics,
+  dbFetchProfileById,
+  dbUpsertProfile
+} from '../../services/supabase';
 import { useCreatorX } from '../../services/creatorxState';
 import { UserPlan, UserProfile } from '../../types';
 import { CreatorXLoader } from './CreatorXLoader';
 
 type AuthFormMode = 'login' | 'signup' | 'forgot' | 'reset';
 
-function isFetchOrServerError(err?: any, status?: number, data?: any): boolean {
+function isApiTransportOrFallbackNeeded(err?: any, status?: number, data?: any): boolean {
   if (typeof status === 'number' && status >= 500) return true;
-  if (typeof status === 'number' && !data) return true;
-  if (data?.code === 'SUPABASE_FETCH_FAILED') return true;
+  if (typeof status === 'number' && (status === 404 || !data)) return true;
+  if (data?.code === 'SUPABASE_FETCH_FAILED' || data?.code === 'SUPABASE_INVALID_API_KEY') return true;
   if (!err) return false;
-  if (err?.name === 'AbortError') return false;
+  if (err?.name === 'AbortError') return true;
   const msg = String(err?.message || err || '').toLowerCase();
   const name = String(err?.name || '').toLowerCase();
   return (
@@ -38,18 +45,59 @@ function isNetworkFailureMessage(err: any): boolean {
   );
 }
 
-async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?: number): Promise<string> {
-  if (err?.name === 'AbortError') {
-    return 'The request timed out. Please check your internet connection and try again.';
+async function fetchAuthApiWithTimeout(
+  url: string,
+  payload: Record<string, any>,
+  timeoutMs = 7500,
+  extraHeaders?: Record<string, string>
+): Promise<{ res: Response | null; data: any; err: any }> {
+  const apiController = new AbortController();
+  const apiTimer = setTimeout(() => apiController.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(extraHeaders || {})
+      },
+      signal: apiController.signal,
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => null);
+    return { res, data, err: null };
+  } catch (err) {
+    return { res: null, data: null, err };
+  } finally {
+    clearTimeout(apiTimer);
   }
-  if (!isNetworkFailureMessage(err)) {
-    return (typeof err?.message === 'string' && err.message.trim()) || fallback;
+}
+
+async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?: number): Promise<string> {
+  const diag = getSupabaseDiagnostics();
+  const rawMsg = typeof err?.message === 'string' ? err.message.trim() : '';
+  const lowerMsg = rawMsg.toLowerCase();
+  const errStatus = Number(err?.status || 0);
+
+  if (err?.name === 'AbortError') {
+    return `Authentication request to ${diag.host} timed out. Please try again.`;
   }
 
-  let host = 'Supabase';
-  try {
-    host = new URL(supabaseUrl).hostname;
-  } catch {}
+  if (errStatus === 401 || errStatus === 403 || lowerMsg.includes('invalid api key') || lowerMsg.includes('no api key')) {
+    return `Supabase (${diag.host}) rejected the API key (HTTP ${errStatus || 401}). Verify VITE_SUPABASE_ANON_KEY and SUPABASE_ANON_KEY.`;
+  }
+
+  if (errStatus === 429 || lowerMsg.includes('rate limit')) {
+    return 'Too many authentication attempts. Please wait a minute and try again.';
+  }
+
+  if (lowerMsg.includes('email not confirmed')) {
+    return 'Please confirm your email address using the link we sent you before signing in.';
+  }
+
+  if (!isNetworkFailureMessage(err)) {
+    return rawMsg || fallback;
+  }
 
   let healthStatus: number | null = null;
   try {
@@ -70,22 +118,23 @@ async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?:
   }
 
   console.error('[CreatorX Auth] Supabase connectivity failure', {
-    host,
+    host: diag.host,
+    configSource: diag.configSource,
     apiStatus: apiStatus ?? null,
     healthStatus,
     errorName: err?.name || 'Error'
   });
 
   if (healthStatus === 401 || healthStatus === 403) {
-    return `Supabase (${host}) rejected the API key (HTTP ${healthStatus}). Verify VITE_SUPABASE_ANON_KEY and SUPABASE_ANON_KEY in Vercel.`;
+    return `Supabase (${diag.host}) rejected the API key (HTTP ${healthStatus}). Verify VITE_SUPABASE_ANON_KEY and SUPABASE_ANON_KEY in Vercel.`;
   }
   if (healthStatus !== null && healthStatus >= 500) {
-    return `Supabase project (${host}) returned HTTP ${healthStatus}. Check whether the Supabase project is paused or experiencing an outage.`;
+    return `Supabase project (${diag.host}) returned HTTP ${healthStatus}. The project may be paused or experiencing an outage.`;
   }
-  if (healthStatus !== null && healthStatus < 500) {
-    return `Authentication endpoint on ${host} could not complete the request (health HTTP ${healthStatus}). Check Supabase Auth URL and CORS configuration.`;
+  if (healthStatus !== null && !Number.isNaN(healthStatus) && healthStatus < 500) {
+    return `Authentication request to ${diag.host} was blocked or rejected (health HTTP ${healthStatus}). Check Supabase Auth Site URL, Redirect URLs, and CORS settings.`;
   }
-  return `Unable to connect to ${host} from your browser. Verify your internet/VPN connection, VITE_SUPABASE_URL, or whether the Supabase project is paused.`;
+  return `Unable to reach ${diag.host} (${diag.configSource} config). Check that the Supabase project is active, VITE_SUPABASE_URL is correct, and CORS/network access is not blocked.`;
 }
 
 export const AuthModal: React.FC = () => {
@@ -160,69 +209,52 @@ export const AuthModal: React.FC = () => {
     setSuccessMsg(null);
     setLoading(true);
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 14000);
-
     try {
       if (isForgot) {
         const cleanEmail = email.trim().toLowerCase();
         if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
           setErrorMsg('Please enter a valid email address.');
-          setLoading(false);
-          clearTimeout(timeoutId);
           return;
         }
 
-        let apiRes: Response | null = null;
-        let apiData: any = null;
-        let apiFetchErr: any = null;
-
-        try {
-          apiRes = await fetch('/api/auth/forgot-password', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({ email: cleanEmail })
-          });
-          apiData = await apiRes.json().catch(() => null);
-        } catch (err) {
-          apiFetchErr = err;
-        }
+        const { res: apiRes, data: apiData, err: apiFetchErr } = await fetchAuthApiWithTimeout(
+          '/api/auth/forgot-password',
+          { email: cleanEmail },
+          7500
+        );
 
         if (apiRes && apiRes.ok && apiData?.success) {
           setSuccessMsg(apiData.message || 'Check your email for the Creator X password recovery link.');
-        } else if (apiRes && apiRes.status >= 400 && apiRes.status < 500 && apiData?.code !== 'SUPABASE_FETCH_FAILED') {
+        } else if (
+          apiRes &&
+          apiRes.status >= 400 &&
+          apiRes.status < 500 &&
+          apiRes.status !== 404 &&
+          apiData &&
+          apiData.code !== 'SUPABASE_FETCH_FAILED' &&
+          apiData.code !== 'SUPABASE_INVALID_API_KEY'
+        ) {
           setErrorMsg(apiData?.error || 'Could not send recovery email. Please try again.');
-          setLoading(false);
-          return;
-        } else if (isFetchOrServerError(apiFetchErr, apiRes?.status, apiData)) {
+        } else if (isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
           const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creatorx.app';
           const { error: sbErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
             redirectTo: `${origin}/?type=recovery`
           });
           if (sbErr) {
             setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Could not send recovery email. Please try again.', apiRes?.status));
-            setLoading(false);
             return;
           }
           setSuccessMsg('If an account matches that email, a password recovery link has been sent.');
         } else {
           setErrorMsg(apiData?.error || 'Could not send recovery email. Please try again.');
-          setLoading(false);
-          return;
         }
       } else if (isReset) {
         if (password.length < 6) {
           setErrorMsg('New password must be at least 6 characters.');
-          setLoading(false);
-          clearTimeout(timeoutId);
           return;
         }
         if (password !== confirmPassword) {
           setErrorMsg('Passwords do not match.');
-          setLoading(false);
-          clearTimeout(timeoutId);
           return;
         }
 
@@ -234,26 +266,19 @@ export const AuthModal: React.FC = () => {
         if (!sbErr) {
           updated = true;
         } else if (recoveryToken) {
-          const res = await fetch('/api/auth/update-password', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${recoveryToken}`
-            },
-            signal: controller.signal,
-            body: JSON.stringify({ newPassword: password })
-          });
-          const data = await res.json().catch(() => null);
-          if (!res.ok || !data?.success) {
-            setErrorMsg(data?.error || await diagnoseSupabaseAuthError(sbErr, 'Recovery session expired. Please request a new reset link.', res.status));
-            setLoading(false);
+          const { res, data } = await fetchAuthApiWithTimeout(
+            '/api/auth/update-password',
+            { newPassword: password },
+            7500,
+            { Authorization: `Bearer ${recoveryToken}` }
+          );
+          if (!res || !res.ok || !data?.success) {
+            setErrorMsg(data?.error || await diagnoseSupabaseAuthError(sbErr, 'Recovery session expired. Please request a new reset link.', res?.status));
             return;
           }
           updated = true;
         } else {
           setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Recovery session expired. Please request a new reset link.'));
-          setLoading(false);
           return;
         }
 
@@ -275,50 +300,31 @@ export const AuthModal: React.FC = () => {
 
         if (!cleanName) {
           setErrorMsg('Please enter your full name.');
-          setLoading(false);
-          clearTimeout(timeoutId);
           return;
         }
         if (!rawHandle || rawHandle.length < 3) {
           setErrorMsg('Username must be at least 3 characters (letters, numbers, or underscores).');
-          setLoading(false);
-          clearTimeout(timeoutId);
           return;
         }
         if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
           setErrorMsg('Please enter a valid email address.');
-          setLoading(false);
-          clearTimeout(timeoutId);
           return;
         }
         if (password.length < 6) {
           setErrorMsg('Password must be at least 6 characters.');
-          setLoading(false);
-          clearTimeout(timeoutId);
           return;
         }
 
-        let apiRes: Response | null = null;
-        let apiData: any = null;
-        let apiFetchErr: any = null;
-
-        try {
-          apiRes = await fetch('/api/auth/signup', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              email: cleanEmail,
-              password,
-              name: cleanName,
-              username: rawHandle
-            })
-          });
-          apiData = await apiRes.json().catch(() => null);
-        } catch (err) {
-          apiFetchErr = err;
-        }
+        const { res: apiRes, data: apiData, err: apiFetchErr } = await fetchAuthApiWithTimeout(
+          '/api/auth/signup',
+          {
+            email: cleanEmail,
+            password,
+            name: cleanName,
+            username: rawHandle
+          },
+          7500
+        );
 
         if (apiRes && apiRes.ok && apiData?.success && apiData?.user) {
           if (apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
@@ -339,11 +345,17 @@ export const AuthModal: React.FC = () => {
           setTimeout(() => {
             setAuthModalOpen(false);
           }, 750);
-        } else if (apiRes && apiRes.status >= 400 && apiRes.status < 500 && apiData?.code !== 'SUPABASE_FETCH_FAILED') {
+        } else if (
+          apiRes &&
+          apiRes.status >= 400 &&
+          apiRes.status < 500 &&
+          apiRes.status !== 404 &&
+          apiData &&
+          apiData.code !== 'SUPABASE_FETCH_FAILED' &&
+          apiData.code !== 'SUPABASE_INVALID_API_KEY'
+        ) {
           setErrorMsg(apiData?.error || 'Could not create your account. Please verify your details.');
-          setLoading(false);
-          return;
-        } else if (isFetchOrServerError(apiFetchErr, apiRes?.status, apiData)) {
+        } else if (isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
           const { data: sbData, error: sbErr } = await supabase.auth.signUp({
             email: cleanEmail,
             password,
@@ -358,7 +370,6 @@ export const AuthModal: React.FC = () => {
 
           if (sbErr || !sbData?.user) {
             setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Could not create your account. Please try again.', apiRes?.status));
-            setLoading(false);
             return;
           }
 
@@ -392,43 +403,26 @@ export const AuthModal: React.FC = () => {
           }, 750);
         } else {
           setErrorMsg(apiData?.error || 'Could not create your account. Please verify your details.');
-          setLoading(false);
-          return;
         }
       } else {
         const cleanEmail = email.trim().toLowerCase();
         if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
           setErrorMsg('Please enter a valid email address.');
-          setLoading(false);
-          clearTimeout(timeoutId);
           return;
         }
         if (!password) {
           setErrorMsg('Please enter your password.');
-          setLoading(false);
-          clearTimeout(timeoutId);
           return;
         }
 
-        let apiRes: Response | null = null;
-        let apiData: any = null;
-        let apiFetchErr: any = null;
-
-        try {
-          apiRes = await fetch('/api/auth/login', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              email: cleanEmail,
-              password
-            })
-          });
-          apiData = await apiRes.json().catch(() => null);
-        } catch (err) {
-          apiFetchErr = err;
-        }
+        const { res: apiRes, data: apiData, err: apiFetchErr } = await fetchAuthApiWithTimeout(
+          '/api/auth/login',
+          {
+            email: cleanEmail,
+            password
+          },
+          7500
+        );
 
         if (apiRes && apiRes.ok && apiData?.success && apiData?.user) {
           if (apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
@@ -445,11 +439,17 @@ export const AuthModal: React.FC = () => {
           setTimeout(() => {
             setAuthModalOpen(false);
           }, 750);
-        } else if (apiRes && apiRes.status >= 400 && apiRes.status < 500 && apiData?.code !== 'SUPABASE_FETCH_FAILED') {
+        } else if (
+          apiRes &&
+          apiRes.status >= 400 &&
+          apiRes.status < 500 &&
+          apiRes.status !== 404 &&
+          apiData &&
+          apiData.code !== 'SUPABASE_FETCH_FAILED' &&
+          apiData.code !== 'SUPABASE_INVALID_API_KEY'
+        ) {
           setErrorMsg(apiData?.error || 'Invalid email or password.');
-          setLoading(false);
-          return;
-        } else if (isFetchOrServerError(apiFetchErr, apiRes?.status, apiData)) {
+        } else if (isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
           const { data: sbData, error: sbErr } = await supabase.auth.signInWithPassword({
             email: cleanEmail,
             password
@@ -457,7 +457,6 @@ export const AuthModal: React.FC = () => {
 
           if (sbErr || !sbData?.user) {
             setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Invalid email or password.', apiRes?.status));
-            setLoading(false);
             return;
           }
 
@@ -491,14 +490,11 @@ export const AuthModal: React.FC = () => {
           }, 750);
         } else {
           setErrorMsg(apiData?.error || 'Invalid email or password.');
-          setLoading(false);
-          return;
         }
       }
     } catch (err: any) {
       setErrorMsg(await diagnoseSupabaseAuthError(err, 'Unable to connect to authentication. Please try again.'));
     } finally {
-      clearTimeout(timeoutId);
       setLoading(false);
     }
   };

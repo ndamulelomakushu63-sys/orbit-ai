@@ -231,7 +231,7 @@ export const CREATOR_GUIDES: GuideArticle[] = [
       {
         heading: '2. Advertising Transparency & Cookie Controls',
         paragraphs: [
-          'Where advertising appears on public Creator X discovery and editorial pages, visitors can inspect our Cookie Policy and toggle personalized advertising preferences at any time. Private messaging screens never display advertisements.'
+          'If advertising is enabled on public Creator X discovery and editorial pages, visitors can inspect our Cookie Policy and toggle personalized advertising preferences at any time. No third-party advertising cookies are currently active, and private messaging screens never display advertisements.'
         ]
       }
     ],

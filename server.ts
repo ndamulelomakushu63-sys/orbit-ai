@@ -14,6 +14,7 @@ import { registerStudioServerRoutes } from "./src/services/studio-server";
 import { registerSocialAvatarOAuthRoutes } from "./src/services/social-avatar-oauth";
 import AdmZip from "adm-zip";
 import { NATIVE_FILES } from "./src/nativeCodeData";
+import { CREATOR_GUIDES } from "./src/data/guidesData";
 
 const { Client } = pg;
 
@@ -330,6 +331,7 @@ app.get("/sitemap.xml", (req, res) => {
     { path: "/arena/epic-fail-arena", freq: "daily", priority: "0.8" },
     { path: "/arena/creator-x-star-search", freq: "daily", priority: "0.8" },
     { path: "/guides", freq: "weekly", priority: "0.8" },
+    ...CREATOR_GUIDES.map((g) => ({ path: `/guides/${g.slug}`, freq: "monthly", priority: "0.7" })),
     { path: "/about", freq: "monthly", priority: "0.8" },
     { path: "/contact", freq: "monthly", priority: "0.7" },
     { path: "/privacy", freq: "monthly", priority: "0.6" },
@@ -572,12 +574,17 @@ interface LocalCreatorXUserRecord {
   createdAt: string;
 }
 
-let supabaseReachableCache: { reachable: boolean; checkedAt: number } | null = null;
+let supabaseReachableCache: {
+  reachable: boolean;
+  healthStatus: number | null;
+  reason: string;
+  checkedAt: number;
+} | null = null;
 let supabaseReachableInFlight: Promise<boolean> | null = null;
 
 async function checkSupabaseReachable(): Promise<boolean> {
   const now = Date.now();
-  if (supabaseReachableCache && now - supabaseReachableCache.checkedAt < 60_000) {
+  if (supabaseReachableCache && now - supabaseReachableCache.checkedAt < 30_000) {
     return supabaseReachableCache.reachable;
   }
   if (supabaseReachableInFlight) {
@@ -588,21 +595,38 @@ async function checkSupabaseReachable(): Promise<boolean> {
       const parsed = new URL(supabaseUrl);
       await dns.promises.lookup(parsed.hostname);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
+      const timer = setTimeout(() => controller.abort(), 3000);
       try {
         const healthRes = await fetch(`${supabaseUrl}/auth/v1/health`, {
           method: "GET",
           headers: { apikey: supabaseAnonKey },
           signal: controller.signal
         });
-        const ok = healthRes.status < 500;
-        supabaseReachableCache = { reachable: ok, checkedAt: Date.now() };
+        const ok = healthRes.ok;
+        const reason = ok
+          ? "ok"
+          : healthRes.status === 401 || healthRes.status === 403
+            ? "invalid_api_key"
+            : healthRes.status >= 500
+              ? "supabase_outage"
+              : `http_${healthRes.status}`;
+        supabaseReachableCache = {
+          reachable: ok,
+          healthStatus: healthRes.status,
+          reason,
+          checkedAt: Date.now()
+        };
         return ok;
       } finally {
         clearTimeout(timer);
       }
-    } catch {
-      supabaseReachableCache = { reachable: false, checkedAt: Date.now() };
+    } catch (err: any) {
+      supabaseReachableCache = {
+        reachable: false,
+        healthStatus: null,
+        reason: err?.name === "AbortError" ? "timeout" : "network_fetch_failed",
+        checkedAt: Date.now()
+      };
       return false;
     }
   })().finally(() => {
@@ -717,7 +741,17 @@ function toPublicCreatorXUser(record: LocalCreatorXUserRecord) {
 
 app.get("/api/auth/health", async (_req, res) => {
   const supabaseReachable = await checkSupabaseReachable();
-  return res.json({ supabaseReachable });
+  let host = "";
+  try {
+    host = new URL(supabaseUrl).hostname;
+  } catch {}
+  return res.json({
+    supabaseReachable,
+    authKeyValid: supabaseReachable,
+    healthStatus: supabaseReachableCache?.healthStatus ?? null,
+    host,
+    reason: supabaseReachableCache?.reason ?? "unknown"
+  });
 });
 
 app.post("/api/auth/signup", async (req, res) => {
@@ -1013,6 +1047,7 @@ app.get("/api/auth/session", async (req, res) => {
             agentStatus: dbProfile?.agentStatus ?? false,
             createdAt: dbProfile?.createdAt || user.created_at || new Date().toISOString()
           },
+          sessionToken: token,
           source: "supabase"
         });
       }
@@ -3976,14 +4011,22 @@ async function setupVite() {
     "/cookies": {
       title: "Cookie & Advertising Policy | Creator X",
       description: "Understand essential cookies, Google AdSense advertising cookies, and how to manage personalization preferences on Creator X."
-    }
+    },
+    ...Object.fromEntries(
+      CREATOR_GUIDES.map((g) => [
+        `/guides/${g.slug}`,
+        {
+          title: `${g.title} | Creator X Handbook`,
+          description: g.description
+        }
+      ])
+    )
   };
 
   function isKnownSpaRoute(reqPath: string): boolean {
     const cleanPath = reqPath.split("?")[0].replace(/\/+$/, "") || "/";
     if (ROUTE_META_MAP[cleanPath]) return true;
     if (cleanPath.startsWith("/arena/") && cleanPath.length > "/arena/".length) return true;
-    if (cleanPath.startsWith("/guides/") && cleanPath.length > "/guides/".length) return true;
     return false;
   }
 

@@ -1032,6 +1032,20 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
         return res.status(400).json({ success: false, error: "Invalid content action." });
       }
 
+      if (action === "publish_video" || action === "save_private" || action === "add_entry") {
+        const primaryUrl = String(item.videoUrl || "").trim();
+        const extraUrls = Array.isArray(item.multiImageUrls)
+          ? item.multiImageUrls.filter((u: unknown) => typeof u === "string" && String(u).trim())
+          : [];
+        if ((!primaryUrl && extraUrls.length === 0) || primaryUrl.startsWith("blob:") || extraUrls.some((u: string) => u.trim().startsWith("blob:"))) {
+          return res.status(400).json({
+            success: false,
+            code: "INVALID_MEDIA_URL",
+            error: "Cannot save post without a permanently uploaded media URL. Transient browser blob URLs are not allowed."
+          });
+        }
+      }
+
       const store = readJsonFile<{ videos: any[]; privateVideos: any[]; drafts: any[]; entries: any[] }>(
         STUDIO_CONTENT_FILE,
         { videos: [], privateVideos: [], drafts: [], entries: [] }

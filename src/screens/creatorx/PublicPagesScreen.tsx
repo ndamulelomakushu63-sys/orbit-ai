@@ -215,7 +215,9 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
     currentUser,
     openAuthModal,
     privacySettings,
-    updatePrivacySettings
+    updatePrivacySettings,
+    selectedGuideSlug,
+    setSelectedGuideSlug
   } = useCreatorX();
 
   // Contact form state
@@ -232,7 +234,12 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
   const [contactSuccessRef, setContactSuccessRef] = useState<string | null>(null);
 
   const [selectedGuideCategory, setSelectedGuideCategory] = useState<string>('All');
-  const [activeGuide, setActiveGuide] = useState<GuideArticle | null>(null);
+  const activeGuide: GuideArticle | null = selectedGuideSlug
+    ? CREATOR_GUIDES.find((g) => g.slug === selectedGuideSlug) || null
+    : null;
+  const setActiveGuide = (guide: GuideArticle | null) => {
+    setSelectedGuideSlug(guide ? guide.slug : null);
+  };
 
   const guideCategories = ['All', ...Array.from(new Set(CREATOR_GUIDES.map((g) => g.category)))];
   const filteredGuides =
@@ -827,12 +834,15 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
             </section>
 
             <section className="space-y-2">
-              <h2 className="text-base font-semibold text-black">5. Google AdSense &amp; Advertising Technologies</h2>
+              <h2 className="text-base font-semibold text-black">5. Google AdSense &amp; Future Advertising Technologies</h2>
               <p>
-                Where Google AdSense is active on public editorial and discovery pages of Creator X, Google and its partners use advertising cookies (including the DoubleClick cookie) and web technologies to serve ads based on a visitor&apos;s prior visits to Creator X or other websites, cap ad frequency, and measure performance.
+                <strong>Current status:</strong> Third-party advertising scripts and Google AdSense / DoubleClick cookies are <strong>not currently active</strong> on Creator X while the platform prepares for AdSense review.
               </p>
               <p>
-                You may opt out of personalized advertising at any time via{' '}
+                If Google AdSense is approved and enabled on public editorial and discovery pages in the future, Google and its partners may use advertising cookies (including the DoubleClick cookie) and web technologies to serve ads based on a visitor&apos;s prior visits to Creator X or other websites, cap ad frequency, and measure performance.
+              </p>
+              <p>
+                Visitors can manage or opt out of personalized advertising via{' '}
                 <a
                   href="https://www.google.com/settings/ads"
                   target="_blank"
@@ -850,7 +860,7 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
                 >
                   aboutads.info/choices
                 </a>
-                , or by adjusting the personalized advertising toggle on our{' '}
+                , or by adjusting the personalized advertising preference on our{' '}
                 <a
                   href="/cookies"
                   onClick={(e) => handleSpaNav(e, 'cookies')}
@@ -858,7 +868,7 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
                 >
                   Cookie Policy
                 </a>{' '}
-                page. Advertising is strictly excluded from sign-in modals, private direct messages, and empty utility screens.
+                page. Advertising is excluded from sign-in modals, private direct messages, and empty utility screens.
               </p>
             </section>
 
@@ -1234,9 +1244,9 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
 
             <section className="p-5 rounded-2xl border border-blue-200 bg-blue-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <h2 className="text-sm font-semibold text-black">Personalized Advertising Preference</h2>
+                <h2 className="text-sm font-semibold text-black">Future Personalized Advertising Preference</h2>
                 <p className="text-xs text-neutral-900">
-                  Control whether Creator X allows personalized advertising preferences in your current browser session.
+                  No third-party advertising cookies are active yet. Save your preference in advance for when public-page advertising is enabled.
                 </p>
               </div>
               <button
@@ -1257,16 +1267,16 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
             </section>
 
             <section className="space-y-2">
-              <h2 className="text-base font-semibold text-black">1. Essential Cookies &amp; Local Storage</h2>
+              <h2 className="text-base font-semibold text-black">1. Essential Cookies &amp; Browser Storage (Active)</h2>
               <p>
-                Creator X uses essential browser storage and HTTP cookies to maintain your authenticated Supabase session, remember audio mute and accessibility settings, store draft studio edits locally before upload, and uphold single-vote-per-round integrity in Arena competitions. Disabling essential browser storage may prevent signing in or saving settings.
+                Creator X currently uses essential browser storage and HTTP cookies to maintain your authenticated Supabase session, remember audio mute and accessibility settings, store draft studio edits locally before upload, and uphold single-vote-per-round integrity in Arena competitions. Disabling essential browser storage may prevent signing in or saving settings.
               </p>
             </section>
 
             <section className="space-y-2">
-              <h2 className="text-base font-semibold text-black">2. Google AdSense &amp; Advertising Cookies</h2>
+              <h2 className="text-base font-semibold text-black">2. Google AdSense &amp; Advertising Cookies (Not Yet Active)</h2>
               <p>
-                Where Google AdSense is active on public editorial or discovery pages of Creator X, Google uses cookies (including the DoubleClick cookie) and similar technologies to serve ads, cap how often you see the same ad, measure ad effectiveness, and tailor advertisements based on your visits to Creator X and other websites.
+                Creator X does not currently load third-party Google AdSense scripts or DoubleClick advertising cookies. If Google AdSense is approved and enabled on public editorial or discovery pages in the future, Google may use cookies (including the DoubleClick cookie) and similar technologies to serve ads, cap frequency, measure ad effectiveness, and tailor advertisements based on your preference above and visits to other websites.
               </p>
             </section>
 
@@ -1435,13 +1445,17 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
                         <span className="text-xs text-neutral-900">
                           By <strong className="text-neutral-900">{guide.author.name}</strong>
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setActiveGuide(guide)}
+                        <a
+                          href={`/guides/${guide.slug}`}
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                            e.preventDefault();
+                            setActiveGuide(guide);
+                          }}
                           className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
                         >
                           Read Full Guide
-                        </button>
+                        </a>
                       </div>
                     </section>
                   ))}

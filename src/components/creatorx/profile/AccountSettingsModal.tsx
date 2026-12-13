@@ -1142,7 +1142,10 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 showToast('Parent role activated.');
               })}
               {renderRadioOption('Teen', privacySettings.familyPairingMode === 'teen', () => {
-                updatePrivacySettings({ familyPairingMode: 'teen' });
+                updatePrivacySettings({
+                  familyPairingMode: 'teen',
+                  familyPairingCode: privacySettings.familyPairingCode || String(Math.floor(100000 + Math.random() * 900000))
+                });
                 showToast('Teen role activated.');
               })}
             </div>
@@ -1150,7 +1153,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               <div className="py-3.5 flex items-center justify-between">
                 <span className="text-xs font-semibold text-black">Pairing code</span>
                 <span className="text-sm font-semibold tabular-nums text-blue-600 tracking-widest">
-                  {privacySettings.familyPairingCode || '482910'}
+                  {privacySettings.familyPairingCode || 'Pending setup'}
                 </span>
               </div>
             )}
@@ -1168,7 +1171,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             <div className="divide-y divide-neutral-100 text-xs border-b border-neutral-100">
               <div className="py-3.5 flex items-center justify-between gap-4">
                 <span className="font-medium text-neutral-900">Username</span>
-                <span className="font-semibold text-black truncate">@{currentUser?.username || 'creator_x'}</span>
+                <span className="font-semibold text-black truncate">@{currentUser?.username || 'creator'}</span>
               </div>
               <div className="py-3.5 flex items-center justify-between gap-4">
                 <span className="font-medium text-neutral-900">Display name</span>
@@ -1176,7 +1179,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               </div>
               <div className="py-3.5 flex items-center justify-between gap-4">
                 <span className="font-medium text-neutral-900">Email</span>
-                <span className="font-semibold text-black truncate">{currentUser?.email || 'creator@creatorx.app'}</span>
+                <span className="font-semibold text-black truncate">{currentUser?.email || 'Not provided'}</span>
               </div>
             </div>
 

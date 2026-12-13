@@ -1142,9 +1142,9 @@ export const ArenaScreen: React.FC = () => {
 
             <div className="p-3 bg-black text-white text-xs space-y-0.5">
               <p className="font-semibold">{playingWinnerVideo.creator}</p>
-              <p className="text-[11px] text-neutral-900">Prize: {playingWinnerVideo.prize}</p>
+              <p className="text-[11px] text-neutral-300">Prize: {playingWinnerVideo.prize}</p>
               {playingWinnerVideo.dateWon && (
-                <p className="text-[11px] text-neutral-900 font-medium tabular-nums">{playingWinnerVideo.dateWon}</p>
+                <p className="text-[11px] text-neutral-300 font-medium tabular-nums">{playingWinnerVideo.dateWon}</p>
               )}
             </div>
           </div>

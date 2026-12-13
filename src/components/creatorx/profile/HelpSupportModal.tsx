@@ -13,6 +13,9 @@ export const HelpSupportModal: React.FC<HelpSupportModalProps> = ({
 }) => {
   const { currentUser, setCurrentTab } = useCreatorX();
   const [activeTab, setActiveTab] = useState<'faq' | 'guidelines' | 'contact'>('faq');
+  const [replyEmail, setReplyEmail] = useState(
+    currentUser?.email && currentUser.email !== 'guest@creatorx.app' ? currentUser.email : ''
+  );
   const [reportText, setReportText] = useState('');
   const [reportCategory, setReportCategory] = useState('question');
   const [reportTicket, setReportTicket] = useState<string | null>(null);
@@ -45,6 +48,14 @@ export const HelpSupportModal: React.FC<HelpSupportModalProps> = ({
   const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setReportError(null);
+    const resolvedEmail = (
+      replyEmail.trim() ||
+      (currentUser?.email && currentUser.email !== 'guest@creatorx.app' ? currentUser.email : '')
+    ).trim();
+    if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+      setReportError('Please enter a valid email address so our team can reply.');
+      return;
+    }
     if (reportText.trim().length < 10) {
       setReportError('Please enter at least 10 characters.');
       return;
@@ -55,8 +66,8 @@ export const HelpSupportModal: React.FC<HelpSupportModalProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: currentUser?.name || 'Creator X User',
-          email: currentUser?.email || 'creator@creatorx.app',
+          name: (currentUser?.name && !currentUser.uid.startsWith('guest_') ? currentUser.name : 'Creator X Visitor'),
+          email: resolvedEmail,
           topic: reportCategory,
           message: reportText.trim()
         })
@@ -218,6 +229,18 @@ export const HelpSupportModal: React.FC<HelpSupportModalProps> = ({
                     <option value="verification">Verification Assistance</option>
                     <option value="bug">Bug Report</option>
                   </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-semibold text-neutral-900">Your Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={replyEmail}
+                    onChange={(e) => setReplyEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full px-3.5 py-2.5 border border-neutral-200 rounded-xl text-black font-normal focus:outline-none focus:border-blue-600 bg-white"
+                  />
                 </div>
 
                 <div className="space-y-1">

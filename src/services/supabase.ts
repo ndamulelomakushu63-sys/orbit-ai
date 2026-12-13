@@ -65,7 +65,9 @@ let rawKey: string | undefined;
 
 try {
   rawUrl = import.meta.env?.VITE_SUPABASE_URL;
-  rawKey = import.meta.env?.VITE_SUPABASE_ANON_KEY;
+  rawKey =
+    import.meta.env?.VITE_SUPABASE_ANON_KEY ||
+    (import.meta.env as Record<string, string | undefined> | undefined)?.VITE_SUPABASE_PUBLISHABLE_KEY;
 } catch (e) {
   // Safe fallback if import.meta is not defined in the environment
 }
@@ -74,11 +76,17 @@ if (!rawUrl && typeof process !== 'undefined' && process?.env) {
   rawUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
 }
 if (!rawKey && typeof process !== 'undefined' && process?.env) {
-  rawKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+  rawKey =
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY;
 }
 
 export const supabaseUrl = getValidUrl(rawUrl, DEFAULT_SUPABASE_URL);
 export const supabaseAnonKey = getValidKey(rawKey, DEFAULT_SUPABASE_ANON_KEY);
+const usingEnvUrl = Boolean(rawUrl && getValidUrl(rawUrl, '') !== '');
+const usingEnvKey = Boolean(rawKey && getValidKey(rawKey, '') !== '');
 
 if (rawUrl && supabaseUrl === DEFAULT_SUPABASE_URL && sanitizeClientEnv(rawUrl).replace(/\/+$/, '') !== DEFAULT_SUPABASE_URL) {
   console.warn("[CreatorX Supabase] Invalid VITE_SUPABASE_URL ignored; using default project URL.");
@@ -87,11 +95,86 @@ if (rawKey && supabaseAnonKey === DEFAULT_SUPABASE_ANON_KEY && sanitizeClientEnv
   console.warn("[CreatorX Supabase] Invalid/placeholder VITE_SUPABASE_ANON_KEY ignored; using default project anon key.");
 }
 
-let browserReachableCache: { reachable: boolean; checkedAt: number } | null = null;
+export interface SupabaseHealthDiagnostics {
+  host: string;
+  configSource: 'env' | 'fallback';
+  hasUrlEnv: boolean;
+  hasAnonKeyEnv: boolean;
+  reachable: boolean | null;
+  lastHealthStatus: number | null;
+  lastHealthReason: string | null;
+}
+
+let browserReachableCache: {
+  reachable: boolean;
+  status: number | null;
+  reason: string;
+  checkedAt: number;
+} | null = null;
 let browserReachableInFlight: Promise<boolean> | null = null;
 
-export async function isBrowserSupabaseReachable(): Promise<boolean> {
-  return true;
+export function getSupabaseDiagnostics(): SupabaseHealthDiagnostics {
+  let host = 'ptpnvrgzdnawvvxrkkid.supabase.co';
+  try {
+    host = new URL(supabaseUrl).hostname;
+  } catch {}
+  return {
+    host,
+    configSource: usingEnvUrl && usingEnvKey ? 'env' : 'fallback',
+    hasUrlEnv: usingEnvUrl,
+    hasAnonKeyEnv: usingEnvKey,
+    reachable: browserReachableCache ? browserReachableCache.reachable : null,
+    lastHealthStatus: browserReachableCache ? browserReachableCache.status : null,
+    lastHealthReason: browserReachableCache ? browserReachableCache.reason : null
+  };
+}
+
+export async function isBrowserSupabaseReachable(forceRefresh = false): Promise<boolean> {
+  const now = Date.now();
+  if (!forceRefresh && browserReachableCache && now - browserReachableCache.checkedAt < 30_000) {
+    return browserReachableCache.reachable;
+  }
+  if (!forceRefresh && browserReachableInFlight) {
+    return browserReachableInFlight;
+  }
+  browserReachableInFlight = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const res = await fetch(`${supabaseUrl}/auth/v1/health`, {
+        method: 'GET',
+        headers: { apikey: supabaseAnonKey },
+        signal: controller.signal
+      });
+      const reason = res.ok
+        ? 'ok'
+        : res.status === 401 || res.status === 403
+          ? 'invalid_api_key'
+          : res.status >= 500
+            ? 'supabase_outage'
+            : `http_${res.status}`;
+      browserReachableCache = {
+        reachable: res.ok,
+        status: res.status,
+        reason,
+        checkedAt: Date.now()
+      };
+      return res.ok;
+    } catch (err: any) {
+      browserReachableCache = {
+        reachable: false,
+        status: null,
+        reason: err?.name === 'AbortError' ? 'timeout' : 'network_fetch_failed',
+        checkedAt: Date.now()
+      };
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  })().finally(() => {
+    browserReachableInFlight = null;
+  });
+  return browserReachableInFlight;
 }
 
 const safeSupabaseFetch: typeof fetch = async (input, init) => {
@@ -102,11 +185,58 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
+    detectSessionInUrl: true
   },
   global: {
     fetch: safeSupabaseFetch
   }
 });
+
+export async function ensureSupabaseAuthSession(
+  accessToken?: string | null,
+  refreshToken?: string | null
+): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.access_token) {
+      return data.session.access_token;
+    }
+    if (accessToken && refreshToken) {
+      const { data: setData } = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken
+      });
+      if (setData?.session?.access_token) {
+        return setData.session.access_token;
+      }
+    }
+  } catch {
+    // Ignore client storage lock errors and return null
+  }
+  return null;
+}
+
+export async function getAuthenticatedSupabaseClient(fallbackAccessToken?: string | null) {
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.access_token) {
+      return { client: supabase, accessToken: data.session.access_token };
+    }
+  } catch {}
+  if (fallbackAccessToken && fallbackAccessToken.split('.').length === 3) {
+    return {
+      client: createClient(supabaseUrl, supabaseAnonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: {
+          fetch: safeSupabaseFetch,
+          headers: { Authorization: `Bearer ${fallbackAccessToken}` }
+        }
+      }),
+      accessToken: fallbackAccessToken
+    };
+  }
+  return { client: supabase, accessToken: null };
+}
 
 // Helper functions for Database interactions with Try-Catch boundaries to prevent app crashes if tables are not fully provisioned yet
 

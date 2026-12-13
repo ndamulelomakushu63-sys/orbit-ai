@@ -22,6 +22,7 @@ export const CookieConsentBanner: React.FC = () => {
   if (
     !visible ||
     authModalOpen ||
+    currentTab === 'home' ||
     currentTab === 'inbox' ||
     currentTab === 'create' ||
     currentTab === 'not_found'
@@ -59,7 +60,7 @@ export const CookieConsentBanner: React.FC = () => {
         <div className="flex items-start gap-2.5 min-w-0">
           <Cookie className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
           <p className="text-xs text-neutral-900 leading-relaxed">
-            Creator X uses essential cookies for sign-in and security, plus optional cookies for Google AdSense personalization on public pages.{' '}
+            Creator X currently uses only essential browser storage and cookies for sign-in, security, and Arena voting integrity. No third-party advertising cookies are active right now; you can pre-select your preference for future public-page ads.{' '}
             <a
               href="/cookies"
               onClick={(e) => {
@@ -88,7 +89,7 @@ export const CookieConsentBanner: React.FC = () => {
             onClick={() => handleChoice('all')}
             className="px-3.5 py-2 min-h-[36px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
           >
-            Accept All
+            Save Preferences
           </button>
         </div>
       </div>
