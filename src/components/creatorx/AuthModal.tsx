@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Eye, EyeOff, AlertCircle, CheckCircle } from 'lucide-react';
-import { supabase, dbFetchProfileById, dbUpsertProfile } from '../../services/supabase';
+import { supabase, supabaseUrl, supabaseAnonKey, dbFetchProfileById, dbUpsertProfile } from '../../services/supabase';
 import { useCreatorX } from '../../services/creatorxState';
 import { UserPlan, UserProfile } from '../../types';
 import { CreatorXLoader } from './CreatorXLoader';
@@ -9,6 +9,7 @@ type AuthFormMode = 'login' | 'signup' | 'forgot' | 'reset';
 
 function isFetchOrServerError(err?: any, status?: number, data?: any): boolean {
   if (typeof status === 'number' && status >= 500) return true;
+  if (typeof status === 'number' && !data) return true;
   if (data?.code === 'SUPABASE_FETCH_FAILED') return true;
   if (!err) return false;
   if (err?.name === 'AbortError') return false;
@@ -24,22 +25,67 @@ function isFetchOrServerError(err?: any, status?: number, data?: any): boolean {
   );
 }
 
-function formatAuthError(err: any, fallback: string): string {
+function isNetworkFailureMessage(err: any): boolean {
+  const msg = typeof err?.message === 'string' ? err.message.trim().toLowerCase() : '';
+  const name = String(err?.name || '').toLowerCase();
+  return (
+    name.includes('authretryablefetcherror') ||
+    !msg ||
+    msg.includes('failed to fetch') ||
+    msg.includes('fetch failed') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed')
+  );
+}
+
+async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?: number): Promise<string> {
   if (err?.name === 'AbortError') {
     return 'The request timed out. Please check your internet connection and try again.';
   }
-  const msg = typeof err?.message === 'string' ? err.message.trim() : '';
-  const lower = msg.toLowerCase();
-  if (
-    !msg ||
-    lower.includes('failed to fetch') ||
-    lower.includes('fetch failed') ||
-    lower.includes('networkerror') ||
-    lower.includes('load failed')
-  ) {
-    return 'Unable to reach Supabase authentication. Please verify your internet connection and Supabase configuration.';
+  if (!isNetworkFailureMessage(err)) {
+    return (typeof err?.message === 'string' && err.message.trim()) || fallback;
   }
-  return msg || fallback;
+
+  let host = 'Supabase';
+  try {
+    host = new URL(supabaseUrl).hostname;
+  } catch {}
+
+  let healthStatus: number | null = null;
+  try {
+    const probeController = new AbortController();
+    const probeTimer = setTimeout(() => probeController.abort(), 4000);
+    try {
+      const probeRes = await fetch(`${supabaseUrl}/auth/v1/health`, {
+        method: 'GET',
+        headers: { apikey: supabaseAnonKey },
+        signal: probeController.signal
+      });
+      healthStatus = probeRes.status;
+    } finally {
+      clearTimeout(probeTimer);
+    }
+  } catch {
+    healthStatus = null;
+  }
+
+  console.error('[CreatorX Auth] Supabase connectivity failure', {
+    host,
+    apiStatus: apiStatus ?? null,
+    healthStatus,
+    errorName: err?.name || 'Error'
+  });
+
+  if (healthStatus === 401 || healthStatus === 403) {
+    return `Supabase (${host}) rejected the API key (HTTP ${healthStatus}). Verify VITE_SUPABASE_ANON_KEY and SUPABASE_ANON_KEY in Vercel.`;
+  }
+  if (healthStatus !== null && healthStatus >= 500) {
+    return `Supabase project (${host}) returned HTTP ${healthStatus}. Check whether the Supabase project is paused or experiencing an outage.`;
+  }
+  if (healthStatus !== null && healthStatus < 500) {
+    return `Authentication endpoint on ${host} could not complete the request (health HTTP ${healthStatus}). Check Supabase Auth URL and CORS configuration.`;
+  }
+  return `Unable to connect to ${host} from your browser. Verify your internet/VPN connection, VITE_SUPABASE_URL, or whether the Supabase project is paused.`;
 }
 
 export const AuthModal: React.FC = () => {
@@ -156,7 +202,7 @@ export const AuthModal: React.FC = () => {
             redirectTo: `${origin}/?type=recovery`
           });
           if (sbErr) {
-            setErrorMsg(formatAuthError(sbErr, 'Could not send recovery email. Please try again.'));
+            setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Could not send recovery email. Please try again.', apiRes?.status));
             setLoading(false);
             return;
           }
@@ -200,13 +246,13 @@ export const AuthModal: React.FC = () => {
           });
           const data = await res.json().catch(() => null);
           if (!res.ok || !data?.success) {
-            setErrorMsg(data?.error || formatAuthError(sbErr, 'Recovery session expired. Please request a new reset link.'));
+            setErrorMsg(data?.error || await diagnoseSupabaseAuthError(sbErr, 'Recovery session expired. Please request a new reset link.', res.status));
             setLoading(false);
             return;
           }
           updated = true;
         } else {
-          setErrorMsg(formatAuthError(sbErr, 'Recovery session expired. Please request a new reset link.'));
+          setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Recovery session expired. Please request a new reset link.'));
           setLoading(false);
           return;
         }
@@ -311,7 +357,7 @@ export const AuthModal: React.FC = () => {
           });
 
           if (sbErr || !sbData?.user) {
-            setErrorMsg(formatAuthError(sbErr, 'Could not create your account. Please try again.'));
+            setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Could not create your account. Please try again.', apiRes?.status));
             setLoading(false);
             return;
           }
@@ -410,7 +456,7 @@ export const AuthModal: React.FC = () => {
           });
 
           if (sbErr || !sbData?.user) {
-            setErrorMsg(formatAuthError(sbErr, 'Invalid email or password.'));
+            setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Invalid email or password.', apiRes?.status));
             setLoading(false);
             return;
           }
@@ -450,7 +496,7 @@ export const AuthModal: React.FC = () => {
         }
       }
     } catch (err: any) {
-      setErrorMsg(formatAuthError(err, 'Unable to connect to authentication. Please try again.'));
+      setErrorMsg(await diagnoseSupabaseAuthError(err, 'Unable to connect to authentication. Please try again.'));
     } finally {
       clearTimeout(timeoutId);
       setLoading(false);

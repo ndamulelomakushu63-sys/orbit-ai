@@ -21,13 +21,27 @@ function sanitizeClientEnv(val: any): string {
 function getValidUrl(url: any, fallback: string): string {
   const trimmed = sanitizeClientEnv(url).replace(/\/+$/, '');
   if (
-    (trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
-    !trimmed.includes('your_supabase_') &&
-    !/[\r\n]/.test(trimmed)
+    !trimmed ||
+    trimmed.includes('your_supabase_') ||
+    trimmed.includes('your-project-id') ||
+    trimmed.includes('[PASTE') ||
+    /[\s\r\n]/.test(trimmed)
   ) {
-    return trimmed;
+    return fallback;
   }
-  return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !isLocal) {
+      return fallback;
+    }
+    if (parsed.hostname === 'supabase.com' || parsed.hostname.endsWith('.supabase.com')) {
+      return fallback;
+    }
+    return parsed.origin;
+  } catch {
+    return fallback;
+  }
 }
 
 function getValidKey(key: any, fallback: string): string {
@@ -37,7 +51,9 @@ function getValidKey(key: any, fallback: string): string {
     !trimmed.includes('[PASTE') &&
     !trimmed.includes('YOUR_PUBLISHABLE_KEY') &&
     !trimmed.includes('your_supabase_') &&
-    !/[\r\n]/.test(trimmed)
+    !trimmed.includes('your-supabase-') &&
+    !/[\s\r\n]/.test(trimmed) &&
+    !/[^\x21-\x7E]/.test(trimmed)
   ) {
     return trimmed;
   }
@@ -55,17 +71,20 @@ try {
 }
 
 if (!rawUrl && typeof process !== 'undefined' && process?.env) {
-  rawUrl = process.env.VITE_SUPABASE_URL;
+  rawUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
 }
 if (!rawKey && typeof process !== 'undefined' && process?.env) {
-  rawKey = process.env.VITE_SUPABASE_ANON_KEY;
+  rawKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
 }
 
 export const supabaseUrl = getValidUrl(rawUrl, DEFAULT_SUPABASE_URL);
 export const supabaseAnonKey = getValidKey(rawKey, DEFAULT_SUPABASE_ANON_KEY);
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  console.warn("Required Supabase environment variables are missing or empty. Using default project credentials.");
+if (rawUrl && supabaseUrl === DEFAULT_SUPABASE_URL && sanitizeClientEnv(rawUrl).replace(/\/+$/, '') !== DEFAULT_SUPABASE_URL) {
+  console.warn("[CreatorX Supabase] Invalid VITE_SUPABASE_URL ignored; using default project URL.");
+}
+if (rawKey && supabaseAnonKey === DEFAULT_SUPABASE_ANON_KEY && sanitizeClientEnv(rawKey) !== DEFAULT_SUPABASE_ANON_KEY) {
+  console.warn("[CreatorX Supabase] Invalid/placeholder VITE_SUPABASE_ANON_KEY ignored; using default project anon key.");
 }
 
 let browserReachableCache: { reachable: boolean; checkedAt: number } | null = null;

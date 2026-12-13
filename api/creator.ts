@@ -8,10 +8,28 @@ function sanitizeEnvValue(val: unknown): string {
 
 function getValidUrl(url: unknown, fallback: string): string {
   const trimmed = sanitizeEnvValue(url).replace(/\/+$/, '');
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    return trimmed;
+  if (
+    !trimmed ||
+    trimmed.includes('your_supabase_') ||
+    trimmed.includes('your-project-id') ||
+    trimmed.includes('[PASTE') ||
+    /[\s\r\n]/.test(trimmed)
+  ) {
+    return fallback;
   }
-  return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !isLocal) {
+      return fallback;
+    }
+    if (parsed.hostname === 'supabase.com' || parsed.hostname.endsWith('.supabase.com')) {
+      return fallback;
+    }
+    return parsed.origin;
+  } catch {
+    return fallback;
+  }
 }
 
 function getValidKey(key: unknown, fallback: string): string {
@@ -20,20 +38,32 @@ function getValidKey(key: unknown, fallback: string): string {
     trimmed.length > 20 &&
     !trimmed.includes('[PASTE') &&
     !trimmed.includes('your_supabase_') &&
+    !trimmed.includes('your-supabase-') &&
     !trimmed.includes('YOUR_PUBLISHABLE_KEY') &&
-    !/[\r\n]/.test(trimmed)
+    !/[\s\r\n]/.test(trimmed) &&
+    !/[^\x21-\x7E]/.test(trimmed)
   ) {
     return trimmed;
   }
   return fallback;
 }
 
-const supabaseUrl = getValidUrl(
-  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL,
+function pickValidValue(candidates: unknown[], validator: (v: unknown, fb: string) => string, fallback: string): string {
+  for (const candidate of candidates) {
+    const resolved = validator(candidate, '');
+    if (resolved) return resolved;
+  }
+  return fallback;
+}
+
+const supabaseUrl = pickValidValue(
+  [process.env.SUPABASE_URL, process.env.VITE_SUPABASE_URL],
+  getValidUrl,
   'https://ptpnvrgzdnawvvxrkkid.supabase.co'
 );
-const supabaseAnonKey = getValidKey(
-  process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY,
+const supabaseAnonKey = pickValidValue(
+  [process.env.SUPABASE_ANON_KEY, process.env.VITE_SUPABASE_ANON_KEY],
+  getValidKey,
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cG52cmd6ZG5hd3Z2eHJra2lkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3Mzg3ODcsImV4cCI6MjA5ODMxNDc4N30.MUUTitnP27N5Alvyq3W_ntVc8P0NhjhaVWllfU9u_IM'
 );
 const serviceRoleKey = getValidKey(process.env.SUPABASE_SERVICE_ROLE_KEY, '');
@@ -321,21 +351,34 @@ async function resolveVoterIdentity(req: any): Promise<{ voterKey: string; verif
 }
 
 async function handleAuthHealth(_req: any, res: any) {
+  let host = '';
+  try {
+    host = new URL(supabaseUrl).hostname;
+  } catch {}
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 3500);
     try {
       const healthRes = await fetch(`${supabaseUrl}/auth/v1/health`, {
         method: 'GET',
         headers: { apikey: supabaseAnonKey },
         signal: controller.signal
       });
-      return res.json({ supabaseReachable: healthRes.status < 500 });
+      return res.json({
+        supabaseReachable: healthRes.status < 500,
+        healthStatus: healthRes.status,
+        host
+      });
     } finally {
       clearTimeout(timer);
     }
-  } catch {
-    return res.json({ supabaseReachable: Boolean(supabase) });
+  } catch (err: any) {
+    return res.json({
+      supabaseReachable: false,
+      healthStatus: null,
+      host,
+      reason: err?.name === 'AbortError' ? 'timeout' : 'network_fetch_failed'
+    });
   }
 }
 

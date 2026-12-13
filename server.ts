@@ -1,3 +1,4 @@
+import "dotenv/config";
 import "./src/services/env-sanitizer";
 import express from "express";
 import path from "path";
@@ -15,8 +16,6 @@ import AdmZip from "adm-zip";
 import { NATIVE_FILES } from "./src/nativeCodeData";
 
 const { Client } = pg;
-
-dotenv.config();
 
 if (!process.env.NODE_ENV) {
   process.env.NODE_ENV = "development";
