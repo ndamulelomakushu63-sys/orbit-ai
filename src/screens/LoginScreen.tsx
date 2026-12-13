@@ -9,18 +9,21 @@ export const LoginScreen: React.FC = () => {
   const { users, setUsers, setCurrentUser, setMobileScreen } = useAppState();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [forgotPasswordSent, setForgotPasswordSent] = useState(false);
 
   const handleSignIn = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!email.trim() || !password.trim()) {
-      setError("Please provide both email and passcode.");
+      setError("Please provide both email and password.");
       return;
     }
 
     setIsLoading(true);
     setError("");
+    setForgotPasswordSent(false);
 
     try {
       // 1. Attempt real Supabase Auth sign in
@@ -48,7 +51,7 @@ export const LoginScreen: React.FC = () => {
         setError("");
         setMobileScreen("chat");
       } else {
-        setError(authError?.message || "No profile linked to this email address.");
+        setError(authError?.message || "Invalid login credentials. Please check your email or password.");
       }
     } catch (err: any) {
       console.warn("Supabase auth error, falling back to local: ", err);
@@ -65,6 +68,23 @@ export const LoginScreen: React.FC = () => {
     }
   };
 
+  const handleForgotPassword = async () => {
+    if (!email.trim()) {
+      setError("Please enter your email address first to reset password.");
+      return;
+    }
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/auth/callback`
+      });
+      if (error) throw error;
+      setForgotPasswordSent(true);
+      setError("");
+    } catch (err: any) {
+      setError(err?.message || "Failed to send password reset email.");
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
     try {
@@ -73,7 +93,7 @@ export const LoginScreen: React.FC = () => {
         options: {
           redirectTo: `${window.location.origin}/auth/callback`,
           queryParams: {
-            prompt: 'select_account', // FORCES GOOGLE TO SHOW ACCOUNT PICKER EVERY TIME
+            prompt: 'select_account',
             access_type: 'offline'
           }
         }
@@ -94,10 +114,12 @@ export const LoginScreen: React.FC = () => {
     <SafeAreaView className="bg-white flex-1 p-6 flex flex-col justify-between h-full">
       <View className="flex-1 flex flex-col items-center justify-center my-4 w-full">
         {/* Logo Icon */}
-        <View className="w-14 h-14 rounded-3xl bg-blue-50 flex items-center justify-center mb-4 shadow-sm">
+        <div className="w-14 h-14 rounded-3xl bg-blue-50 flex items-center justify-center mb-4 shadow-sm">
           <Compass className="w-8 h-8 text-blue-600 animate-spin-slow" />
-        </View>
-        <Text className="text-2xl font-black text-neutral-900 tracking-tight font-sans">Creator X</Text>
+        </div>
+        <Text className="text-2xl font-black text-neutral-900 tracking-tight font-sans">
+          CREATOR <span className="text-red-600">X</span>
+        </Text>
         <Text className="text-neutral-900 text-xs mt-1 mb-6 font-medium text-center max-w-xs">Welcome back to Creator X</Text>
 
         {/* Continue with Google button */}
@@ -128,6 +150,12 @@ export const LoginScreen: React.FC = () => {
           </View>
         )}
 
+        {forgotPasswordSent && (
+          <View className="w-full p-2.5 mb-3 bg-green-50 border border-green-100 rounded-2xl flex flex-row items-center gap-2">
+            <Text className="text-xs text-green-700 font-semibold">Password reset link sent to your email.</Text>
+          </View>
+        )}
+
         {/* Form elements mimicking React Native wrapper structure */}
         <View className="w-full space-y-3.5">
           <View className="w-full px-4 py-2.5 border border-neutral-200 bg-white rounded-full flex flex-row items-center gap-2">
@@ -145,14 +173,31 @@ export const LoginScreen: React.FC = () => {
           <View className="w-full px-4 py-2.5 border border-neutral-200 bg-white rounded-full flex flex-row items-center gap-2">
             <Lock className="w-4 h-4 text-neutral-900" />
             <TextInput 
-              type="password"
+              type={showPassword ? "text" : "password"}
               placeholder="Password"
               placeholderTextColor="#737373"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="text-neutral-900 text-xs"
+              className="text-neutral-900 text-xs flex-1"
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className="text-[11px] font-semibold text-neutral-900 hover:text-black cursor-pointer px-1"
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
           </View>
+
+          <div className="flex justify-end pr-2">
+            <button
+              type="button"
+              onClick={handleForgotPassword}
+              className="text-[11px] font-medium text-blue-600 hover:underline cursor-pointer"
+            >
+              Forgot password?
+            </button>
+          </div>
           
           <TouchableOpacity 
             onClick={() => handleSignIn()}
@@ -168,8 +213,8 @@ export const LoginScreen: React.FC = () => {
           onClick={() => { setError(""); setMobileScreen("register"); }}
           className="mx-auto"
         >
-          <Text className="text-xs text-slate-500 font-medium">
-            New to Creator X? <Text className="text-blue-600 font-bold underline">Create accounts</Text>
+          <Text className="text-xs text-neutral-900 font-medium">
+            New to Creator X? <Text className="text-blue-600 font-bold underline">Create account</Text>
           </Text>
         </TouchableOpacity>
       </View>

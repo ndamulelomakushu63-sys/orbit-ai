@@ -8,8 +8,10 @@ import { supabase, dbUpsertProfile, dbUpsertReferral, generateAgentId, dbFetchPr
 export const RegisterScreen: React.FC = () => {
   const { users, setUsers, referrals, setReferrals, setCurrentUser, setMobileScreen, invitedByCode } = useAppState();
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
 
@@ -40,8 +42,13 @@ export const RegisterScreen: React.FC = () => {
 
   const handleSignUp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!email.trim() || !password.trim() || !name.trim()) {
+    if (!email.trim() || !password.trim() || !name.trim() || !username.trim()) {
       setError("Please fill out all input credentials.");
+      return;
+    }
+    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (cleanUsername.length < 3) {
+      setError("Username must be at least 3 characters.");
       return;
     }
     if (password.length < 5) {
@@ -50,8 +57,8 @@ export const RegisterScreen: React.FC = () => {
     }
 
     // Check if user already exists locally
-    if (users.some(u => u.email.toLowerCase() === email.toLowerCase())) {
-      setError("Email already registered. Tap Sign In.");
+    if (users.some(u => u.email.toLowerCase() === email.toLowerCase() || u.username === cleanUsername)) {
+      setError("Email or username already registered. Tap Sign In.");
       return;
     }
 
@@ -65,7 +72,8 @@ export const RegisterScreen: React.FC = () => {
         password: password.trim(),
         options: {
           data: {
-            name: name.trim()
+            name: name.trim(),
+            username: cleanUsername
           }
         }
       });
@@ -81,6 +89,7 @@ export const RegisterScreen: React.FC = () => {
       const newProf: UserProfile = {
         uid: registeredUid,
         name: name.trim(),
+        username: cleanUsername,
         email: email.trim(),
         plan: UserPlan.FREE,
         subscription_status: 'free',
@@ -169,6 +178,7 @@ export const RegisterScreen: React.FC = () => {
       const newProf: UserProfile = {
         uid: newUid,
         name: name.trim(),
+        username: cleanUsername,
         email: email.trim(),
         plan: UserPlan.FREE,
         subscription_status: 'free',
@@ -256,7 +266,7 @@ export const RegisterScreen: React.FC = () => {
         options: {
           redirectTo: `${window.location.origin}/auth/callback`,
           queryParams: {
-            prompt: 'select_account', // FORCES GOOGLE TO SHOW ACCOUNT PICKER EVERY TIME
+            prompt: 'select_account',
             access_type: 'offline'
           }
         }
@@ -277,10 +287,12 @@ export const RegisterScreen: React.FC = () => {
     <SafeAreaView className="bg-white flex-1 p-6 flex flex-col justify-between h-full">
       <View className="flex-1 flex flex-col items-center justify-center my-4 w-full">
         {/* Logo Icon */}
-        <View className="w-14 h-14 rounded-3xl bg-blue-50 flex items-center justify-center mb-3 shadow-sm">
+        <div className="w-14 h-14 rounded-3xl bg-blue-50 flex items-center justify-center mb-3 shadow-sm">
           <Compass className="w-8 h-8 text-blue-600 animate-spin-slow" />
-        </View>
-        <Text className="text-2xl font-black text-neutral-900 tracking-tight font-sans">Creator X</Text>
+        </div>
+        <Text className="text-2xl font-black text-neutral-900 tracking-tight font-sans">
+          CREATOR <span className="text-red-600">X</span>
+        </Text>
         <Text className="text-neutral-900 text-xs mt-1 mb-6 font-medium text-center max-w-xs">Your creativity deserves to be discovered.</Text>
 
         {/* Continue with Google button */}
@@ -317,10 +329,22 @@ export const RegisterScreen: React.FC = () => {
             <User className="w-4 h-4 text-neutral-900" />
             <TextInput 
               type="text"
-              placeholder="Display name"
+              placeholder="Full name"
               placeholderTextColor="#737373"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              className="text-neutral-900 text-xs"
+            />
+          </View>
+
+          <View className="w-full px-4 py-2.5 border border-neutral-200 bg-white rounded-full flex flex-row items-center gap-2">
+            <span className="text-xs font-bold text-neutral-900 px-0.5">@</span>
+            <TextInput 
+              type="text"
+              placeholder="Username"
+              placeholderTextColor="#737373"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
               className="text-neutral-900 text-xs"
             />
           </View>
@@ -340,13 +364,20 @@ export const RegisterScreen: React.FC = () => {
           <View className="w-full px-4 py-2.5 border border-neutral-200 bg-white rounded-full flex flex-row items-center gap-2">
             <Lock className="w-4 h-4 text-neutral-900" />
             <TextInput 
-              type="password"
+              type={showPassword ? "text" : "password"}
               placeholder="Password"
               placeholderTextColor="#737373"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="text-neutral-900 text-xs"
+              className="text-neutral-900 text-xs flex-1"
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className="text-[11px] font-semibold text-neutral-900 hover:text-black cursor-pointer px-1"
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
           </View>
 
           
@@ -364,7 +395,7 @@ export const RegisterScreen: React.FC = () => {
           onClick={() => { setError(""); setMobileScreen("login"); }}
           className="mx-auto"
         >
-          <Text className="text-xs text-slate-500 font-medium">
+          <Text className="text-xs text-neutral-900 font-medium">
             Already have an account? <Text className="text-blue-600 font-bold underline">Sign in</Text>
           </Text>
         </TouchableOpacity>
