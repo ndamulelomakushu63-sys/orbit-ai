@@ -1182,6 +1182,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setAuthModalOpen(true);
       }
 
+      if (!isSupabaseConfigured) {
+        return;
+      }
+
       supabase.auth.getSession().then(({ data }) => {
         if (data?.session?.access_token) {
           setAuthSessionToken(prev => prev || data.session!.access_token);
@@ -1333,7 +1337,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const bootstrap = async () => {
       try {
-        const sbSessionRes = await supabase.auth.getSession().catch(() => null);
+        const sbSessionRes = isSupabaseConfigured ? await supabase.auth.getSession().catch(() => null) : null;
         const sbAccessToken = sbSessionRes?.data?.session?.access_token || null;
         let resolvedToken: string | null = sbAccessToken;
         let hydratedUid: string | null = sbSessionRes?.data?.session?.user?.id || null;
@@ -3447,28 +3451,30 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         avatarUrl: nextAvatarUrl
       });
 
-      try {
-        supabase.auth.updateUser({
-          data: {
-            name: updated.name,
-            username: updated.username,
-            bio: updated.bio,
-            avatar_url: nextAvatarUrl
-          }
-        }).catch(() => {});
+      if (isSupabaseConfigured) {
+        try {
+          supabase.auth.updateUser({
+            data: {
+              name: updated.name,
+              username: updated.username,
+              bio: updated.bio,
+              avatar_url: nextAvatarUrl
+            }
+          }).catch(() => {});
 
-        dbUpsertProfile(updated).catch(() => {});
-        supabase
-          .from('creator_videos')
-          .update({ creator_avatar: displayAvatarUrl })
-          .eq('creator_id', updated.uid)
-          .then(() => {}, () => {});
-        supabase
-          .from('competition_entries')
-          .update({ creator_avatar: displayAvatarUrl })
-          .eq('creator_id', updated.uid)
-          .then(() => {}, () => {});
-      } catch (e) {}
+          dbUpsertProfile(updated).catch(() => {});
+          supabase
+            .from('creator_videos')
+            .update({ creator_avatar: displayAvatarUrl })
+            .eq('creator_id', updated.uid)
+            .then(() => {}, () => {});
+          supabase
+            .from('competition_entries')
+            .update({ creator_avatar: displayAvatarUrl })
+            .eq('creator_id', updated.uid)
+            .then(() => {}, () => {});
+        } catch (e) {}
+      }
     }
   };
 
@@ -3490,9 +3496,11 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       localStorage.removeItem("creatorx_direct_messages");
     } catch {}
     fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
-    try {
-      supabase.auth.signOut().catch(() => {});
-    } catch (e) {}
+    if (isSupabaseConfigured) {
+      try {
+        supabase.auth.signOut().catch(() => {});
+      } catch (e) {}
+    }
     setCurrentUser(null);
   };
 

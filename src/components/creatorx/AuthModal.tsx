@@ -88,7 +88,7 @@ async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?:
   if (!diag.configured) {
     return (
       diag.configError ||
-      'Supabase configuration is missing or invalid. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel Environment Variables and redeploy.'
+      'Supabase configuration is missing or invalid. Set VITE_SUPABASE_URL (or SUPABASE_URL) and VITE_SUPABASE_ANON_KEY (or SUPABASE_ANON_KEY) in Vercel Environment Variables and redeploy.'
     );
   }
 
@@ -227,27 +227,8 @@ export const AuthModal: React.FC = () => {
 
     try {
       const diag = getSupabaseDiagnostics();
-      if (!diag.configured && !isForgot) {
-        const isLocalDev =
-          typeof window !== 'undefined' &&
-          (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-        if (!isLocalDev) {
-          setErrorMsg(
-            diag.configError ||
-              'Supabase environment variables are missing or invalid. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel and redeploy.'
-          );
-          return;
-        }
-      }
 
       if (isForgot) {
-        if (!diag.configured) {
-          setErrorMsg(
-            diag.configError ||
-              'Supabase environment variables are missing or invalid. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel and redeploy.'
-          );
-          return;
-        }
         const cleanEmail = email.trim().toLowerCase();
         if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
           setErrorMsg('Please enter a valid email address.');
@@ -273,7 +254,7 @@ export const AuthModal: React.FC = () => {
           apiData.code !== 'SUPABASE_NOT_CONFIGURED'
         ) {
           setErrorMsg(apiData?.error || 'Could not send recovery email. Please try again.');
-        } else if (isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
+        } else if (diag.configured && isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
           const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creatorx.app';
           const { error: sbErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
             redirectTo: `${origin}/?type=recovery`
@@ -284,7 +265,11 @@ export const AuthModal: React.FC = () => {
           }
           setSuccessMsg('If an account matches that email, a password recovery link has been sent.');
         } else {
-          setErrorMsg(apiData?.error || 'Could not send recovery email. Please try again.');
+          setErrorMsg(
+            apiData?.error ||
+              (!diag.configured ? diag.configError : null) ||
+              'Could not send recovery email. Please try again.'
+          );
         }
       } else if (isReset) {
         if (password.length < 6) {
@@ -296,14 +281,22 @@ export const AuthModal: React.FC = () => {
           return;
         }
 
-        const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+        const sessionData = diag.configured
+          ? (await supabase.auth.getSession().catch(() => ({ data: { session: null } }))).data
+          : { session: null };
         const recoveryToken = sessionData?.session?.access_token || authSessionToken;
 
         let updated = false;
-        const { error: sbErr } = await supabase.auth.updateUser({ password }).catch((err) => ({ error: err }));
-        if (!sbErr) {
-          updated = true;
-        } else if (recoveryToken) {
+        let sbErr: any = null;
+        if (diag.configured) {
+          const res = await supabase.auth.updateUser({ password }).catch((err) => ({ error: err }));
+          sbErr = res?.error || null;
+          if (!sbErr) {
+            updated = true;
+          }
+        }
+
+        if (!updated && recoveryToken) {
           const { res, data } = await fetchAuthApiWithTimeout(
             '/api/auth/update-password',
             { newPassword: password },
@@ -311,12 +304,21 @@ export const AuthModal: React.FC = () => {
             { Authorization: `Bearer ${recoveryToken}` }
           );
           if (!res || !res.ok || !data?.success) {
-            setErrorMsg(data?.error || await diagnoseSupabaseAuthError(sbErr, 'Recovery session expired. Please request a new reset link.', res?.status));
+            setErrorMsg(
+              data?.error ||
+                (diag.configured
+                  ? await diagnoseSupabaseAuthError(sbErr, 'Recovery session expired. Please request a new reset link.', res?.status)
+                  : diag.configError || 'Recovery session expired. Please request a new reset link.')
+            );
             return;
           }
           updated = true;
-        } else {
-          setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Recovery session expired. Please request a new reset link.'));
+        } else if (!updated) {
+          setErrorMsg(
+            diag.configured
+              ? await diagnoseSupabaseAuthError(sbErr, 'Recovery session expired. Please request a new reset link.')
+              : diag.configError || 'Recovery session expired. Please request a new reset link.'
+          );
           return;
         }
 
@@ -365,7 +367,7 @@ export const AuthModal: React.FC = () => {
         );
 
         if (apiRes && apiRes.ok && apiData?.success && apiData?.user) {
-          if (apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
+          if (diag.configured && apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
             await supabase.auth
               .setSession({
                 access_token: apiData.sessionToken,
@@ -394,7 +396,7 @@ export const AuthModal: React.FC = () => {
           apiData.code !== 'SUPABASE_NOT_CONFIGURED'
         ) {
           setErrorMsg(apiData?.error || 'Could not create your account. Please verify your details.');
-        } else if (isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
+        } else if (diag.configured && isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
           const { data: sbData, error: sbErr } = await supabase.auth.signUp({
             email: cleanEmail,
             password,
@@ -441,7 +443,11 @@ export const AuthModal: React.FC = () => {
             setAuthModalOpen(false);
           }, 750);
         } else {
-          setErrorMsg(apiData?.error || 'Could not create your account. Please verify your details.');
+          setErrorMsg(
+            apiData?.error ||
+              (!diag.configured ? diag.configError : null) ||
+              'Could not create your account. Please verify your details.'
+          );
         }
       } else {
         const cleanEmail = email.trim().toLowerCase();
@@ -464,7 +470,7 @@ export const AuthModal: React.FC = () => {
         );
 
         if (apiRes && apiRes.ok && apiData?.success && apiData?.user) {
-          if (apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
+          if (diag.configured && apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
             await supabase.auth
               .setSession({
                 access_token: apiData.sessionToken,
@@ -489,7 +495,7 @@ export const AuthModal: React.FC = () => {
           apiData.code !== 'SUPABASE_NOT_CONFIGURED'
         ) {
           setErrorMsg(apiData?.error || 'Invalid email or password.');
-        } else if (isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
+        } else if (diag.configured && isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
           const { data: sbData, error: sbErr } = await supabase.auth.signInWithPassword({
             email: cleanEmail,
             password
@@ -529,7 +535,11 @@ export const AuthModal: React.FC = () => {
             setAuthModalOpen(false);
           }, 750);
         } else {
-          setErrorMsg(apiData?.error || 'Invalid email or password.');
+          setErrorMsg(
+            apiData?.error ||
+              (!diag.configured ? diag.configError : null) ||
+              'Invalid email or password.'
+          );
         }
       }
     } catch (err: any) {

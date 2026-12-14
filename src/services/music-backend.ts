@@ -103,41 +103,82 @@ const EXT_TO_CANONICAL_MIME: Record<string, string> = {
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MAX_COVER_BYTES = 10 * 1024 * 1024;
 
-function getSupabaseUrl(): string | null {
-  const raw = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "")
-    .trim()
-    .replace(/^["']+|["']+$/g, "")
-    .trim();
-  if (!raw || raw.startsWith("sb_") || raw.startsWith("eyJ")) return null;
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
-      return null;
+function isMusicServiceRoleKey(key: string): boolean {
+  if (!key) return false;
+  if (key.startsWith("sb_secret_")) return true;
+  const parts = key.split(".");
+  if (parts.length === 3) {
+    try {
+      const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+      const parsed = JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
+      if (parsed?.role === "service_role") return true;
+    } catch {
+      // Ignore malformed JWT payloads
     }
-    if (parsed.hostname === "supabase.com" || parsed.hostname.endsWith(".supabase.com")) {
-      return null;
-    }
-    return parsed.origin;
-  } catch {
-    return null;
   }
+  return false;
+}
+
+function getSupabaseUrl(): string | null {
+  const candidates = [
+    process.env.SUPABASE_URL,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+    process.env.VITE_SUPABASE_URL
+  ];
+  for (const candidate of candidates) {
+    const raw = String(candidate || "")
+      .trim()
+      .replace(/^["']+|["']+$/g, "")
+      .trim();
+    if (!raw || raw.startsWith("sb_") || raw.startsWith("eyJ")) continue;
+    if (raw.includes("your_supabase_") || raw.includes("your-project-") || raw.includes("[PASTE")) continue;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
+        continue;
+      }
+      if (parsed.hostname === "supabase.com" || parsed.hostname.endsWith(".supabase.com")) {
+        continue;
+      }
+      return parsed.origin;
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 function getSupabaseAnonKey(): string | null {
-  const key = (
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-    ""
-  )
-    .trim()
-    .replace(/^["']+|["']+$/g, "")
-    .trim();
-  if (!key || key.startsWith("http://") || key.startsWith("https://") || key.length <= 20) {
-    return null;
+  const candidates = [
+    process.env.SUPABASE_ANON_KEY,
+    process.env.SUPABASE_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    process.env.VITE_SUPABASE_ANON_KEY,
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY
+  ];
+  for (const candidate of candidates) {
+    const key = String(candidate || "")
+      .trim()
+      .replace(/^["']+|["']+$/g, "")
+      .trim();
+    if (
+      !key ||
+      key.startsWith("http://") ||
+      key.startsWith("https://") ||
+      isMusicServiceRoleKey(key) ||
+      key.includes("your_supabase_") ||
+      key.includes("your-supabase-") ||
+      key.includes("YOUR_PUBLISHABLE_KEY") ||
+      key.includes("[PASTE") ||
+      key.length <= 20
+    ) {
+      continue;
+    }
+    return key;
   }
-  return key;
+  return null;
 }
 
 function getSupabaseServiceRoleClient(): SupabaseClient | null {

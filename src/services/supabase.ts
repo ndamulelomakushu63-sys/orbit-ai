@@ -9,9 +9,37 @@ import {
   Opportunity, OpportunityApplication, OpportunityCategory, ApplicationStatus, ApplicationDocument, OpportunityMessage
 } from '../types.js';
 
+declare const __CREATORX_SUPABASE_URL__: string | undefined;
+declare const __CREATORX_SUPABASE_ANON_KEY__: string | undefined;
+
 function sanitizeClientEnv(val: unknown): string {
   if (typeof val !== 'string') return '';
   return val.trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
+function isServiceRoleCredential(key: string): boolean {
+  if (!key) return false;
+  if (key.startsWith('sb_secret_')) return true;
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+      const decoded =
+        typeof atob === 'function'
+          ? atob(padded)
+          : typeof Buffer !== 'undefined'
+            ? Buffer.from(padded, 'base64').toString('utf8')
+            : '';
+      if (decoded) {
+        const parsed = JSON.parse(decoded);
+        if (parsed?.role === 'service_role') return true;
+      }
+    } catch {
+      // Ignore invalid base64/JSON payloads
+    }
+  }
+  return false;
 }
 
 function diagnoseEnvUrl(raw: unknown): {
@@ -25,7 +53,7 @@ function diagnoseEnvUrl(raw: unknown): {
       validUrl: '',
       kind: 'missing',
       error:
-        'Missing VITE_SUPABASE_URL. Set VITE_SUPABASE_URL (and SUPABASE_URL) in Vercel Environment Variables to your Supabase Project URL (https://<project-ref>.supabase.co) and redeploy.'
+        'Missing Supabase Project URL (VITE_SUPABASE_URL / SUPABASE_URL). Set VITE_SUPABASE_URL and SUPABASE_URL in Vercel Environment Variables to https://<project-ref>.supabase.co and redeploy.'
     };
   }
   if (trimmed.startsWith('sb_publishable_') || trimmed.startsWith('sb_secret_') || trimmed.startsWith('eyJ')) {
@@ -38,7 +66,7 @@ function diagnoseEnvUrl(raw: unknown): {
   }
   if (
     trimmed.includes('your_supabase_') ||
-    trimmed.includes('your-project-id') ||
+    trimmed.includes('your-project-') ||
     trimmed.includes('[PASTE') ||
     /[\s\r\n]/.test(trimmed)
   ) {
@@ -81,7 +109,7 @@ function diagnoseEnvUrl(raw: unknown): {
 function diagnoseEnvKey(raw: unknown): {
   validKey: string;
   error: string | null;
-  kind: 'valid' | 'missing' | 'url_in_key' | 'placeholder' | 'invalid';
+  kind: 'valid' | 'missing' | 'url_in_key' | 'placeholder' | 'service_role_exposed' | 'invalid';
 } {
   const trimmed = sanitizeClientEnv(raw);
   if (!trimmed) {
@@ -89,7 +117,7 @@ function diagnoseEnvKey(raw: unknown): {
       validKey: '',
       kind: 'missing',
       error:
-        'Missing VITE_SUPABASE_ANON_KEY (or VITE_SUPABASE_PUBLISHABLE_KEY). Set it in Vercel Environment Variables and redeploy.'
+        'Missing Supabase public key (VITE_SUPABASE_ANON_KEY / VITE_SUPABASE_PUBLISHABLE_KEY). Add it in Vercel Environment Variables and redeploy.'
     };
   }
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
@@ -98,6 +126,14 @@ function diagnoseEnvKey(raw: unknown): {
       kind: 'url_in_key',
       error:
         'VITE_SUPABASE_ANON_KEY contains a URL instead of your public Supabase anon/publishable key.'
+    };
+  }
+  if (isServiceRoleCredential(trimmed)) {
+    return {
+      validKey: '',
+      kind: 'service_role_exposed',
+      error:
+        'A Supabase service_role or secret key was placed in a public frontend variable. Replace VITE_SUPABASE_ANON_KEY with the public anon or publishable key.'
     };
   }
   if (
@@ -123,30 +159,72 @@ function diagnoseEnvKey(raw: unknown): {
   return { validKey: trimmed, kind: 'valid', error: null };
 }
 
-let rawUrl: string | undefined;
-let rawKey: string | undefined;
-
-try {
-  if (typeof import.meta !== 'undefined' && import.meta.env) {
-    rawUrl = import.meta.env.VITE_SUPABASE_URL;
-    rawKey =
-      import.meta.env.VITE_SUPABASE_ANON_KEY ||
-      (import.meta.env as Record<string, string | undefined>).VITE_SUPABASE_PUBLISHABLE_KEY;
+function resolveFirstEnvCandidate(
+  candidates: Array<unknown>,
+  validator: (raw: unknown) => { valid: boolean; error: string | null }
+): unknown {
+  let firstNonEmpty: unknown = undefined;
+  for (const candidate of candidates) {
+    const cleaned = sanitizeClientEnv(candidate);
+    if (!cleaned) continue;
+    if (firstNonEmpty === undefined) firstNonEmpty = cleaned;
+    if (validator(cleaned).valid) return cleaned;
   }
-} catch {
-  // Safe fallback if import.meta is not defined in the runtime
+  return firstNonEmpty;
 }
 
-if (!rawUrl && typeof process !== 'undefined' && process?.env) {
-  rawUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
-}
-if (!rawKey && typeof process !== 'undefined' && process?.env) {
-  rawKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY;
-}
+const envMeta: Record<string, string | undefined> = (() => {
+  try {
+    return typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env as Record<string, string | undefined>)
+      : {};
+  } catch {
+    return {};
+  }
+})();
+
+const nodeEnv: Record<string, string | undefined> =
+  typeof process !== 'undefined' && process?.env ? process.env : {};
+
+const buildResolvedUrl =
+  typeof __CREATORX_SUPABASE_URL__ !== 'undefined' ? __CREATORX_SUPABASE_URL__ : '';
+const buildResolvedKey =
+  typeof __CREATORX_SUPABASE_ANON_KEY__ !== 'undefined' ? __CREATORX_SUPABASE_ANON_KEY__ : '';
+
+const rawUrl = resolveFirstEnvCandidate(
+  [
+    envMeta.VITE_SUPABASE_URL,
+    envMeta.NEXT_PUBLIC_SUPABASE_URL,
+    buildResolvedUrl,
+    nodeEnv.VITE_SUPABASE_URL,
+    nodeEnv.NEXT_PUBLIC_SUPABASE_URL,
+    nodeEnv.SUPABASE_URL
+  ],
+  (v) => {
+    const d = diagnoseEnvUrl(v);
+    return { valid: Boolean(d.validUrl), error: d.error };
+  }
+);
+
+const rawKey = resolveFirstEnvCandidate(
+  [
+    envMeta.VITE_SUPABASE_ANON_KEY,
+    envMeta.VITE_SUPABASE_PUBLISHABLE_KEY,
+    envMeta.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    envMeta.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    buildResolvedKey,
+    nodeEnv.VITE_SUPABASE_ANON_KEY,
+    nodeEnv.VITE_SUPABASE_PUBLISHABLE_KEY,
+    nodeEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    nodeEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    nodeEnv.SUPABASE_ANON_KEY,
+    nodeEnv.SUPABASE_PUBLISHABLE_KEY
+  ],
+  (v) => {
+    const d = diagnoseEnvKey(v);
+    return { valid: Boolean(d.validKey), error: d.error };
+  }
+);
 
 const urlDiag = diagnoseEnvUrl(rawUrl);
 const keyDiag = diagnoseEnvKey(rawKey);

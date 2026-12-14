@@ -32,10 +32,30 @@ function getValidUrl(url: unknown, fallback: string): string {
   }
 }
 
-function getValidKey(key: unknown, fallback: string): string {
+function isServiceRoleKeyValue(key: string): boolean {
+  if (!key) return false;
+  if (key.startsWith('sb_secret_')) return true;
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+      const parsed = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+      if (parsed?.role === 'service_role') return true;
+    } catch {
+      // Ignore malformed JWT payloads
+    }
+  }
+  return false;
+}
+
+function getValidKey(key: unknown, fallback: string, allowSecret = false): string {
   const trimmed = sanitizeEnvValue(key);
   if (
     trimmed.length > 20 &&
+    !trimmed.startsWith('http://') &&
+    !trimmed.startsWith('https://') &&
+    (allowSecret || !isServiceRoleKeyValue(trimmed)) &&
     !trimmed.includes('[PASTE') &&
     !trimmed.includes('your_supabase_') &&
     !trimmed.includes('your-supabase-') &&
@@ -56,42 +76,64 @@ function pickValidValue(candidates: unknown[], validator: (v: unknown, fb: strin
   return '';
 }
 
-const rawServerUrl = sanitizeEnvValue(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL);
-const supabaseUrl = pickValidValue(
-  [process.env.SUPABASE_URL, process.env.VITE_SUPABASE_URL],
-  getValidUrl
-);
-const supabaseAnonKey = pickValidValue(
-  [
-    process.env.SUPABASE_ANON_KEY,
-    process.env.VITE_SUPABASE_ANON_KEY,
-    process.env.SUPABASE_PUBLISHABLE_KEY,
-    process.env.VITE_SUPABASE_PUBLISHABLE_KEY
-  ],
-  getValidKey
-);
+function firstNonEmptyEnv(candidates: unknown[]): string {
+  for (const candidate of candidates) {
+    const cleaned = sanitizeEnvValue(candidate);
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
+const urlCandidates = [
+  process.env.SUPABASE_URL,
+  process.env.NEXT_PUBLIC_SUPABASE_URL,
+  process.env.VITE_SUPABASE_URL
+];
+const publicKeyCandidates = [
+  process.env.SUPABASE_ANON_KEY,
+  process.env.SUPABASE_PUBLISHABLE_KEY,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+  process.env.VITE_SUPABASE_ANON_KEY,
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY
+];
+
+const rawServerUrl = firstNonEmptyEnv(urlCandidates);
+const rawServerPublicKey = firstNonEmptyEnv(publicKeyCandidates);
+const supabaseUrl = pickValidValue(urlCandidates, getValidUrl);
+const supabaseAnonKey = pickValidValue(publicKeyCandidates, (v, fb) => getValidKey(v, fb, false));
 const hasUrlEnv = Boolean(supabaseUrl);
 const hasAnonKeyEnv = Boolean(supabaseAnonKey);
-const serviceRoleKey = getValidKey(process.env.SUPABASE_SERVICE_ROLE_KEY, '');
+const serviceRoleKey = getValidKey(process.env.SUPABASE_SERVICE_ROLE_KEY, '', true);
 const supabaseKey = serviceRoleKey || supabaseAnonKey;
 const isServerSupabaseConfigured = Boolean(supabaseUrl && supabaseKey);
 
 const serverConfigIssues: string[] = [];
 if (!supabaseUrl) {
-  if (rawServerUrl.startsWith('sb_publishable_') || rawServerUrl.startsWith('sb_secret_') || rawServerUrl.startsWith('eyJ')) {
+  if (
+    rawServerUrl.startsWith('sb_publishable_') ||
+    rawServerUrl.startsWith('sb_secret_') ||
+    rawServerUrl.startsWith('eyJ')
+  ) {
     serverConfigIssues.push(
       'SUPABASE_URL / VITE_SUPABASE_URL contains an API key instead of your Supabase Project URL (https://<project-ref>.supabase.co).'
     );
   } else {
     serverConfigIssues.push(
-      'Missing SUPABASE_URL / VITE_SUPABASE_URL in Vercel Environment Variables.'
+      'Missing SUPABASE_URL / NEXT_PUBLIC_SUPABASE_URL / VITE_SUPABASE_URL in Vercel Environment Variables.'
     );
   }
 }
-if (!supabaseAnonKey && !serviceRoleKey) {
-  serverConfigIssues.push(
-    'Missing SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY in Vercel Environment Variables.'
-  );
+if (!supabaseAnonKey) {
+  if (isServiceRoleKeyValue(rawServerPublicKey)) {
+    serverConfigIssues.push(
+      'A Supabase service_role or secret key was placed in a public key variable. Set SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY to your public anon or publishable key.'
+    );
+  } else {
+    serverConfigIssues.push(
+      'Missing SUPABASE_ANON_KEY / SUPABASE_PUBLISHABLE_KEY / VITE_SUPABASE_ANON_KEY in Vercel Environment Variables.'
+    );
+  }
 }
 const serverConfigError: string | null =
   serverConfigIssues.length > 0 ? serverConfigIssues.join(' ') : null;
