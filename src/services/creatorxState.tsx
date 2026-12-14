@@ -347,6 +347,8 @@ function resolveRouteFromPath(pathname: string): {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   switch (normalized) {
     case '/':
+    case '/home':
+    case '/feed':
       return { tab: 'home', competitionId: null, guideSlug: null };
     case '/search':
       return { tab: 'search', competitionId: null, guideSlug: null };
@@ -364,6 +366,12 @@ function resolveRouteFromPath(pathname: string): {
     case '/inbox':
       return { tab: 'inbox', competitionId: null, guideSlug: null };
     case '/profile':
+    case '/login':
+    case '/signin':
+    case '/signup':
+    case '/register':
+    case '/forgot-password':
+    case '/reset-password':
       return { tab: 'profile', competitionId: null, guideSlug: null };
     case '/about':
       return { tab: 'about', competitionId: null, guideSlug: null };
@@ -385,6 +393,7 @@ function resolveRouteFromPath(pathname: string): {
       return { tab: 'cookies', competitionId: null, guideSlug: null };
     case '/guides':
       return { tab: 'guides', competitionId: null, guideSlug: null };
+    case '/auth':
     case '/auth/callback':
     case '/auth/confirm':
       return { tab: 'profile', competitionId: null, guideSlug: null };
@@ -408,7 +417,16 @@ function resolveRouteFromPath(pathname: string): {
 
 function getAuthCallbackStateFromWindow() {
   if (typeof window === 'undefined') {
-    return { isCallbackPath: false, hasParams: false, type: '', code: '', tokenHash: '', errorMsg: '' };
+    return {
+      isCallbackPath: false,
+      hasParams: false,
+      type: '',
+      code: '',
+      tokenHash: '',
+      accessToken: '',
+      refreshToken: '',
+      errorMsg: ''
+    };
   }
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
   const isCallbackPath = pathname === '/auth/callback' || pathname === '/auth/confirm';
@@ -419,7 +437,8 @@ function getAuthCallbackStateFromWindow() {
   const type = (searchParams.get('type') || hashParams.get('type') || '').toLowerCase();
   const code = searchParams.get('code') || '';
   const tokenHash = searchParams.get('token_hash') || searchParams.get('token') || '';
-  const accessToken = hashParams.get('access_token') || '';
+  const accessToken = hashParams.get('access_token') || searchParams.get('access_token') || '';
+  const refreshToken = hashParams.get('refresh_token') || searchParams.get('refresh_token') || '';
   const errorCode = searchParams.get('error_code') || hashParams.get('error_code') || '';
   const rawErrorDesc =
     searchParams.get('error_description') ||
@@ -441,7 +460,7 @@ function getAuthCallbackStateFromWindow() {
       type === 'magiclink'
   );
 
-  return { isCallbackPath, hasParams, type, code, tokenHash, errorMsg };
+  return { isCallbackPath, hasParams, type, code, tokenHash, accessToken, refreshToken, errorMsg };
 }
 
 function getPathForState(tab: CreatorXTab, competitionId: string | null, guideSlug: string | null): string {
@@ -1156,6 +1175,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [feedLoading, setFeedLoading] = useState<boolean>(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const authCallbackSettledRef = useRef<boolean>(!getAuthCallbackStateFromWindow().hasParams);
+  const [authCallbackSettled, setAuthCallbackSettled] = useState<boolean>(
+    () => !getAuthCallbackStateFromWindow().hasParams
+  );
 
   const finishAppInitializing = () => setIsAppInitializing(false);
 
@@ -1246,6 +1268,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const processInitialAuthAndCallback = async () => {
       const cb = getAuthCallbackStateFromWindow();
+      const entryPath =
+        typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') || '/' : '/';
       try {
         if (cb.errorMsg) {
           const isExpired = cb.errorMsg.toLowerCase().includes('expired') || cb.errorMsg.toLowerCase().includes('invalid');
@@ -1274,14 +1298,35 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const { data: initialData, error: initialErr } = await supabase.auth.getSession();
         let activeSession = initialData?.session || null;
 
-        if (!activeSession && cb.code) {
+        if (!activeSession && cb.accessToken && cb.refreshToken) {
+          const { data: setData, error: setErr } = await supabase.auth.setSession({
+            access_token: cb.accessToken,
+            refresh_token: cb.refreshToken
+          });
+          if (setErr) {
+            setCurrentTabInternal('profile');
+            cleanCallbackUrl('profile');
+            openAuthModal(cb.type === 'recovery' ? 'forgot' : 'login', {
+              error: setErr.message || 'Verification link expired or could not be verified. Please sign in.'
+            });
+            return;
+          }
+          activeSession = setData?.session || null;
+        } else if (!activeSession && cb.code) {
           const { data: exData, error: exErr } = await supabase.auth.exchangeCodeForSession(cb.code);
           if (exErr) {
             setCurrentTabInternal('profile');
             cleanCallbackUrl('profile');
-            openAuthModal(cb.type === 'recovery' ? 'forgot' : 'login', {
-              error: exErr.message || 'Verification link expired or could not be verified. Please sign in.'
-            });
+            const exLower = String(exErr.message || '').toLowerCase();
+            if (cb.type !== 'recovery' && (exLower.includes('code verifier') || exLower.includes('both auth code'))) {
+              openAuthModal('login', {
+                success: 'Email verified! Please sign in with your email and password to continue.'
+              });
+            } else {
+              openAuthModal(cb.type === 'recovery' ? 'forgot' : 'login', {
+                error: exErr.message || 'Verification link expired or could not be verified. Please sign in.'
+              });
+            }
             return;
           }
           activeSession = exData?.session || null;
@@ -1315,6 +1360,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           } else if (cb.hasParams) {
             setCurrentTabInternal('profile');
             cleanCallbackUrl('profile');
+            setAuthModalOpen(false);
+            setAuthModalNotice(null);
           }
         } else if (cb.hasParams && active) {
           setCurrentTabInternal('profile');
@@ -1326,6 +1373,20 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               success: 'Email verified! Please sign in with your email and password to continue.'
             });
           }
+        } else if (active && !cb.hasParams) {
+          if (entryPath === '/login' || entryPath === '/signin') {
+            setCurrentTabInternal('profile');
+            cleanCallbackUrl('profile');
+            openAuthModal('login');
+          } else if (entryPath === '/signup' || entryPath === '/register') {
+            setCurrentTabInternal('profile');
+            cleanCallbackUrl('profile');
+            openAuthModal('signup');
+          } else if (entryPath === '/forgot-password' || entryPath === '/reset-password') {
+            setCurrentTabInternal('profile');
+            cleanCallbackUrl('profile');
+            openAuthModal('forgot');
+          }
         }
       } catch {
         if (cb.hasParams) {
@@ -1334,6 +1395,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       } finally {
         authCallbackSettledRef.current = true;
+        if (active) setAuthCallbackSettled(true);
       }
     };
 
@@ -1698,7 +1760,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (canonicalEl) {
       canonicalEl.setAttribute('href', fullUrl);
     }
-  }, [currentTab, selectedCompetitionId, selectedGuideSlug, viewingCreatorId]);
+  }, [currentTab, selectedCompetitionId, selectedGuideSlug, viewingCreatorId, authCallbackSettled]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

@@ -291,13 +291,21 @@ export function registerSocialAvatarOAuthRoutes(
     });
   });
 
-  app.get(["/auth/callback", "/auth/callback/"], async (req, res) => {
+  app.get(["/auth/callback", "/auth/callback/"], async (req, res, next) => {
     const errorParam = typeof req.query.error === "string" ? req.query.error : undefined;
     const errorReason = typeof req.query.error_description === "string" ? req.query.error_description : errorParam;
     const code = typeof req.query.code === "string" ? req.query.code : undefined;
     const state = typeof req.query.state === "string" ? req.query.state : undefined;
     const cookies = deps.parseCookies(req);
     const stateNonce = cookies[SOCIAL_STATE_COOKIE];
+
+    const isSupabaseAuthCallback =
+      typeof req.query.token_hash === "string" ||
+      typeof req.query.type === "string" ||
+      (!state && !stateNonce);
+    if (isSupabaseAuthCallback) {
+      return next();
+    }
 
     res.clearCookie(SOCIAL_STATE_COOKIE, getCookieOptions(req, "/auth/callback"));
 

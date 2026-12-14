@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
   "trailingSlash": false,
   "headers": [
@@ -19,33 +19,41 @@
           "value": "strict-origin-when-cross-origin"
         }
       ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
     }
   ],
-  "routes": [
-    { "src": "/api/payfast/checkout", "dest": "/api/payfast/checkout" },
-    { "src": "/api/payfast/notify", "dest": "/api/payfast/notify" },
-    { "src": "/api/market/checkout-init", "dest": "/api/market/checkout-init" },
-    { "src": "/api/market/products(.*)", "dest": "/api/market/catalog?resource=products" },
-    { "src": "/api/market/brands(.*)", "dest": "/api/market/catalog?resource=brands" },
-    { "src": "/api/rewards/quiz(.*)", "dest": "/api/rewards?mode=quiz" },
-    { "src": "/api/rewards/redeem(.*)", "dest": "/api/rewards?mode=redeem" },
-    { "src": "/api/rewards/(.*)", "dest": "/api/rewards" },
-    { "src": "/api/music/(.*)", "dest": "/api/music?route=$1" },
-    { "src": "/api/music", "dest": "/api/music" },
-    { "src": "/api/auth/(.*)", "dest": "/api/creator?route=auth-$1" },
-    { "src": "/api/admin/(.*)", "dest": "/api/creator?route=admin-$1" },
-    { "src": "/api/contact", "dest": "/api/creator?route=contact" },
-    { "src": "/api/report", "dest": "/api/creator?route=report" },
-    { "src": "/api/arena/votes", "dest": "/api/creator?route=arena-votes" },
-    { "src": "/api/arena/entry-counts", "dest": "/api/creator?route=arena-counts" },
-    { "src": "/api/arena/vote", "dest": "/api/creator?route=arena-vote" },
-    { "src": "/api/creator/engagement", "dest": "/api/creator?route=engagement" },
-    { "src": "/api/creator/monetization", "dest": "/api/creator?route=monetization" },
-    { "src": "/api/creator/verification", "dest": "/api/creator?route=verification" },
-    { "src": "/api/creator/content", "dest": "/api/creator?route=content" },
-    { "src": "/api/debug-openai(.*)", "dest": "/api/chat?action=debug" },
-    { "handle": "filesystem" },
-    { "src": "/admin/(.*)", "dest": "/admin/index.html" },
-    { "src": "/(.*)", "dest": "/index.html" }
+  "rewrites": [
+    { "source": "/api/market/products", "destination": "/api/market/catalog?resource=products" },
+    { "source": "/api/market/products/(.*)", "destination": "/api/market/catalog?resource=products" },
+    { "source": "/api/market/brands", "destination": "/api/market/catalog?resource=brands" },
+    { "source": "/api/market/brands/(.*)", "destination": "/api/market/catalog?resource=brands" },
+    { "source": "/api/rewards/quiz", "destination": "/api/rewards?mode=quiz" },
+    { "source": "/api/rewards/quiz/(.*)", "destination": "/api/rewards?mode=quiz" },
+    { "source": "/api/rewards/redeem", "destination": "/api/rewards?mode=redeem" },
+    { "source": "/api/rewards/redeem/(.*)", "destination": "/api/rewards?mode=redeem" },
+    { "source": "/api/rewards/(.*)", "destination": "/api/rewards" },
+    { "source": "/api/music/(.*)", "destination": "/api/music?route=$1" },
+    { "source": "/api/auth/(.*)", "destination": "/api/creator?route=auth-$1" },
+    { "source": "/api/admin/(.*)", "destination": "/api/creator?route=admin-$1" },
+    { "source": "/api/contact", "destination": "/api/creator?route=contact" },
+    { "source": "/api/report", "destination": "/api/creator?route=report" },
+    { "source": "/api/arena/votes", "destination": "/api/creator?route=arena-votes" },
+    { "source": "/api/arena/entry-counts", "destination": "/api/creator?route=arena-counts" },
+    { "source": "/api/arena/vote", "destination": "/api/creator?route=arena-vote" },
+    { "source": "/api/creator/engagement", "destination": "/api/creator?route=engagement" },
+    { "source": "/api/creator/monetization", "destination": "/api/creator?route=monetization" },
+    { "source": "/api/creator/verification", "destination": "/api/creator?route=verification" },
+    { "source": "/api/creator/content", "destination": "/api/creator?route=content" },
+    { "source": "/api/debug-openai", "destination": "/api/chat?action=debug" },
+    { "source": "/api/debug-openai/(.*)", "destination": "/api/chat?action=debug" },
+    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
   ]
 }

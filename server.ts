@@ -4040,9 +4040,24 @@ async function setupVite() {
     )
   };
 
+  const AUTH_AND_ALIAS_SPA_ROUTES = new Set([
+    "/home",
+    "/feed",
+    "/login",
+    "/signin",
+    "/signup",
+    "/register",
+    "/forgot-password",
+    "/reset-password",
+    "/auth",
+    "/auth/callback",
+    "/auth/confirm"
+  ]);
+
   function isKnownSpaRoute(reqPath: string): boolean {
     const cleanPath = reqPath.split("?")[0].replace(/\/+$/, "") || "/";
     if (ROUTE_META_MAP[cleanPath]) return true;
+    if (AUTH_AND_ALIAS_SPA_ROUTES.has(cleanPath)) return true;
     if (cleanPath.startsWith("/arena/") && cleanPath.length > "/arena/".length) return true;
     return false;
   }
@@ -4059,6 +4074,14 @@ async function setupVite() {
           ? ROUTE_META_MAP["/arena"]
           : cleanPath.startsWith("/guides/")
           ? ROUTE_META_MAP["/guides"]
+          : cleanPath.startsWith("/auth") ||
+            cleanPath === "/login" ||
+            cleanPath === "/signin" ||
+            cleanPath === "/signup" ||
+            cleanPath === "/register" ||
+            cleanPath === "/forgot-password" ||
+            cleanPath === "/reset-password"
+          ? ROUTE_META_MAP["/profile"]
           : ROUTE_META_MAP["/"]);
     const canonicalUrl = `${origin}${cleanPath}`;
     const escapeAttr = (val: string) =>
@@ -4073,7 +4096,18 @@ async function setupVite() {
       .replace(/<meta name="twitter:title" content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${escapeAttr(meta.title)}" />`)
       .replace(/<meta name="twitter:description" content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${escapeAttr(meta.description)}" />`);
 
-    const shouldNoIndex = isNotFound || cleanPath === "/inbox" || cleanPath === "/create" || cleanPath === "/profile";
+    const shouldNoIndex =
+      isNotFound ||
+      cleanPath === "/inbox" ||
+      cleanPath === "/create" ||
+      cleanPath === "/profile" ||
+      cleanPath.startsWith("/auth") ||
+      cleanPath === "/login" ||
+      cleanPath === "/signin" ||
+      cleanPath === "/signup" ||
+      cleanPath === "/register" ||
+      cleanPath === "/forgot-password" ||
+      cleanPath === "/reset-password";
     if (shouldNoIndex) {
       if (/<meta name="robots"/i.test(out)) {
         out = out.replace(/<meta name="robots" content="[^"]*"\s*\/?>/i, `<meta name="robots" content="noindex, nofollow" />`);
