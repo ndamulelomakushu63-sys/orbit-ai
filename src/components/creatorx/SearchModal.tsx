@@ -29,7 +29,8 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
     setViewingCreatorId, 
     setCurrentTab,
     setSelectedCompetitionId,
-    setSelectedSoundForCreate
+    setSelectedSoundForCreate,
+    openCreatePicker
   } = useCreatorX();
 
   const [searchQuery, setSearchQuery] = useState(initialQuery);
@@ -146,7 +147,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
   const handleSelectSound = (sound: CreatorSound) => {
     addRecentSearch(sound.title);
     setSelectedSoundForCreate(sound);
-    setCurrentTab('create');
+    openCreatePicker();
     if (!embedded) onClose();
   };
 

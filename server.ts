@@ -8,7 +8,15 @@ import dotenv from "dotenv";
 import crypto from "crypto";
 import dns from "dns";
 import pg from "pg";
-import { supabase, supabaseUrl, supabaseAnonKey, dbFetchProfileById, dbUpsertProfile } from "./src/services/supabase";
+import {
+  supabase,
+  supabaseUrl,
+  supabaseAnonKey,
+  isSupabaseConfigured,
+  getSupabaseDiagnostics,
+  dbFetchProfileById,
+  dbUpsertProfile
+} from "./src/services/supabase";
 import { fetchChatCompletion } from "./src/services/ai-helper";
 import { registerStudioServerRoutes } from "./src/services/studio-server";
 import { registerSocialAvatarOAuthRoutes } from "./src/services/social-avatar-oauth";
@@ -583,6 +591,15 @@ let supabaseReachableCache: {
 let supabaseReachableInFlight: Promise<boolean> | null = null;
 
 async function checkSupabaseReachable(): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabaseUrl || !supabaseAnonKey) {
+    supabaseReachableCache = {
+      reachable: false,
+      healthStatus: null,
+      reason: "missing_or_invalid_env",
+      checkedAt: Date.now()
+    };
+    return false;
+  }
   const now = Date.now();
   if (supabaseReachableCache && now - supabaseReachableCache.checkedAt < 30_000) {
     return supabaseReachableCache.reachable;
@@ -741,15 +758,15 @@ function toPublicCreatorXUser(record: LocalCreatorXUserRecord) {
 
 app.get("/api/auth/health", async (_req, res) => {
   const supabaseReachable = await checkSupabaseReachable();
-  let host = "";
-  try {
-    host = new URL(supabaseUrl).hostname;
-  } catch {}
+  const diag = getSupabaseDiagnostics();
   return res.json({
+    configured: isSupabaseConfigured,
+    configSource: diag.configSource,
+    configError: diag.configError,
     supabaseReachable,
     authKeyValid: supabaseReachable,
     healthStatus: supabaseReachableCache?.healthStatus ?? null,
-    host,
+    host: diag.host,
     reason: supabaseReachableCache?.reason ?? "unknown"
   });
 });

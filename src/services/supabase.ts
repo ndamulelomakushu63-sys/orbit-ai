@@ -9,67 +9,132 @@ import {
   Opportunity, OpportunityApplication, OpportunityCategory, ApplicationStatus, ApplicationDocument, OpportunityMessage
 } from '../types.js';
 
-// Supabase project credentials provided
-const DEFAULT_SUPABASE_URL = "https://ptpnvrgzdnawvvxrkkid.supabase.co";
-const DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cG52cmd6ZG5hd3Z2eHJra2lkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3Mzg3ODcsImV4cCI6MjA5ODMxNDc4N30.MUUTitnP27N5Alvyq3W_ntVc8P0NhjhaVWllfU9u_IM";
-
-function sanitizeClientEnv(val: any): string {
+function sanitizeClientEnv(val: unknown): string {
   if (typeof val !== 'string') return '';
   return val.trim().replace(/^["']+|["']+$/g, '').trim();
 }
 
-function getValidUrl(url: any, fallback: string): string {
-  const trimmed = sanitizeClientEnv(url).replace(/\/+$/, '');
+function diagnoseEnvUrl(raw: unknown): {
+  validUrl: string;
+  error: string | null;
+  kind: 'valid' | 'missing' | 'api_key_in_url' | 'placeholder' | 'dashboard_url' | 'invalid';
+} {
+  const trimmed = sanitizeClientEnv(raw).replace(/\/+$/, '');
+  if (!trimmed) {
+    return {
+      validUrl: '',
+      kind: 'missing',
+      error:
+        'Missing VITE_SUPABASE_URL. Set VITE_SUPABASE_URL (and SUPABASE_URL) in Vercel Environment Variables to your Supabase Project URL (https://<project-ref>.supabase.co) and redeploy.'
+    };
+  }
+  if (trimmed.startsWith('sb_publishable_') || trimmed.startsWith('sb_secret_') || trimmed.startsWith('eyJ')) {
+    return {
+      validUrl: '',
+      kind: 'api_key_in_url',
+      error:
+        'VITE_SUPABASE_URL contains an API key instead of your Supabase Project URL (https://<project-ref>.supabase.co). Update VITE_SUPABASE_URL and SUPABASE_URL in Vercel Environment Variables and redeploy.'
+    };
+  }
   if (
-    !trimmed ||
     trimmed.includes('your_supabase_') ||
     trimmed.includes('your-project-id') ||
     trimmed.includes('[PASTE') ||
     /[\s\r\n]/.test(trimmed)
   ) {
-    return fallback;
+    return {
+      validUrl: '',
+      kind: 'placeholder',
+      error:
+        'VITE_SUPABASE_URL contains a placeholder value. Set it to your real Supabase Project URL (https://<project-ref>.supabase.co) in Vercel and redeploy.'
+    };
   }
   try {
     const parsed = new URL(trimmed);
     const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
     if (parsed.protocol !== 'https:' && !isLocal) {
-      return fallback;
+      return {
+        validUrl: '',
+        kind: 'invalid',
+        error: 'VITE_SUPABASE_URL must use https:// (for example, https://<project-ref>.supabase.co).'
+      };
     }
     if (parsed.hostname === 'supabase.com' || parsed.hostname.endsWith('.supabase.com')) {
-      return fallback;
+      return {
+        validUrl: '',
+        kind: 'dashboard_url',
+        error:
+          'VITE_SUPABASE_URL points to supabase.com instead of your project API domain (https://<project-ref>.supabase.co).'
+      };
     }
-    return parsed.origin;
+    return { validUrl: parsed.origin, kind: 'valid', error: null };
   } catch {
-    return fallback;
+    return {
+      validUrl: '',
+      kind: 'invalid',
+      error:
+        'VITE_SUPABASE_URL is not a valid URL. Set it to your Supabase Project URL (https://<project-ref>.supabase.co) in Vercel and redeploy.'
+    };
   }
 }
 
-function getValidKey(key: any, fallback: string): string {
-  const trimmed = sanitizeClientEnv(key);
-  if (
-    trimmed.length > 20 &&
-    !trimmed.includes('[PASTE') &&
-    !trimmed.includes('YOUR_PUBLISHABLE_KEY') &&
-    !trimmed.includes('your_supabase_') &&
-    !trimmed.includes('your-supabase-') &&
-    !/[\s\r\n]/.test(trimmed) &&
-    !/[^\x21-\x7E]/.test(trimmed)
-  ) {
-    return trimmed;
+function diagnoseEnvKey(raw: unknown): {
+  validKey: string;
+  error: string | null;
+  kind: 'valid' | 'missing' | 'url_in_key' | 'placeholder' | 'invalid';
+} {
+  const trimmed = sanitizeClientEnv(raw);
+  if (!trimmed) {
+    return {
+      validKey: '',
+      kind: 'missing',
+      error:
+        'Missing VITE_SUPABASE_ANON_KEY (or VITE_SUPABASE_PUBLISHABLE_KEY). Set it in Vercel Environment Variables and redeploy.'
+    };
   }
-  return fallback;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return {
+      validKey: '',
+      kind: 'url_in_key',
+      error:
+        'VITE_SUPABASE_ANON_KEY contains a URL instead of your public Supabase anon/publishable key.'
+    };
+  }
+  if (
+    trimmed.includes('[PASTE') ||
+    trimmed.includes('YOUR_PUBLISHABLE_KEY') ||
+    trimmed.includes('your_supabase_') ||
+    trimmed.includes('your-supabase-')
+  ) {
+    return {
+      validKey: '',
+      kind: 'placeholder',
+      error:
+        'VITE_SUPABASE_ANON_KEY contains a placeholder value. Set your real public Supabase anon/publishable key in Vercel and redeploy.'
+    };
+  }
+  if (trimmed.length <= 20 || /[\s\r\n]/.test(trimmed) || /[^\x21-\x7E]/.test(trimmed)) {
+    return {
+      validKey: '',
+      kind: 'invalid',
+      error: 'VITE_SUPABASE_ANON_KEY appears malformed or truncated.'
+    };
+  }
+  return { validKey: trimmed, kind: 'valid', error: null };
 }
 
 let rawUrl: string | undefined;
 let rawKey: string | undefined;
 
 try {
-  rawUrl = import.meta.env?.VITE_SUPABASE_URL;
-  rawKey =
-    import.meta.env?.VITE_SUPABASE_ANON_KEY ||
-    (import.meta.env as Record<string, string | undefined> | undefined)?.VITE_SUPABASE_PUBLISHABLE_KEY;
-} catch (e) {
-  // Safe fallback if import.meta is not defined in the environment
+  if (typeof import.meta !== 'undefined' && import.meta.env) {
+    rawUrl = import.meta.env.VITE_SUPABASE_URL;
+    rawKey =
+      import.meta.env.VITE_SUPABASE_ANON_KEY ||
+      (import.meta.env as Record<string, string | undefined>).VITE_SUPABASE_PUBLISHABLE_KEY;
+  }
+} catch {
+  // Safe fallback if import.meta is not defined in the runtime
 }
 
 if (!rawUrl && typeof process !== 'undefined' && process?.env) {
@@ -83,23 +148,32 @@ if (!rawKey && typeof process !== 'undefined' && process?.env) {
     process.env.SUPABASE_PUBLISHABLE_KEY;
 }
 
-export const supabaseUrl = getValidUrl(rawUrl, DEFAULT_SUPABASE_URL);
-export const supabaseAnonKey = getValidKey(rawKey, DEFAULT_SUPABASE_ANON_KEY);
-const usingEnvUrl = Boolean(rawUrl && getValidUrl(rawUrl, '') !== '');
-const usingEnvKey = Boolean(rawKey && getValidKey(rawKey, '') !== '');
+const urlDiag = diagnoseEnvUrl(rawUrl);
+const keyDiag = diagnoseEnvKey(rawKey);
 
-if (rawUrl && supabaseUrl === DEFAULT_SUPABASE_URL && sanitizeClientEnv(rawUrl).replace(/\/+$/, '') !== DEFAULT_SUPABASE_URL) {
-  console.warn("[CreatorX Supabase] Invalid VITE_SUPABASE_URL ignored; using default project URL.");
-}
-if (rawKey && supabaseAnonKey === DEFAULT_SUPABASE_ANON_KEY && sanitizeClientEnv(rawKey) !== DEFAULT_SUPABASE_ANON_KEY) {
-  console.warn("[CreatorX Supabase] Invalid/placeholder VITE_SUPABASE_ANON_KEY ignored; using default project anon key.");
+export const supabaseUrl = urlDiag.validUrl;
+export const supabaseAnonKey = keyDiag.validKey;
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+const configIssues: string[] = [];
+if (urlDiag.error) configIssues.push(urlDiag.error);
+if (keyDiag.error) configIssues.push(keyDiag.error);
+export const supabaseConfigError: string | null =
+  configIssues.length > 0 ? configIssues.join(' ') : null;
+
+if (supabaseConfigError) {
+  console.warn('[CreatorX Supabase] Configuration error:', supabaseConfigError);
 }
 
 export interface SupabaseHealthDiagnostics {
   host: string;
-  configSource: 'env' | 'fallback';
+  configured: boolean;
+  configSource: 'env' | 'missing_or_invalid';
+  configError: string | null;
   hasUrlEnv: boolean;
   hasAnonKeyEnv: boolean;
+  urlKind: string;
+  keyKind: string;
   reachable: boolean | null;
   lastHealthStatus: number | null;
   lastHealthReason: string | null;
@@ -114,15 +188,21 @@ let browserReachableCache: {
 let browserReachableInFlight: Promise<boolean> | null = null;
 
 export function getSupabaseDiagnostics(): SupabaseHealthDiagnostics {
-  let host = 'ptpnvrgzdnawvvxrkkid.supabase.co';
-  try {
-    host = new URL(supabaseUrl).hostname;
-  } catch {}
+  let host = 'unconfigured';
+  if (supabaseUrl) {
+    try {
+      host = new URL(supabaseUrl).hostname;
+    } catch {}
+  }
   return {
     host,
-    configSource: usingEnvUrl && usingEnvKey ? 'env' : 'fallback',
-    hasUrlEnv: usingEnvUrl,
-    hasAnonKeyEnv: usingEnvKey,
+    configured: isSupabaseConfigured,
+    configSource: isSupabaseConfigured ? 'env' : 'missing_or_invalid',
+    configError: supabaseConfigError,
+    hasUrlEnv: Boolean(supabaseUrl),
+    hasAnonKeyEnv: Boolean(supabaseAnonKey),
+    urlKind: urlDiag.kind,
+    keyKind: keyDiag.kind,
     reachable: browserReachableCache ? browserReachableCache.reachable : null,
     lastHealthStatus: browserReachableCache ? browserReachableCache.status : null,
     lastHealthReason: browserReachableCache ? browserReachableCache.reason : null
@@ -130,6 +210,15 @@ export function getSupabaseDiagnostics(): SupabaseHealthDiagnostics {
 }
 
 export async function isBrowserSupabaseReachable(forceRefresh = false): Promise<boolean> {
+  if (!isSupabaseConfigured) {
+    browserReachableCache = {
+      reachable: false,
+      status: null,
+      reason: 'missing_or_invalid_env',
+      checkedAt: Date.now()
+    };
+    return false;
+  }
   const now = Date.now();
   if (!forceRefresh && browserReachableCache && now - browserReachableCache.checkedAt < 30_000) {
     return browserReachableCache.reachable;
@@ -177,25 +266,24 @@ export async function isBrowserSupabaseReachable(forceRefresh = false): Promise<
   return browserReachableInFlight;
 }
 
-const safeSupabaseFetch: typeof fetch = async (input, init) => {
-  return fetch(input, init);
-};
-
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true
-  },
-  global: {
-    fetch: safeSupabaseFetch
+// Initialize a single shared Supabase client instance
+export const supabase = createClient(
+  isSupabaseConfigured ? supabaseUrl : 'https://missing-supabase-env.invalid',
+  isSupabaseConfigured ? supabaseAnonKey : 'missing-supabase-anon-key',
+  {
+    auth: {
+      persistSession: isSupabaseConfigured,
+      autoRefreshToken: isSupabaseConfigured,
+      detectSessionInUrl: isSupabaseConfigured
+    }
   }
-});
+);
 
 export async function ensureSupabaseAuthSession(
   accessToken?: string | null,
   refreshToken?: string | null
 ): Promise<string | null> {
+  if (!isSupabaseConfigured) return null;
   try {
     const { data } = await supabase.auth.getSession();
     if (data?.session?.access_token) {
@@ -217,6 +305,9 @@ export async function ensureSupabaseAuthSession(
 }
 
 export async function getAuthenticatedSupabaseClient(fallbackAccessToken?: string | null) {
+  if (!isSupabaseConfigured) {
+    return { client: supabase, accessToken: null };
+  }
   try {
     const { data } = await supabase.auth.getSession();
     if (data?.session?.access_token) {
@@ -224,16 +315,7 @@ export async function getAuthenticatedSupabaseClient(fallbackAccessToken?: strin
     }
   } catch {}
   if (fallbackAccessToken && fallbackAccessToken.split('.').length === 3) {
-    return {
-      client: createClient(supabaseUrl, supabaseAnonKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-        global: {
-          fetch: safeSupabaseFetch,
-          headers: { Authorization: `Bearer ${fallbackAccessToken}` }
-        }
-      }),
-      accessToken: fallbackAccessToken
-    };
+    return { client: supabase, accessToken: fallbackAccessToken };
   }
   return { client: supabase, accessToken: null };
 }

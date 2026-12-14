@@ -19,21 +19,17 @@ import {
   BookmarkCheck,
   Sliders,
   ExternalLink,
-  Layers,
   ChevronLeft,
   ChevronRight,
   Upload,
-  FolderOpen,
-  Settings,
   Radio,
   Mic,
-  ChevronDown,
   Play,
   Pause,
   Volume2,
   VolumeX
 } from 'lucide-react';
-import { useCreatorX } from '../../services/creatorxState';
+import { PendingCreateMediaItem, useCreatorX } from '../../services/creatorxState';
 import { VideoCategory, CreatorSound } from '../../types';
 import { captureVideoThumbnail } from '../../utils/mediaThumbnail';
 import {
@@ -43,13 +39,10 @@ import {
 } from '../../utils/mediaProcessor';
 import {
   CameraPermissionStatus,
-  GalleryPermissionStatus,
   delayMs,
   detectCameraEnvironment,
-  openDeviceMediaSettingsGuidance,
   queryBrowserPermission,
   requestCameraVideoOnlyStream,
-  requestDeviceMediaLibraryPermission,
   requestMicrophoneAudioOnlyStream,
   stopMediaStreamTracks
 } from '../../utils/cameraPermissions';
@@ -59,15 +52,7 @@ import { CreatorXLoader } from '../../components/creatorx/CreatorXLoader';
 
 type CreateStage = 'gallery' | 'camera' | 'live' | 'selected_media' | 'edit' | 'publish';
 type CameraCaptureMode = '15s' | '60s' | 'photo';
-
-interface DeviceMediaItem {
-  id: string;
-  file: File;
-  url: string;
-  type: 'video' | 'image';
-  name: string;
-  duration?: number;
-}
+type DeviceMediaItem = PendingCreateMediaItem;
 
 export const CreateVideoScreen: React.FC = () => {
   const {
@@ -89,12 +74,22 @@ export const CreateVideoScreen: React.FC = () => {
     currentUser,
     openAuthModal,
     privacySettings,
-    updatePrivacySettings
+    updatePrivacySettings,
+    pendingCreateMedia,
+    setPendingCreateMedia,
+    createPickerError,
+    setCreatePickerError,
+    openCreatePicker,
+    clearPendingCreateMedia
   } = useCreatorX();
 
-  // Default Create (+) flow starts on Media Gallery (or Live when triggered from Home LIVE button, or Edit if resuming draft)
+  const initialHasPending = !editingDraft && createInitialStage !== 'live' && pendingCreateMedia.length > 0;
+  const initialAllImages = initialHasPending && pendingCreateMedia.every((i) => i.type === 'image');
+  const initialFirst = initialHasPending ? pendingCreateMedia[0] : null;
+
+  // Create (+) enters Step 2 full-screen preview immediately once real device media is selected
   const [stage, setStage] = useState<CreateStage>(
-    editingDraft ? 'edit' : createInitialStage === 'live' ? 'live' : 'gallery'
+    editingDraft ? 'edit' : createInitialStage === 'live' ? 'live' : initialHasPending ? 'selected_media' : 'gallery'
   );
   const [selectionOrigin, setSelectionOrigin] = useState<'gallery' | 'camera' | 'draft'>(
     editingDraft ? 'draft' : 'gallery'
@@ -132,35 +127,45 @@ export const CreateVideoScreen: React.FC = () => {
   const [liveElapsedSeconds, setLiveElapsedSeconds] = useState(0);
   const [liveSetupNotice, setLiveSetupNotice] = useState<string | null>(null);
 
-  // Screen 1 — Media Gallery States (zero mock items)
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
-  const [deviceMediaList, setDeviceMediaList] = useState<DeviceMediaItem[]>([]);
-  const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
-  const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
-  const [galleryTab, setGalleryTab] = useState<'all' | 'videos' | 'photos'>('all');
-  const [selectedAlbum, setSelectedAlbum] = useState<'recents' | 'videos' | 'photos'>('recents');
-  const [showAlbumDropdown, setShowAlbumDropdown] = useState(false);
-  const [galleryPermissionState, setGalleryPermissionState] =
-    useState<GalleryPermissionStatus>('prompt');
-  const [galleryPermissionMessage, setGalleryPermissionMessage] = useState<string | null>(null);
-  const [settingsGuideText, setSettingsGuideText] = useState<string | null>(null);
+  const lastSyncedPendingKeyRef = useRef<string>(
+    initialHasPending ? pendingCreateMedia.map((i) => i.id).join('|') : ''
+  );
 
   // Selected / Edited media state
-  const [previewItems, setPreviewItems] = useState<DeviceMediaItem[]>([]);
+  const [previewItems, setPreviewItems] = useState<DeviceMediaItem[]>(() =>
+    initialHasPending ? pendingCreateMedia : []
+  );
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(true);
   const [isPreviewMuted, setIsPreviewMuted] = useState(false);
-  const [rawMediaUrl, setRawMediaUrl] = useState<string | null>(editingDraft?.videoUrl || null);
-  const [multiImageUrls, setMultiImageUrls] = useState<string[] | undefined>(undefined);
+  const [rawMediaUrl, setRawMediaUrl] = useState<string | null>(
+    editingDraft?.videoUrl || initialFirst?.url || null
+  );
+  const [multiImageUrls, setMultiImageUrls] = useState<string[] | undefined>(
+    initialHasPending && pendingCreateMedia.length > 1 && initialAllImages
+      ? pendingCreateMedia.map((i) => i.url)
+      : undefined
+  );
   const [activeSelectedPreviewIdx, setActiveSelectedPreviewIdx] = useState(0);
   const [originalImageBackupUrl, setOriginalImageBackupUrl] = useState<string | null>(
-    editingDraft?.mediaType === 'image' ? editingDraft.videoUrl : null
+    editingDraft?.mediaType === 'image'
+      ? editingDraft.videoUrl
+      : initialFirst?.type === 'image'
+      ? initialFirst.url
+      : null
   );
   const [hasAcceptedRestyle, setHasAcceptedRestyle] = useState(false);
-  const [mediaType, setMediaType] = useState<'video' | 'image'>(editingDraft?.mediaType || 'video');
+  const [mediaType, setMediaType] = useState<'video' | 'image'>(
+    editingDraft?.mediaType || initialFirst?.type || 'video'
+  );
   const [mediaDurationHint, setMediaDurationHint] = useState<number>(
-    editingDraft?.durationSeconds || 15
+    editingDraft?.durationSeconds ||
+      (initialHasPending
+        ? initialAllImages && pendingCreateMedia.length > 1
+          ? pendingCreateMedia.length * 3
+          : initialFirst?.duration || (initialFirst?.type === 'image' ? 5 : 15)
+        : 15)
   );
 
   const [editState, setEditState] = useState<MediaEditState>(() => ({
@@ -320,6 +325,46 @@ export const CreateVideoScreen: React.FC = () => {
       setStage('live');
     }
   }, [createInitialStage, editingDraft]);
+
+  useEffect(() => {
+    if (createPickerError) {
+      setErrorMessage(createPickerError);
+    }
+  }, [createPickerError]);
+
+  // Sync device-picked files from global native picker directly into Step 2 Full-Screen Preview
+  useEffect(() => {
+    if (editingDraft || createInitialStage === 'live') return;
+    const key = pendingCreateMedia.map((i) => i.id).join('|');
+    if (!key || key === lastSyncedPendingKeyRef.current) return;
+    lastSyncedPendingKeyRef.current = key;
+
+    setPreviewItems(pendingCreateMedia);
+    setIsPreviewPlaying(true);
+    setIsPreviewMuted(false);
+
+    const first = pendingCreateMedia[0];
+    const allPhotos = pendingCreateMedia.every((i) => i.type === 'image');
+    if (pendingCreateMedia.length > 1 && allPhotos) {
+      resetStudioForNewMedia(
+        first.url,
+        'image',
+        pendingCreateMedia.length * 3,
+        'selected_media',
+        'gallery',
+        pendingCreateMedia.map((i) => i.url)
+      );
+    } else {
+      resetStudioForNewMedia(
+        first.url,
+        first.type,
+        first.duration || (first.type === 'image' ? 5 : 15),
+        'selected_media',
+        'gallery',
+        undefined
+      );
+    }
+  }, [pendingCreateMedia, createInitialStage, editingDraft]);
 
   useEffect(() => {
     if (currentUser && !currentUser.uid.startsWith('guest_')) {
@@ -654,167 +699,8 @@ export const CreateVideoScreen: React.FC = () => {
     }
   };
 
-  const readVideoDuration = (url: string): Promise<number> => {
-    return new Promise((resolve) => {
-      const v = document.createElement('video');
-      v.preload = 'metadata';
-      const tm = setTimeout(() => {
-        v.removeAttribute('src');
-        resolve(15);
-      }, 2500);
-      v.onloadedmetadata = () => {
-        clearTimeout(tm);
-        const dur = v.duration && isFinite(v.duration) ? Math.max(1, Math.round(v.duration)) : 15;
-        v.removeAttribute('src');
-        resolve(dur);
-      };
-      v.onerror = () => {
-        clearTimeout(tm);
-        resolve(15);
-      };
-      v.src = url;
-    });
-  };
-
-  // Request Android/Device Media permission lazily ONLY when user taps to access device media
-  const handleRequestGalleryAccess = async () => {
-    setGalleryPermissionMessage(null);
-    setSettingsGuideText(null);
-    const perm = await requestDeviceMediaLibraryPermission();
-    setGalleryPermissionState(perm.status);
-    if (perm.status === 'denied') {
-      setGalleryPermissionMessage(
-        perm.errorMessage ||
-          'Media gallery access was denied. Enable Photos & Videos permission in Settings.'
-      );
-      return;
-    }
-    fileInputRef.current?.click();
-  };
-
-  const handleOpenDeviceSettings = () => {
-    const openedNativeSettings = openDeviceMediaSettingsGuidance();
-    if (!openedNativeSettings) {
-      setSettingsGuideText(
-        'Open your device Settings -> Apps -> Browser (or Creator X) -> Permissions -> Photos & Videos -> Allow, then return and tap Retry Access.'
-      );
-    }
-  };
-
-  const handleDeviceFilesPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    if (!files || files.length === 0) return;
-
-    setGalleryPermissionState('granted');
-    setGalleryPermissionMessage(null);
-
-    const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
-    const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
-    const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
-    const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
-
-    const newItems: DeviceMediaItem[] = [];
-    const rejectedMessages: string[] = [];
-
-    for (const file of Array.from(files)) {
-      const mime = file.type.toLowerCase();
-      const ext = file.name.split('.').pop()?.toLowerCase() || '';
-      const isVideo = ALLOWED_VIDEO_MIMES.has(mime) || ['mp4', 'webm', 'mov'].includes(ext);
-      const isImage = ALLOWED_IMAGE_MIMES.has(mime) || ['jpg', 'jpeg', 'png', 'webp'].includes(ext);
-
-      if (!isVideo && !isImage) {
-        rejectedMessages.push(
-          `Unsupported format (${file.name}). Use MP4, WebM, MOV, JPG, PNG, or WebP.`
-        );
-        continue;
-      }
-      if (isVideo && file.size > MAX_VIDEO_BYTES) {
-        rejectedMessages.push(`${file.name} exceeds the 100 MB video limit.`);
-        continue;
-      }
-      if (isImage && file.size > MAX_IMAGE_BYTES) {
-        rejectedMessages.push(`${file.name} exceeds the 15 MB image limit.`);
-        continue;
-      }
-
-      const url = URL.createObjectURL(file);
-      const duration = isVideo ? await readVideoDuration(url) : undefined;
-      newItems.push({
-        id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        file,
-        url,
-        type: isVideo ? 'video' : 'image',
-        name: file.name,
-        duration
-      });
-    }
-
-    setErrorMessage(rejectedMessages.length > 0 ? rejectedMessages[0] : null);
-
-    if (newItems.length > 0) {
-      setDeviceMediaList((prev) => [...newItems, ...prev]);
-      if (newItems.length > 1) {
-        setIsMultiSelectMode(true);
-        setSelectedMediaIds((prev) => [...prev, ...newItems.map((i) => i.id)].slice(0, 10));
-      } else if (isMultiSelectMode) {
-        setSelectedMediaIds((prev) => [...prev, newItems[0].id].slice(0, 10));
-      } else {
-        setSelectedMediaIds([newItems[0].id]);
-      }
-    }
-  };
-
-  const handleToggleGallerySelection = (item: DeviceMediaItem) => {
-    if (!isMultiSelectMode) {
-      setSelectedMediaIds((prev) => (prev.includes(item.id) ? [] : [item.id]));
-      return;
-    }
-
-    setSelectedMediaIds((prev) => {
-      if (prev.includes(item.id)) {
-        return prev.filter((id) => id !== item.id);
-      }
-      if (prev.length >= 10) return prev;
-      return [...prev, item.id];
-    });
-  };
-
-  const selectedGalleryItems = selectedMediaIds
-    .map((id) => deviceMediaList.find((m) => m.id === id))
-    .filter((m): m is DeviceMediaItem => Boolean(m));
-
-  const handleProceedFromGalleryToSelectedScreen = () => {
-    if (selectedGalleryItems.length === 0) return;
-    setPreviewItems(selectedGalleryItems);
-    setIsPreviewPlaying(true);
-    setIsPreviewMuted(false);
-
-    const first = selectedGalleryItems[0];
-    const allPhotos = selectedGalleryItems.every((i) => i.type === 'image');
-    if (selectedGalleryItems.length > 1 && allPhotos) {
-      resetStudioForNewMedia(
-        first.url,
-        'image',
-        selectedGalleryItems.length * 3,
-        'selected_media',
-        'gallery',
-        selectedGalleryItems.map((i) => i.url)
-      );
-    } else {
-      resetStudioForNewMedia(
-        first.url,
-        first.type,
-        first.duration || (first.type === 'image' ? 5 : 15),
-        'selected_media',
-        'gallery',
-        undefined
-      );
-    }
-  };
-
   const handleProceedFromSelectedToEditor = () => {
-    const items = previewItems.length > 0 ? previewItems : selectedGalleryItems;
+    const items = previewItems.length > 0 ? previewItems : pendingCreateMedia;
     if (items.length === 0) {
       setStage('edit');
       return;
@@ -844,29 +730,40 @@ export const CreateVideoScreen: React.FC = () => {
   };
 
   const handleRemovePreviewItem = (itemId: string) => {
-    setSelectedMediaIds((prev) => prev.filter((id) => id !== itemId));
-    setPreviewItems((prev) => {
-      const next = prev.filter((item) => item.id !== itemId);
-      if (next.length === 0) {
-        setStage(selectionOrigin === 'camera' ? 'camera' : 'gallery');
-        return [];
-      }
-      const nextIdx = Math.min(activeSelectedPreviewIdx, next.length - 1);
-      setActiveSelectedPreviewIdx(nextIdx);
-      const active = next[nextIdx];
-      setRawMediaUrl(active.url);
-      setMediaType(active.type);
-      const allPhotos = next.every((i) => i.type === 'image');
-      if (next.length > 1 && allPhotos) {
-        setMultiImageUrls(next.map((i) => i.url));
-        setMediaDurationHint(next.length * 3);
-      } else {
-        setMultiImageUrls(undefined);
-        setOriginalImageBackupUrl(active.type === 'image' ? active.url : null);
-        setMediaDurationHint(active.duration || (active.type === 'image' ? 5 : 15));
-      }
-      return next;
-    });
+    const removed = previewItems.find((i) => i.id === itemId);
+    const next = previewItems.filter((item) => item.id !== itemId);
+
+    lastSyncedPendingKeyRef.current = next.map((i) => i.id).join('|');
+    setPreviewItems(next);
+    setPendingCreateMedia(next);
+
+    if (removed?.url?.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(removed.url);
+      } catch {}
+    }
+
+    if (next.length === 0) {
+      setRawMediaUrl(null);
+      setMultiImageUrls(undefined);
+      setStage(selectionOrigin === 'camera' ? 'camera' : 'gallery');
+      return;
+    }
+
+    const nextIdx = Math.min(activeSelectedPreviewIdx, next.length - 1);
+    setActiveSelectedPreviewIdx(nextIdx);
+    const active = next[nextIdx];
+    setRawMediaUrl(active.url);
+    setMediaType(active.type);
+    const allPhotos = next.every((i) => i.type === 'image');
+    if (next.length > 1 && allPhotos) {
+      setMultiImageUrls(next.map((i) => i.url));
+      setMediaDurationHint(next.length * 3);
+    } else {
+      setMultiImageUrls(undefined);
+      setOriginalImageBackupUrl(active.type === 'image' ? active.url : null);
+      setMediaDurationHint(active.duration || (active.type === 'image' ? 5 : 15));
+    }
   };
 
   const handleAddHashtag = (tag: string) => {
@@ -1056,6 +953,7 @@ export const CreateVideoScreen: React.FC = () => {
 
       setTimeout(() => {
         setIsPublishing(false);
+        clearPendingCreateMedia(true);
         setTargetCompetitionForCreate(null);
         setSelectedSoundForCreate(null);
         setCurrentTab(visibility === 'private' ? 'profile' : 'home');
@@ -1068,24 +966,21 @@ export const CreateVideoScreen: React.FC = () => {
 
   const handleCloseCreate = () => {
     stopCameraStream();
-    deviceMediaList.forEach((item) => {
+    previewItems.forEach((item) => {
       if (item.url.startsWith('blob:')) {
         try {
           URL.revokeObjectURL(item.url);
         } catch {}
       }
     });
+    clearPendingCreateMedia(true);
+    lastSyncedPendingKeyRef.current = '';
+    setPreviewItems([]);
     setTargetCompetitionForCreate(null);
     setSelectedSoundForCreate(null);
     setEditingDraft(null);
     setCurrentTab('home');
   };
-
-  const filteredGalleryMedia = deviceMediaList.filter((item) => {
-    if (galleryTab === 'videos') return item.type === 'video';
-    if (galleryTab === 'photos') return item.type === 'image';
-    return true;
-  });
 
   const activePreviewItem: DeviceMediaItem | null =
     previewItems.length > 0
@@ -1101,9 +996,6 @@ export const CreateVideoScreen: React.FC = () => {
         }
       : null;
 
-  const albumLabel =
-    selectedAlbum === 'videos' ? 'Videos' : selectedAlbum === 'photos' ? 'Photos' : 'Recents';
-
   const finalPublishMediaUrl = exportedResult?.mediaUrl || rawMediaUrl;
   const finalPublishMediaType = exportedResult?.mediaType || mediaType;
   const finalPublishDuration = exportedResult?.durationSeconds || mediaDurationHint || 15;
@@ -1112,16 +1004,10 @@ export const CreateVideoScreen: React.FC = () => {
     exportedResult?.thumbnailDataUrl ||
     (finalPublishMediaType === 'image' ? finalPublishMediaUrl || undefined : undefined);
 
+  const visiblePickerError = errorMessage || createPickerError;
+
   return (
     <div className="fixed inset-0 z-50 bg-black text-white flex flex-col justify-between overflow-hidden select-none font-sans">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png,image/webp"
-        multiple
-        onChange={handleDeviceFilesPicked}
-        className="hidden"
-      />
       <input
         ref={coverFileInputRef}
         type="file"
@@ -1133,337 +1019,73 @@ export const CreateVideoScreen: React.FC = () => {
       <audio ref={publishMusicAudioRef} crossOrigin="anonymous" className="hidden" />
 
       {/* ========================================================== */}
-      {/* STEP A: TIKTOK-STYLE MEDIA PICKER (REAL DEVICE FILES ONLY) */}
+      {/* MINIMAL NATIVE PICKER LAUNCHER (Only if /create opened directly without picked media) */}
       {/* ========================================================== */}
       {stage === 'gallery' && (
-        <div className="fixed inset-0 z-50 bg-white text-black flex flex-col justify-between overflow-hidden">
-          <header className="relative px-4 pt-safe pt-2.5 pb-2 flex items-center justify-between border-b border-neutral-200 bg-white shrink-0">
+        <div className="fixed inset-0 z-50 bg-black text-white flex flex-col justify-between overflow-hidden">
+          <header className="px-4 pt-safe pt-2.5 pb-2 flex items-center justify-between shrink-0">
             <button
               type="button"
               onClick={handleCloseCreate}
-              className="min-w-[44px] min-h-[44px] -ml-2 flex items-center justify-center text-black hover:opacity-70 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] -ml-2 flex items-center justify-center text-white hover:opacity-75 cursor-pointer"
               aria-label="Close Create"
             >
               <X className="w-6 h-6 stroke-[1.75]" />
             </button>
 
-            {/* Recents Album / Source Selector */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowAlbumDropdown((prev) => !prev)}
-                className="min-h-[44px] px-3 flex items-center gap-1.5 text-[16px] font-semibold text-black tracking-tight cursor-pointer"
-                aria-expanded={showAlbumDropdown}
-                aria-haspopup="menu"
-              >
-                <span>{albumLabel}</span>
-                <ChevronDown
-                  className={`w-4 h-4 transition-transform ${showAlbumDropdown ? 'rotate-180' : ''}`}
-                />
-              </button>
-
-              {showAlbumDropdown && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setShowAlbumDropdown(false)}
-                    aria-hidden="true"
-                  />
-                  <div
-                    role="menu"
-                    className="absolute left-1/2 -translate-x-1/2 top-full mt-1 w-52 bg-white border border-neutral-200 rounded-xl shadow-xl py-1.5 z-40 text-left"
-                  >
-                    {(
-                      [
-                        { id: 'recents', tab: 'all', label: 'Recents', count: deviceMediaList.length },
-                        {
-                          id: 'videos',
-                          tab: 'videos',
-                          label: 'Videos',
-                          count: deviceMediaList.filter((m) => m.type === 'video').length
-                        },
-                        {
-                          id: 'photos',
-                          tab: 'photos',
-                          label: 'Photos',
-                          count: deviceMediaList.filter((m) => m.type === 'image').length
-                        }
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setSelectedAlbum(opt.id);
-                          setGalleryTab(opt.tab);
-                          setShowAlbumDropdown(false);
-                        }}
-                        className="w-full min-h-[44px] px-4 flex items-center justify-between text-xs font-semibold text-black hover:bg-neutral-100 cursor-pointer"
-                      >
-                        <span>{opt.label}</span>
-                        <span className="text-[11px] text-neutral-600 tabular-nums">{opt.count}</span>
-                      </button>
-                    ))}
-                    <div className="my-1 border-t border-neutral-100" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setShowAlbumDropdown(false);
-                        handleRequestGalleryAccess();
-                      }}
-                      className="w-full min-h-[44px] px-4 flex items-center gap-2 text-xs font-semibold text-blue-600 hover:bg-blue-50 cursor-pointer"
-                    >
-                      <FolderOpen className="w-4 h-4" />
-                      <span>Browse Device Files...</span>
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+            <span className="text-sm font-semibold text-white tracking-tight">New Post</span>
 
             <button
               type="button"
               onClick={() => setStage('camera')}
-              className="min-h-[44px] px-3.5 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-3.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <CameraIcon className="w-4 h-4 stroke-[1.75]" />
               <span>Camera</span>
             </button>
           </header>
 
-          {/* All / Videos / Photos Filter Tabs + Multi-Select Toggle */}
-          <div className="flex items-center justify-between px-4 border-b border-neutral-200 bg-white shrink-0">
-            <div className="flex items-center gap-5 text-xs font-semibold">
-              {(
-                [
-                  { id: 'all', album: 'recents', label: 'All' },
-                  { id: 'videos', album: 'videos', label: 'Videos' },
-                  { id: 'photos', album: 'photos', label: 'Photos' }
-                ] as const
-              ).map((tab) => {
-                const isActive = galleryTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      setGalleryTab(tab.id);
-                      setSelectedAlbum(tab.album);
-                    }}
-                    className={`min-h-[44px] px-1 border-b-2 cursor-pointer transition-colors ${
-                      isActive
-                        ? 'border-black text-black font-semibold'
-                        : 'border-transparent text-neutral-600 hover:text-black font-medium'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsMultiSelectMode((prev) => {
-                  const next = !prev;
-                  if (!next && selectedMediaIds.length > 1) {
-                    setSelectedMediaIds([selectedMediaIds[0]]);
-                  }
-                  return next;
-                });
-              }}
-              className={`min-h-[36px] px-3 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer ${
-                isMultiSelectMode
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-neutral-100 hover:bg-neutral-200 text-black'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>{isMultiSelectMode ? 'Multi-select On' : 'Select multiple'}</span>
-            </button>
-          </div>
-
-          {/* Denied Gallery Permission Banner (Only shown after genuine user request denied) */}
-          {galleryPermissionState === 'denied' && (
-            <div className="mx-4 mt-3 p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-2.5 shrink-0">
-              <div className="flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-black">Media Library Permission Needed</p>
-                  <p className="text-[11px] text-neutral-900 leading-relaxed">
-                    {galleryPermissionMessage ||
-                      'Creator X needs access to your Photos & Videos when you select files.'}
-                  </p>
+          <div className="flex-1 flex flex-col items-center justify-center px-6 text-center gap-4">
+            {visiblePickerError && (
+              <div className="w-full max-w-xs p-3 bg-red-950/90 border border-red-500/40 rounded-xl text-xs text-red-100 flex items-center justify-between gap-2 text-left">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                  <span className="break-words">{visiblePickerError}</span>
                 </div>
-              </div>
-              {settingsGuideText && (
-                <p className="text-[11px] text-neutral-900 bg-white p-2.5 rounded-lg border border-neutral-200 leading-relaxed">
-                  {settingsGuideText}
-                </p>
-              )}
-              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleOpenDeviceSettings}
-                  className="flex-1 min-h-[44px] px-3 py-1.5 rounded-lg bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setCreatePickerError(null);
+                  }}
+                  className="min-w-[32px] min-h-[32px] flex items-center justify-center text-red-300 hover:text-white cursor-pointer shrink-0"
+                  aria-label="Dismiss error"
                 >
-                  <Settings className="w-3.5 h-3.5" />
-                  <span>Open Settings</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRequestGalleryAccess}
-                  className="flex-1 min-h-[44px] px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Try Again
-                </button>
-              </div>
-            </div>
-          )}
-
-          {errorMessage && (
-            <div className="mx-4 mt-2.5 p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                <span className="truncate">{errorMessage}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setErrorMessage(null)}
-                className="min-w-[32px] min-h-[32px] flex items-center justify-center text-red-600 hover:text-red-800 cursor-pointer"
-                aria-label="Dismiss error"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* Media Grid (Strictly real picked device media — zero mock/sample placeholders) */}
-          <div className="flex-1 overflow-y-auto p-1.5 bg-white">
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-1">
-              {/* Camera Shortcut */}
-              <button
-                type="button"
-                onClick={() => setStage('camera')}
-                className="aspect-[3/4] bg-black text-white flex flex-col items-center justify-center rounded-md cursor-pointer hover:bg-neutral-900"
-              >
-                <CameraIcon className="w-7 h-7 mb-1.5" />
-                <span className="text-[11px] font-semibold">Camera</span>
-              </button>
-
-              {/* Native Device Picker Trigger */}
-              <button
-                type="button"
-                onClick={handleRequestGalleryAccess}
-                className="aspect-[3/4] bg-neutral-100 border border-dashed border-neutral-400 hover:border-blue-600 text-black flex flex-col items-center justify-center rounded-md cursor-pointer p-2 text-center"
-              >
-                <Plus className="w-6 h-6 text-blue-600 mb-1" />
-                <span className="text-[11px] font-semibold leading-tight">Add Media</span>
-                <span className="text-[10px] text-neutral-700 mt-0.5">From Device</span>
-              </button>
-
-              {/* Real Device Thumbnails */}
-              {filteredGalleryMedia.map((item) => {
-                const selIdx = selectedMediaIds.indexOf(item.id);
-                const isSelected = selIdx !== -1;
-                const mins = item.duration ? Math.floor(item.duration / 60) : 0;
-                const secs = item.duration ? item.duration % 60 : 0;
-                const durLabel = item.duration ? `${mins}:${secs < 10 ? '0' : ''}${secs}` : 'Video';
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleToggleGallerySelection(item)}
-                    aria-pressed={isSelected}
-                    aria-label={`Select ${item.type} ${item.name}`}
-                    className={`relative aspect-[3/4] overflow-hidden bg-neutral-200 rounded-md cursor-pointer text-left ${
-                      isSelected ? 'ring-2 ring-blue-600 ring-inset' : ''
-                    }`}
-                  >
-                    {item.type === 'video' ? (
-                      <video
-                        src={item.url}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <img src={item.url} alt={item.name} className="w-full h-full object-cover" />
-                    )}
-
-                    {isSelected && (
-                      <div className="absolute inset-0 bg-blue-600/15 pointer-events-none" />
-                    )}
-
-                    {item.type === 'video' && (
-                      <div className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-semibold tabular-nums flex items-center gap-1">
-                        <Film className="w-2.5 h-2.5" />
-                        <span>{durLabel}</span>
-                      </div>
-                    )}
-
-                    <div className="absolute top-1.5 right-1.5">
-                      <div
-                        className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold tabular-nums ${
-                          isSelected
-                            ? 'bg-blue-600 text-white shadow-md'
-                            : 'border-2 border-white bg-black/40 text-transparent'
-                        }`}
-                      >
-                        {isSelected ? (
-                          isMultiSelectMode ? (
-                            selIdx + 1
-                          ) : (
-                            <Check className="w-3.5 h-3.5 stroke-[3]" />
-                          )
-                        ) : null}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {filteredGalleryMedia.length === 0 && (
-              <div className="mt-8 px-6 text-center space-y-2.5">
-                <FolderOpen className="w-9 h-9 stroke-[1.75] text-neutral-400 mx-auto" />
-                <p className="text-sm font-semibold text-black">
-                  {galleryTab === 'videos'
-                    ? 'No device videos picked yet'
-                    : galleryTab === 'photos'
-                    ? 'No device photos picked yet'
-                    : 'Choose photos or videos from your device'}
-                </p>
-                <p className="text-xs text-neutral-800 max-w-xs mx-auto leading-relaxed">
-                  Tap Choose from Device to select your real photos or clips, or tap Camera to record now.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleRequestGalleryAccess}
-                  className="mt-1 min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Choose from Device
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
-          </div>
 
-          <footer className="px-4 pb-safe py-3 bg-white border-t border-neutral-200 flex items-center justify-between gap-3 shrink-0">
-            <div className="min-w-0">
-              <span className="text-xs font-semibold text-black block truncate">
-                {selectedGalleryItems.length === 0
-                  ? 'Select photo or video'
-                  : selectedGalleryItems.length === 1
-                  ? `1 ${selectedGalleryItems[0].type === 'image' ? 'photo' : 'video'} selected`
-                  : selectedGalleryItems.every((i) => i.type === 'image')
-                  ? `${selectedGalleryItems.length} photos selected`
-                  : `${selectedGalleryItems.length} items selected`}
-              </span>
-              {drafts.length > 0 && selectedGalleryItems.length === 0 && (
+            <div className="w-full max-w-xs flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={() => openCreatePicker()}
+                className="w-full min-h-[48px] px-6 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+              >
+                <ImageIcon className="w-4 h-4" />
+                <span>Select Photos or Videos</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStage('camera')}
+                className="w-full min-h-[46px] px-6 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <CameraIcon className="w-4 h-4" />
+                <span>Record with Camera</span>
+              </button>
+
+              {drafts.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1480,41 +1102,40 @@ export const CreateVideoScreen: React.FC = () => {
                       'draft'
                     );
                   }}
-                  className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                  className="w-full min-h-[44px] px-4 py-2 text-xs font-semibold text-blue-400 hover:underline cursor-pointer"
                 >
-                  Resume saved draft ({drafts.length})
+                  Resume Saved Draft ({drafts.length})
                 </button>
               )}
             </div>
+          </div>
 
-            <button
-              type="button"
-              onClick={handleProceedFromGalleryToSelectedScreen}
-              disabled={selectedGalleryItems.length === 0}
-              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:bg-neutral-200 disabled:text-neutral-600 cursor-pointer disabled:cursor-not-allowed shrink-0"
-            >
-              Next{selectedGalleryItems.length > 0 ? ` (${selectedGalleryItems.length})` : ''}
-            </button>
-          </footer>
+          <div className="h-8 shrink-0" aria-hidden="true" />
         </div>
       )}
 
       {/* ========================================================== */}
-      {/* STEP B: FULL-SCREEN SELECTED MEDIA PREVIEW                 */}
+      {/* STEP 2: FULL-SCREEN SELECTED MEDIA PREVIEW                 */}
       {/* ========================================================== */}
       {stage === 'selected_media' && activePreviewItem && (
         <div className="fixed inset-0 z-50 bg-black text-white flex flex-col justify-between overflow-hidden">
-          <header className="px-4 pt-safe pt-2.5 pb-2 flex items-center justify-between z-20 shrink-0">
+          <header className="px-4 pt-safe pt-2.5 pb-2 flex items-center justify-between gap-2 z-20 shrink-0">
             <button
               type="button"
-              onClick={() => setStage(selectionOrigin === 'camera' ? 'camera' : 'gallery')}
-              className="min-h-[44px] px-3.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              onClick={() => {
+                if (selectionOrigin === 'camera') {
+                  setStage('camera');
+                } else {
+                  openCreatePicker();
+                }
+              }}
+              className="min-h-[44px] px-3.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>{selectionOrigin === 'camera' ? 'Retake' : 'Back'}</span>
             </button>
 
-            <span className="text-xs font-semibold text-white">
+            <span className="text-xs font-semibold text-white truncate">
               {previewItems.length > 1
                 ? `${Math.min(activeSelectedPreviewIdx + 1, previewItems.length)} / ${previewItems.length} Selected`
                 : activePreviewItem.type === 'image'
@@ -1522,15 +1143,48 @@ export const CreateVideoScreen: React.FC = () => {
                 : 'Selected Video'}
             </span>
 
-            <button
-              type="button"
-              onClick={handleCloseCreate}
-              className="min-w-[44px] min-h-[44px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
-              aria-label="Close Create"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {selectionOrigin !== 'camera' && (
+                <button
+                  type="button"
+                  onClick={() => openCreatePicker({ append: true })}
+                  className="min-h-[44px] px-3 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  aria-label="Add more photos or videos"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCloseCreate}
+                className="min-w-[44px] min-h-[44px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+                aria-label="Close Create"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </header>
+
+          {visiblePickerError && (
+            <div className="mx-4 mt-1 p-2.5 bg-red-950/90 border border-red-500/40 rounded-xl text-xs text-red-100 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                <span className="truncate">{visiblePickerError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMessage(null);
+                  setCreatePickerError(null);
+                }}
+                className="min-w-[32px] min-h-[32px] flex items-center justify-center text-red-300 hover:text-white cursor-pointer shrink-0"
+                aria-label="Dismiss error"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Dominant Full-Screen Preview Stage */}
           <div className="flex-1 flex flex-col items-center justify-center px-3 py-2 min-h-0 overflow-hidden gap-3">
@@ -1670,10 +1324,16 @@ export const CreateVideoScreen: React.FC = () => {
           <footer className="px-4 pb-safe pb-5 pt-2 flex items-center gap-3 max-w-md w-full mx-auto shrink-0">
             <button
               type="button"
-              onClick={() => setStage(selectionOrigin === 'camera' ? 'camera' : 'gallery')}
+              onClick={() => {
+                if (selectionOrigin === 'camera') {
+                  setStage('camera');
+                } else {
+                  openCreatePicker();
+                }
+              }}
               className="flex-1 min-h-[46px] py-3 rounded-xl bg-neutral-900 border border-white/20 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
             >
-              {selectionOrigin === 'camera' ? 'Retake' : 'Back to Gallery'}
+              {selectionOrigin === 'camera' ? 'Retake' : 'Back'}
             </button>
             <button
               type="button"
@@ -1710,10 +1370,10 @@ export const CreateVideoScreen: React.FC = () => {
               type="button"
               onClick={() => {
                 stopCameraStream();
-                setStage('gallery');
+                setStage(previewItems.length > 0 ? 'selected_media' : 'gallery');
               }}
               className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center text-white hover:bg-black/70 cursor-pointer"
-              aria-label="Back to Media Gallery"
+              aria-label="Back from Camera"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -1850,11 +1510,12 @@ export const CreateVideoScreen: React.FC = () => {
                   onClick={() => {
                     stopCameraStream();
                     setStage('gallery');
+                    openCreatePicker();
                   }}
                   className="w-full py-3 bg-white hover:bg-neutral-100 text-black font-semibold text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <ImageIcon className="w-4 h-4" />
-                  <span>Back to Media Gallery</span>
+                  <span>Select Photos or Videos</span>
                 </button>
               </div>
             </div>
@@ -1889,13 +1550,14 @@ export const CreateVideoScreen: React.FC = () => {
                 onClick={() => {
                   stopCameraStream();
                   setStage('gallery');
+                  openCreatePicker();
                 }}
                 className="w-12 h-12 flex flex-col items-center justify-center text-white/90 hover:text-white cursor-pointer"
               >
                 <div className="w-9 h-9 rounded-xl bg-neutral-900/80 border border-white/20 flex items-center justify-center">
                   <ImageIcon className="w-4 h-4 text-white" />
                 </div>
-                <span className="text-[11px] font-medium pt-0.5">Gallery</span>
+                <span className="text-[11px] font-medium pt-0.5">Upload</span>
               </button>
 
               <button
@@ -2306,7 +1968,7 @@ export const CreateVideoScreen: React.FC = () => {
           }}
           hasAcceptedRestyle={hasAcceptedRestyle}
           onBack={() =>
-            setStage(selectionOrigin === 'draft' ? 'gallery' : 'selected_media')
+            setStage(previewItems.length > 0 || rawMediaUrl ? 'selected_media' : 'gallery')
           }
           onSaveDraft={handleSaveDraft}
           onContinueToPublish={(result) => {

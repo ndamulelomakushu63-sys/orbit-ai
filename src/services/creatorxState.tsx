@@ -24,6 +24,10 @@ import {
 } from '../data/creatorxData';
 import {
   supabase,
+  supabaseUrl,
+  supabaseAnonKey,
+  isSupabaseConfigured,
+  supabaseConfigError,
   dbFetchProfileById,
   dbUpsertProfile,
   isBrowserSupabaseReachable,
@@ -33,6 +37,15 @@ import {
 import { uploadMediaWithProgress } from '../utils/mediaProcessor';
 import { fetchMusicCatalogue, recordSoundUsage } from './musicApi';
 import { CREATOR_GUIDES } from '../data/guidesData';
+
+export interface PendingCreateMediaItem {
+  id: string;
+  file: File;
+  url: string;
+  type: 'video' | 'image';
+  name: string;
+  duration?: number;
+}
 
 export interface RecentAccountHint {
   uid: string;
@@ -76,6 +89,12 @@ interface CreatorXContextType {
   setTargetCompetitionForCreate: (id: string | null) => void;
   createInitialStage: 'gallery' | 'live';
   openGoLive: () => void;
+  pendingCreateMedia: PendingCreateMediaItem[];
+  setPendingCreateMedia: React.Dispatch<React.SetStateAction<PendingCreateMediaItem[]>>;
+  createPickerError: string | null;
+  setCreatePickerError: React.Dispatch<React.SetStateAction<string | null>>;
+  openCreatePicker: (options?: { append?: boolean }) => void;
+  clearPendingCreateMedia: (revokeUrls?: boolean) => void;
 
   // Feed Filter: 'live' | 'following' | 'for_you' | 'community'
   feedFilter: 'live' | 'following' | 'for_you' | 'community';
@@ -516,6 +535,142 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [selectedGuideSlug, setSelectedGuideSlug] = useState<string | null>(initialRoute.guideSlug);
   const [targetCompetitionForCreate, setTargetCompetitionForCreate] = useState<string | null>(null);
   const [createInitialStage, setCreateInitialStage] = useState<'gallery' | 'live'>('gallery');
+  const [pendingCreateMedia, setPendingCreateMedia] = useState<PendingCreateMediaItem[]>([]);
+  const [createPickerError, setCreatePickerError] = useState<string | null>(null);
+  const nativeCreateInputRef = useRef<HTMLInputElement>(null);
+  const nativeCreateAppendRef = useRef(false);
+
+  const readPickedVideoDuration = (url: string): Promise<number> => {
+    return new Promise((resolve) => {
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      const tm = setTimeout(() => {
+        v.removeAttribute('src');
+        resolve(15);
+      }, 2500);
+      v.onloadedmetadata = () => {
+        clearTimeout(tm);
+        const dur = v.duration && isFinite(v.duration) ? Math.max(1, Math.round(v.duration)) : 15;
+        v.removeAttribute('src');
+        resolve(dur);
+      };
+      v.onerror = () => {
+        clearTimeout(tm);
+        resolve(15);
+      };
+      v.src = url;
+    });
+  };
+
+  const clearPendingCreateMedia = (revokeUrls = true) => {
+    setPendingCreateMedia((prev) => {
+      if (revokeUrls) {
+        prev.forEach((item) => {
+          if (item.url.startsWith('blob:')) {
+            try {
+              URL.revokeObjectURL(item.url);
+            } catch {}
+          }
+        });
+      }
+      return [];
+    });
+    setCreatePickerError(null);
+  };
+
+  const openCreatePicker = (options?: { append?: boolean }) => {
+    nativeCreateAppendRef.current = Boolean(options?.append);
+    setCreatePickerError(null);
+    const input = nativeCreateInputRef.current;
+    if (input) {
+      input.value = '';
+      input.click();
+    } else {
+      setCreateInitialStage('gallery');
+      setCurrentTabInternal('create');
+    }
+  };
+
+  const handleNativeCreateFilesPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    const isAppend = nativeCreateAppendRef.current;
+    nativeCreateAppendRef.current = false;
+    if (nativeCreateInputRef.current) {
+      nativeCreateInputRef.current.value = '';
+    }
+    if (!files || files.length === 0) {
+      return;
+    }
+
+    const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v', 'video/3gpp', 'video/x-matroska']);
+    const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+    const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
+    const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+
+    const pickedItems: PendingCreateMediaItem[] = [];
+    const errors: string[] = [];
+
+    for (const file of Array.from(files)) {
+      const mime = (file.type || '').toLowerCase();
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+      const isVideo =
+        mime.startsWith('video/') ||
+        ALLOWED_VIDEO_MIMES.has(mime) ||
+        ['mp4', 'webm', 'mov', 'm4v', '3gp', 'mkv'].includes(ext);
+      const isImage =
+        mime.startsWith('image/') ||
+        ALLOWED_IMAGE_MIMES.has(mime) ||
+        ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext);
+
+      if (!isVideo && !isImage) {
+        errors.push(`Unsupported format (${file.name}). Select a video or photo.`);
+        continue;
+      }
+      if (isVideo && file.size > MAX_VIDEO_BYTES) {
+        errors.push(`${file.name} exceeds the 250 MB video limit.`);
+        continue;
+      }
+      if (isImage && file.size > MAX_IMAGE_BYTES) {
+        errors.push(`${file.name} exceeds the 25 MB image limit.`);
+        continue;
+      }
+
+      const url = URL.createObjectURL(file);
+      const duration = isVideo ? await readPickedVideoDuration(url) : undefined;
+      pickedItems.push({
+        id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        url,
+        type: isVideo ? 'video' : 'image',
+        name: file.name,
+        duration
+      });
+    }
+
+    setCreatePickerError(errors.length > 0 ? errors[0] : null);
+
+    if (pickedItems.length > 0) {
+      setPendingCreateMedia((prev) => {
+        if (isAppend && prev.length > 0) {
+          return [...prev, ...pickedItems].slice(0, 10);
+        }
+        prev.forEach((old) => {
+          if (old.url.startsWith('blob:')) {
+            try {
+              URL.revokeObjectURL(old.url);
+            } catch {}
+          }
+        });
+        return pickedItems.slice(0, 10);
+      });
+      setEditingDraft(null);
+      setCreateInitialStage('gallery');
+      setCurrentTabInternal('create');
+    } else if (errors.length > 0 && currentTab !== 'create') {
+      setCreateInitialStage('gallery');
+      setCurrentTabInternal('create');
+    }
+  };
 
   // Feed Filter: 'live' | 'following' | 'for_you' | 'community'
   const [feedFilter, setFeedFilter] = useState<'live' | 'following' | 'for_you' | 'community'>('for_you');
@@ -1572,6 +1727,20 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       ? 'mp4'
       : defaultExt;
 
+    const isLocalHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+    if (!isSupabaseConfigured) {
+      if (isLocalHost && authSessionToken) {
+        return uploadMediaWithProgress(blob, filePrefix, mime, onProgress, authSessionToken);
+      }
+      throw new Error(
+        supabaseConfigError ||
+          'Supabase Storage is not configured. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel and redeploy.'
+      );
+    }
+
     const supabaseReachable = await isBrowserSupabaseReachable().catch(() => false);
     const { client: storageClient, accessToken: storageToken } = await getAuthenticatedSupabaseClient(authSessionToken);
 
@@ -1581,18 +1750,55 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       const storagePath = `${currentUser.uid}/${filePrefix}.${ext}`;
-      onProgress?.(30);
-      const { error: uploadErr } = await storageClient.storage
-        .from('creator-videos')
-        .upload(storagePath, blob, { upsert: true, contentType: mime || undefined });
+      const encodedPath = storagePath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+      onProgress?.(8);
 
-      if (uploadErr) {
-        const msg = uploadErr.message || 'Storage upload failed';
-        if (msg.toLowerCase().includes('row-level security') || msg.toLowerCase().includes('unauthorized') || (uploadErr as any).statusCode === '403') {
-          throw new Error(`Supabase Storage permission error (${msg}). Please sign out and sign in again, then retry.`);
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${supabaseUrl}/storage/v1/object/creator-videos/${encodedPath}`, true);
+        xhr.setRequestHeader('apikey', supabaseAnonKey);
+        xhr.setRequestHeader('Authorization', `Bearer ${storageToken}`);
+        xhr.setRequestHeader('x-upsert', 'true');
+        if (mime) {
+          xhr.setRequestHeader('Content-Type', mime);
         }
-        throw new Error(`Supabase Storage upload failed: ${msg}`);
-      }
+
+        xhr.upload.onprogress = (evt) => {
+          if (evt.lengthComputable && evt.total > 0) {
+            const pct = Math.min(95, Math.max(10, Math.round((evt.loaded / evt.total) * 90) + 5));
+            onProgress?.(pct);
+          }
+        };
+
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            onProgress?.(98);
+            resolve();
+            return;
+          }
+          let msg = `Storage upload failed (HTTP ${xhr.status})`;
+          try {
+            const parsed = JSON.parse(xhr.responseText);
+            msg = parsed?.message || parsed?.error || msg;
+          } catch {}
+          if (
+            xhr.status === 401 ||
+            xhr.status === 403 ||
+            msg.toLowerCase().includes('row-level security') ||
+            msg.toLowerCase().includes('unauthorized')
+          ) {
+            reject(
+              new Error(`Supabase Storage permission error (${msg}). Please sign out and sign in again, then retry.`)
+            );
+            return;
+          }
+          reject(new Error(`Supabase Storage upload failed: ${msg}`));
+        };
+
+        xhr.onerror = () => reject(new Error('Network error while uploading media to Supabase Storage.'));
+        xhr.ontimeout = () => reject(new Error('Upload timed out. Check your connection and retry.'));
+        xhr.send(blob);
+      });
 
       const { data: pub } = storageClient.storage.from('creator-videos').getPublicUrl(storagePath);
       if (!pub?.publicUrl) {
@@ -1602,9 +1808,6 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return pub.publicUrl;
     }
 
-    const isLocalHost =
-      typeof window !== 'undefined' &&
-      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
     const isServerLocalToken = Boolean(authSessionToken && authSessionToken.split('.').length === 2);
 
     if (isLocalHost && (isServerLocalToken || authSessionToken)) {
@@ -3308,6 +3511,12 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setTargetCompetitionForCreate,
         createInitialStage,
         openGoLive,
+        pendingCreateMedia,
+        setPendingCreateMedia,
+        createPickerError,
+        setCreatePickerError,
+        openCreatePicker,
+        clearPendingCreateMedia,
 
         // Feed Filter
         feedFilter,
@@ -3448,6 +3657,15 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         logout
       }}
     >
+      <input
+        ref={nativeCreateInputRef}
+        type="file"
+        accept="video/*,image/*"
+        multiple
+        onChange={handleNativeCreateFilesPicked}
+        className="hidden"
+        aria-hidden="true"
+      />
       {children}
     </CreatorXContext.Provider>
   );

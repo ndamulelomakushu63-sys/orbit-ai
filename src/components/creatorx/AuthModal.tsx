@@ -17,7 +17,13 @@ type AuthFormMode = 'login' | 'signup' | 'forgot' | 'reset';
 function isApiTransportOrFallbackNeeded(err?: any, status?: number, data?: any): boolean {
   if (typeof status === 'number' && status >= 500) return true;
   if (typeof status === 'number' && (status === 404 || !data)) return true;
-  if (data?.code === 'SUPABASE_FETCH_FAILED' || data?.code === 'SUPABASE_INVALID_API_KEY') return true;
+  if (
+    data?.code === 'SUPABASE_FETCH_FAILED' ||
+    data?.code === 'SUPABASE_INVALID_API_KEY' ||
+    data?.code === 'SUPABASE_NOT_CONFIGURED'
+  ) {
+    return true;
+  }
   if (!err) return false;
   if (err?.name === 'AbortError') return true;
   const msg = String(err?.message || err || '').toLowerCase();
@@ -79,6 +85,13 @@ async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?:
   const lowerMsg = rawMsg.toLowerCase();
   const errStatus = Number(err?.status || 0);
 
+  if (!diag.configured) {
+    return (
+      diag.configError ||
+      'Supabase configuration is missing or invalid. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel Environment Variables and redeploy.'
+    );
+  }
+
   if (err?.name === 'AbortError') {
     return `Authentication request to ${diag.host} timed out. Please try again.`;
   }
@@ -117,7 +130,7 @@ async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?:
     healthStatus = null;
   }
 
-  console.error('[CreatorX Auth] Supabase connectivity failure', {
+  console.warn('[CreatorX Auth] Supabase connectivity failure', {
     host: diag.host,
     configSource: diag.configSource,
     apiStatus: apiStatus ?? null,
@@ -134,7 +147,10 @@ async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?:
   if (healthStatus !== null && !Number.isNaN(healthStatus) && healthStatus < 500) {
     return `Authentication request to ${diag.host} was blocked or rejected (health HTTP ${healthStatus}). Check Supabase Auth Site URL, Redirect URLs, and CORS settings.`;
   }
-  return `Unable to reach ${diag.host} (${diag.configSource} config). Check that the Supabase project is active, VITE_SUPABASE_URL is correct, and CORS/network access is not blocked.`;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'Your device appears offline. Reconnect to the internet and try again.';
+  }
+  return `Unable to connect to ${diag.host}. Confirm the Supabase project is active (not paused), DNS resolves, and browser network/CORS access is not blocked.`;
 }
 
 export const AuthModal: React.FC = () => {
@@ -210,7 +226,28 @@ export const AuthModal: React.FC = () => {
     setLoading(true);
 
     try {
+      const diag = getSupabaseDiagnostics();
+      if (!diag.configured && !isForgot) {
+        const isLocalDev =
+          typeof window !== 'undefined' &&
+          (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+        if (!isLocalDev) {
+          setErrorMsg(
+            diag.configError ||
+              'Supabase environment variables are missing or invalid. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel and redeploy.'
+          );
+          return;
+        }
+      }
+
       if (isForgot) {
+        if (!diag.configured) {
+          setErrorMsg(
+            diag.configError ||
+              'Supabase environment variables are missing or invalid. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel and redeploy.'
+          );
+          return;
+        }
         const cleanEmail = email.trim().toLowerCase();
         if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
           setErrorMsg('Please enter a valid email address.');
@@ -232,7 +269,8 @@ export const AuthModal: React.FC = () => {
           apiRes.status !== 404 &&
           apiData &&
           apiData.code !== 'SUPABASE_FETCH_FAILED' &&
-          apiData.code !== 'SUPABASE_INVALID_API_KEY'
+          apiData.code !== 'SUPABASE_INVALID_API_KEY' &&
+          apiData.code !== 'SUPABASE_NOT_CONFIGURED'
         ) {
           setErrorMsg(apiData?.error || 'Could not send recovery email. Please try again.');
         } else if (isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
@@ -352,7 +390,8 @@ export const AuthModal: React.FC = () => {
           apiRes.status !== 404 &&
           apiData &&
           apiData.code !== 'SUPABASE_FETCH_FAILED' &&
-          apiData.code !== 'SUPABASE_INVALID_API_KEY'
+          apiData.code !== 'SUPABASE_INVALID_API_KEY' &&
+          apiData.code !== 'SUPABASE_NOT_CONFIGURED'
         ) {
           setErrorMsg(apiData?.error || 'Could not create your account. Please verify your details.');
         } else if (isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
@@ -446,7 +485,8 @@ export const AuthModal: React.FC = () => {
           apiRes.status !== 404 &&
           apiData &&
           apiData.code !== 'SUPABASE_FETCH_FAILED' &&
-          apiData.code !== 'SUPABASE_INVALID_API_KEY'
+          apiData.code !== 'SUPABASE_INVALID_API_KEY' &&
+          apiData.code !== 'SUPABASE_NOT_CONFIGURED'
         ) {
           setErrorMsg(apiData?.error || 'Invalid email or password.');
         } else if (isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {

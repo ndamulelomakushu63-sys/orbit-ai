@@ -182,7 +182,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     playVideoById,
     authSessionToken,
     setAuthModalOpen,
-    logout
+    logout,
+    openCreatePicker
   } = useCreatorX();
 
   const resolveInitialScreen = (sec: AccountSettingsModalProps['initialSection']): SettingsSubScreen => {
@@ -1435,8 +1436,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                     <button
                       onClick={() => {
                         setSelectedSoundForCreate(s);
+                        openCreatePicker();
                         onClose();
-                        setCurrentTab('create');
                       }}
                       className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
                     >

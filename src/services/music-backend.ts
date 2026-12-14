@@ -63,10 +63,6 @@ export interface MusicAuthDeps {
   parseCookies?: (req: any) => Record<string, string>;
 }
 
-const DEFAULT_SUPABASE_URL = "https://ptpnvrgzdnawvvxrkkid.supabase.co";
-const DEFAULT_SUPABASE_ANON_KEY =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cG52cmd6ZG5hd3Z2eHJra2lkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3Mzg3ODcsImV4cCI6MjA5ODMxNDc4N30.MUUTitnP27N5Alvyq3W_ntVc8P0NhjhaVWllfU9u_IM";
-
 const DEFAULT_AUTHORIZED_ADMIN_EMAILS = [
   "ndamulelomakushu63@gmail.com",
   "admin@creatorx.app",
@@ -107,27 +103,58 @@ const EXT_TO_CANONICAL_MIME: Record<string, string> = {
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MAX_COVER_BYTES = 10 * 1024 * 1024;
 
-function getSupabaseUrl(): string {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
-  return url.startsWith("http://") || url.startsWith("https://") ? url : DEFAULT_SUPABASE_URL;
+function getSupabaseUrl(): string | null {
+  const raw = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+  if (!raw || raw.startsWith("sb_") || raw.startsWith("eyJ")) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
+      return null;
+    }
+    if (parsed.hostname === "supabase.com" || parsed.hostname.endsWith(".supabase.com")) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
 }
 
-function getSupabaseAnonKey(): string {
-  const key = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "").trim();
-  return key.length > 10 ? key : DEFAULT_SUPABASE_ANON_KEY;
+function getSupabaseAnonKey(): string | null {
+  const key = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    ""
+  )
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+  if (!key || key.startsWith("http://") || key.startsWith("https://") || key.length <= 20) {
+    return null;
+  }
+  return key;
 }
 
 function getSupabaseServiceRoleClient(): SupabaseClient | null {
+  const url = getSupabaseUrl();
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!serviceKey || serviceKey.length < 20) return null;
-  return createClient(getSupabaseUrl(), serviceKey, {
+  if (!url || !serviceKey || serviceKey.length < 20) return null;
+  return createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false }
   });
 }
 
-function getSupabaseClientForToken(userToken?: string): SupabaseClient {
+function getSupabaseClientForToken(userToken?: string): SupabaseClient | null {
+  const url = getSupabaseUrl();
+  const anonKey = getSupabaseAnonKey();
+  if (!url || !anonKey) return null;
   const headers = userToken ? { Authorization: `Bearer ${userToken}` } : undefined;
-  return createClient(getSupabaseUrl(), getSupabaseAnonKey(), {
+  return createClient(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
     global: headers ? { headers } : undefined
   });
@@ -271,15 +298,17 @@ export async function resolveMusicAuth(
     if (sessionCandidate.length > 20) {
       try {
         const sb = getSupabaseClientForToken(sessionCandidate);
-        const { data, error } = await sb.auth.getUser(sessionCandidate);
-        if (!error && data?.user) {
-          return {
-            authenticated: true,
-            isAdmin: isAdminEmail(data.user.email),
-            uid: data.user.id,
-            email: data.user.email || undefined,
-            bearerToken: sessionCandidate
-          };
+        if (sb) {
+          const { data, error } = await sb.auth.getUser(sessionCandidate);
+          if (!error && data?.user) {
+            return {
+              authenticated: true,
+              isAdmin: isAdminEmail(data.user.email),
+              uid: data.user.id,
+              email: data.user.email || undefined,
+              bearerToken: sessionCandidate
+            };
+          }
         }
       } catch {
         // Ignore network/Supabase lookup error in offline environment
@@ -413,19 +442,21 @@ async function fetchAllMusicTracksFromSources(options?: {
   try {
     const sb =
       options?.adminView && getSupabaseServiceRoleClient()
-        ? getSupabaseServiceRoleClient()!
+        ? getSupabaseServiceRoleClient()
         : getSupabaseClientForToken(options?.userToken);
 
-    let query = sb.from("creator_music").select("*").order("created_at", { ascending: false }).limit(400);
-    if (!options?.adminView && !options?.userToken) {
-      query = query.eq("status", "approved");
-    }
+    if (sb) {
+      let query = sb.from("creator_music").select("*").order("created_at", { ascending: false }).limit(400);
+      if (!options?.adminView && !options?.userToken) {
+        query = query.eq("status", "approved");
+      }
 
-    const { data, error } = await query;
-    if (!error && Array.isArray(data)) {
-      for (const row of data) {
-        if (!row?.id || isProhibitedScrapedTrack(row)) continue;
-        byId.set(String(row.id), normalizeTrackRecord(row));
+      const { data, error } = await query;
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          if (!row?.id || isProhibitedScrapedTrack(row)) continue;
+          byId.set(String(row.id), normalizeTrackRecord(row));
+        }
       }
     }
   } catch {
@@ -441,11 +472,11 @@ async function persistTrackRecord(track: MusicTrackRecord, userToken?: string): 
   const nextLocal = [track, ...local.filter((t) => t.id !== track.id)];
   writeLocalMusicTracks(nextLocal);
 
-  // 2. Persist in Supabase if reachable
+  // 2. Persist in Supabase if configured & reachable
   try {
     const serviceClient = getSupabaseServiceRoleClient();
     const dbClient = serviceClient || getSupabaseClientForToken(userToken);
-    if (serviceClient || userToken) {
+    if (dbClient && (serviceClient || userToken)) {
       await dbClient.from("creator_music").upsert(toDbPayload(track), { onConflict: "id" });
     }
   } catch {

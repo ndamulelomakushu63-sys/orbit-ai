@@ -48,18 +48,18 @@ function getValidKey(key: unknown, fallback: string): string {
   return fallback;
 }
 
-function pickValidValue(candidates: unknown[], validator: (v: unknown, fb: string) => string, fallback: string): string {
+function pickValidValue(candidates: unknown[], validator: (v: unknown, fb: string) => string): string {
   for (const candidate of candidates) {
     const resolved = validator(candidate, '');
     if (resolved) return resolved;
   }
-  return fallback;
+  return '';
 }
 
+const rawServerUrl = sanitizeEnvValue(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL);
 const supabaseUrl = pickValidValue(
   [process.env.SUPABASE_URL, process.env.VITE_SUPABASE_URL],
-  getValidUrl,
-  'https://ptpnvrgzdnawvvxrkkid.supabase.co'
+  getValidUrl
 );
 const supabaseAnonKey = pickValidValue(
   [
@@ -68,28 +68,47 @@ const supabaseAnonKey = pickValidValue(
     process.env.SUPABASE_PUBLISHABLE_KEY,
     process.env.VITE_SUPABASE_PUBLISHABLE_KEY
   ],
-  getValidKey,
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cG52cmd6ZG5hd3Z2eHJra2lkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3Mzg3ODcsImV4cCI6MjA5ODMxNDc4N30.MUUTitnP27N5Alvyq3W_ntVc8P0NhjhaVWllfU9u_IM'
+  getValidKey
 );
-const hasUrlEnv = Boolean(
-  pickValidValue([process.env.SUPABASE_URL, process.env.VITE_SUPABASE_URL], getValidUrl, '')
-);
-const hasAnonKeyEnv = Boolean(
-  pickValidValue(
-    [
-      process.env.SUPABASE_ANON_KEY,
-      process.env.VITE_SUPABASE_ANON_KEY,
-      process.env.SUPABASE_PUBLISHABLE_KEY,
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY
-    ],
-    getValidKey,
-    ''
-  )
-);
+const hasUrlEnv = Boolean(supabaseUrl);
+const hasAnonKeyEnv = Boolean(supabaseAnonKey);
 const serviceRoleKey = getValidKey(process.env.SUPABASE_SERVICE_ROLE_KEY, '');
 const supabaseKey = serviceRoleKey || supabaseAnonKey;
+const isServerSupabaseConfigured = Boolean(supabaseUrl && supabaseKey);
 
-const supabase = supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+const serverConfigIssues: string[] = [];
+if (!supabaseUrl) {
+  if (rawServerUrl.startsWith('sb_publishable_') || rawServerUrl.startsWith('sb_secret_') || rawServerUrl.startsWith('eyJ')) {
+    serverConfigIssues.push(
+      'SUPABASE_URL / VITE_SUPABASE_URL contains an API key instead of your Supabase Project URL (https://<project-ref>.supabase.co).'
+    );
+  } else {
+    serverConfigIssues.push(
+      'Missing SUPABASE_URL / VITE_SUPABASE_URL in Vercel Environment Variables.'
+    );
+  }
+}
+if (!supabaseAnonKey && !serviceRoleKey) {
+  serverConfigIssues.push(
+    'Missing SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY in Vercel Environment Variables.'
+  );
+}
+const serverConfigError: string | null =
+  serverConfigIssues.length > 0 ? serverConfigIssues.join(' ') : null;
+
+const supabaseAuthClient =
+  supabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey, {
+        auth: { persistSession: false, autoRefreshToken: false }
+      })
+    : null;
+
+const supabase =
+  supabaseUrl && serviceRoleKey
+    ? createClient(supabaseUrl, serviceRoleKey, {
+        auth: { persistSession: false, autoRefreshToken: false }
+      })
+    : supabaseAuthClient;
 
 const ENV_ADMIN_EMAILS = (process.env.AUTHORIZED_ADMIN_EMAILS || '')
   .split(',')
@@ -207,10 +226,12 @@ async function resolveAuthenticatedUser(req: any): Promise<{ uid: string; email?
 }
 
 function getSupabaseForUser(bearer?: string) {
-  if (serviceRoleKey) {
-    return createClient(supabaseUrl, serviceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false }
-    });
+  if (!supabaseUrl) return supabase;
+  if (serviceRoleKey && supabase) {
+    return supabase;
+  }
+  if (!bearer && supabaseAuthClient) {
+    return supabaseAuthClient;
   }
   return createClient(supabaseUrl, supabaseAnonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -395,10 +416,27 @@ async function resolveVoterIdentity(req: any): Promise<{ voterKey: string; verif
 }
 
 async function handleAuthHealth(_req: any, res: any) {
-  let host = '';
-  try {
-    host = new URL(supabaseUrl).hostname;
-  } catch {}
+  let host = 'unconfigured';
+  if (supabaseUrl) {
+    try {
+      host = new URL(supabaseUrl).hostname;
+    } catch {}
+  }
+  if (!isServerSupabaseConfigured) {
+    return res.json({
+      configured: false,
+      configError: serverConfigError,
+      supabaseReachable: false,
+      authKeyValid: false,
+      healthStatus: null,
+      host,
+      configSource: 'missing_or_invalid',
+      hasUrlEnv,
+      hasAnonKeyEnv,
+      hasServiceRoleKey: Boolean(serviceRoleKey),
+      reason: 'missing_or_invalid_env'
+    });
+  }
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
@@ -416,11 +454,13 @@ async function handleAuthHealth(_req: any, res: any) {
             ? 'supabase_outage'
             : `http_${healthRes.status}`;
       return res.json({
+        configured: true,
+        configError: null,
         supabaseReachable: healthRes.ok,
         authKeyValid: healthRes.ok,
         healthStatus: healthRes.status,
         host,
-        configSource: hasUrlEnv && hasAnonKeyEnv ? 'env' : 'fallback',
+        configSource: 'env',
         hasUrlEnv,
         hasAnonKeyEnv,
         hasServiceRoleKey: Boolean(serviceRoleKey),
@@ -431,11 +471,13 @@ async function handleAuthHealth(_req: any, res: any) {
     }
   } catch (err: any) {
     return res.json({
+      configured: true,
+      configError: null,
       supabaseReachable: false,
       authKeyValid: false,
       healthStatus: null,
       host,
-      configSource: hasUrlEnv && hasAnonKeyEnv ? 'env' : 'fallback',
+      configSource: 'env',
       hasUrlEnv,
       hasAnonKeyEnv,
       hasServiceRoleKey: Boolean(serviceRoleKey),
@@ -502,8 +544,12 @@ async function handleAuthSignup(req: any, res: any) {
     res.setHeader('Allow', ['POST']);
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
-  if (!supabase) {
-    return res.status(503).json({ success: false, code: 'SUPABASE_NOT_CONFIGURED', error: 'Authentication database service is not configured.' });
+  if (!supabaseAuthClient) {
+    return res.status(503).json({
+      success: false,
+      code: 'SUPABASE_NOT_CONFIGURED',
+      error: serverConfigError || 'Supabase authentication environment variables are missing in Vercel.'
+    });
   }
 
   const body = parseRequestBody(req);
@@ -531,10 +577,7 @@ async function handleAuthSignup(req: any, res: any) {
   }
 
   try {
-    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
-      auth: { persistSession: false, autoRefreshToken: false }
-    });
-    const { data, error } = await authClient.auth.signUp({
+    const { data, error } = await supabaseAuthClient.auth.signUp({
       email: cleanEmail,
       password: cleanPassword,
       options: {
@@ -640,11 +683,15 @@ async function handleAuthLogin(req: any, res: any) {
     return res.status(400).json({ success: false, error: 'Please enter both your email address and password.' });
   }
 
-  try {
-    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
-      auth: { persistSession: false, autoRefreshToken: false }
+  if (!supabaseAuthClient) {
+    return res.status(503).json({
+      success: false,
+      code: 'SUPABASE_NOT_CONFIGURED',
+      error: serverConfigError || 'Supabase authentication environment variables are missing in Vercel.'
     });
-    const { data, error } = await authClient.auth.signInWithPassword({
+  }
+  try {
+    const { data, error } = await supabaseAuthClient.auth.signInWithPassword({
       email: cleanEmail,
       password: cleanPassword
     });
@@ -745,11 +792,15 @@ async function handleAuthForgotPassword(req: any, res: any) {
     'https://creatorx.app'
   ).replace(/\/+$/, '');
 
-  try {
-    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
-      auth: { persistSession: false, autoRefreshToken: false }
+  if (!supabaseAuthClient) {
+    return res.status(503).json({
+      success: false,
+      code: 'SUPABASE_NOT_CONFIGURED',
+      error: serverConfigError || 'Supabase authentication environment variables are missing in Vercel.'
     });
-    const { error } = await authClient.auth.resetPasswordForEmail(cleanEmail, {
+  }
+  try {
+    const { error } = await supabaseAuthClient.auth.resetPasswordForEmail(cleanEmail, {
       redirectTo: `${redirectOrigin}/?type=recovery`
     });
 

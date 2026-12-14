@@ -18,7 +18,8 @@ export const FeedScreen: React.FC = () => {
     setActiveSound,
     feedLoading,
     feedError,
-    refreshFeed
+    refreshFeed,
+    openCreatePicker
   } = useCreatorX();
 
   const touchStartX = useRef<number>(0);
@@ -168,7 +169,7 @@ export const FeedScreen: React.FC = () => {
               </p>
             </div>
             <button
-              onClick={() => setCurrentTab('create')}
+              onClick={() => openCreatePicker()}
               className="px-6 py-3 bg-white text-neutral-900 hover:bg-neutral-100 font-semibold text-xs rounded-xl shadow-lg transition-colors cursor-pointer"
             >
               Create First Video

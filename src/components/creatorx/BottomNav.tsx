@@ -10,7 +10,8 @@ export const CreatorXBottomNav: React.FC = () => {
     feedFilter,
     setCurrentTab,
     setViewingCreatorId,
-    setSelectedCompetitionId
+    setSelectedCompetitionId,
+    openCreatePicker
   } = useCreatorX();
 
   const isDarkNav = (currentTab === 'home' && feedFilter !== 'community') || currentTab === 'create';
@@ -28,7 +29,9 @@ export const CreatorXBottomNav: React.FC = () => {
   ];
 
   const handleTabClick = (tabId: BottomNavTabId) => {
-    if (tabId === 'profile') {
+    if (tabId === 'create') {
+      openCreatePicker();
+    } else if (tabId === 'profile') {
       setViewingCreatorId(null);
       setCurrentTab('profile');
     } else if (tabId === 'arena') {

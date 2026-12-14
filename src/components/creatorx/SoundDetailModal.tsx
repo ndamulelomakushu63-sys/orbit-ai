@@ -25,7 +25,8 @@ export const SoundDetailModal: React.FC<SoundDetailModalProps> = ({ sound, isOpe
     setCurrentTab, 
     savedSoundIds, 
     toggleSaveSound,
-    setSelectedSoundForCreate 
+    setSelectedSoundForCreate,
+    openCreatePicker
   } = useCreatorX();
 
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
@@ -87,8 +88,8 @@ export const SoundDetailModal: React.FC<SoundDetailModalProps> = ({ sound, isOpe
     if (audioRef.current) audioRef.current.pause();
     setIsPlayingPreview(false);
     setSelectedSoundForCreate(sound);
+    openCreatePicker();
     onClose();
-    setCurrentTab('create');
   };
 
   const handleShareSound = async () => {

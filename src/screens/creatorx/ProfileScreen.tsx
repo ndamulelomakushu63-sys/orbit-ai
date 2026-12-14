@@ -111,7 +111,8 @@ export const ProfileScreen: React.FC = () => {
     blockedUsers,
     unblockUser,
     setActiveReportTarget,
-    recordProfileVisit
+    recordProfileVisit,
+    openCreatePicker
   } = useCreatorX();
 
   const [activeTab, setActiveTab] = useState<'videos' | 'private' | 'saved' | 'liked' | 'drafts'>('videos');
@@ -641,7 +642,7 @@ export const ProfileScreen: React.FC = () => {
                   <p className="text-sm font-semibold text-black">No videos yet</p>
                   {isViewingSelf && (
                     <button
-                      onClick={() => setCurrentTab('create')}
+                      onClick={() => openCreatePicker()}
                       className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
                     >
                       Create video
