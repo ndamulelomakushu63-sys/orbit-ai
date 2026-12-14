@@ -585,34 +585,42 @@ export async function dbUpsertProfile(p: UserProfile): Promise<boolean> {
     const referredByVal = p.referred_by !== undefined ? p.referred_by : (p.referredBy !== undefined ? p.referredBy : null);
     const verifiedCount = p.verified_referrals !== undefined ? p.verified_referrals : (p.verifiedReferrals !== undefined ? p.verifiedReferrals : 0);
 
+    const safeName = (p.name || '').trim() || (p.email ? p.email.split('@')[0] : 'Creator');
+    const safeEmail = (p.email || '').trim().toLowerCase() || null;
+    const safePlan = p.plan || UserPlan.FREE;
+    const safeCreatedAt = p.createdAt || new Date().toISOString();
+    const safeUsername =
+      (p.username || '').trim().replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) ||
+      (safeEmail ? safeEmail.split('@')[0].replace(/[^a-z0-9_]/g, '_').toLowerCase().slice(0, 20) : 'creator');
+
     const { error } = await supabase
       .from('profiles')
       .upsert({
         id: p.uid,
-        name: p.name,
-        email: p.email,
-        username: p.username || (p.email ? p.email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase() : 'user'),
+        name: safeName,
+        email: safeEmail,
+        username: safeUsername,
         phone: p.phone || null,
-        avatar_url: p.avatar_url || p.avatarUrl || null,
-        bio: p.bio || null,
+        avatar_url: p.avatar_url || p.avatarUrl || '',
+        bio: p.bio || '',
         allow_contact_discovery: p.allow_contact_discovery !== false,
         is_discoverable: p.is_discoverable !== false,
         who_can_message: p.who_can_message || 'everyone',
         who_can_view_posts: p.who_can_view_posts || 'everyone',
         contact_syncing_enabled: p.contact_syncing_enabled === true,
-        plan: p.plan,
-        subscription_status: p.subscription_status,
-        chat_count_today: p.chat_count_today,
-        image_count_today: p.image_count_today,
-        file_upload_count_today: p.file_upload_count_today,
-        camera_upload_count_today: p.camera_upload_count_today,
-        last_reset_time: p.last_reset_time,
-        subscription_start_date: p.subscription_start_date,
-        subscription_end_date: p.subscription_end_date,
-        cancelled_at: p.cancelled_at,
-        refund_requested: p.refund_requested,
-        refund_request_date: p.refund_request_date,
-        agent_status: p.agentStatus ?? true,
+        plan: safePlan,
+        subscription_status: p.subscription_status || 'free',
+        chat_count_today: p.chat_count_today ?? 0,
+        image_count_today: p.image_count_today ?? 0,
+        file_upload_count_today: p.file_upload_count_today ?? 0,
+        camera_upload_count_today: p.camera_upload_count_today ?? 0,
+        last_reset_time: p.last_reset_time || safeCreatedAt,
+        subscription_start_date: p.subscription_start_date || null,
+        subscription_end_date: p.subscription_end_date || null,
+        cancelled_at: p.cancelled_at || null,
+        refund_requested: p.refund_requested ?? false,
+        refund_request_date: p.refund_request_date || null,
+        agent_status: p.agentStatus ?? false,
         balance: p.balance ?? 0,
         referral_code: agentId,
         agent_id: agentId,
@@ -621,7 +629,7 @@ export async function dbUpsertProfile(p: UserProfile): Promise<boolean> {
         verified_referrals: verifiedCount,
         verified_referrals_count: verifiedCount,
         active_agent_id: p.activeAgentId || 'assistant',
-        created_at: p.createdAt
+        created_at: safeCreatedAt
       }, { onConflict: 'id' });
     if (error) {
       const errCode = String((error as any).code || '').toUpperCase();
@@ -631,12 +639,12 @@ export async function dbUpsertProfile(p: UserProfile): Promise<boolean> {
           .from('profiles')
           .upsert({
             id: p.uid,
-            name: p.name,
-            email: p.email,
-            plan: p.plan,
+            name: safeName,
+            email: safeEmail,
+            plan: safePlan,
             balance: p.balance ?? 0,
             referral_code: agentId,
-            created_at: p.createdAt
+            created_at: safeCreatedAt
           }, { onConflict: 'id' });
         if (!fallbackErr) return true;
       }

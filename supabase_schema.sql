@@ -4,7 +4,7 @@
 -- avoids duplicate policy errors, and establishes all tables, indexes, and triggers.
 
 -- Ensure schema permissions are granted
-GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role, supabase_auth_admin;
 
 -- ==========================================
 -- 1. PROFILES TABLE & AUTH TRIGGER
@@ -12,9 +12,13 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 
 CREATE TABLE IF NOT EXISTS public.profiles (
     id UUID REFERENCES auth.users(id) ON DELETE CASCADE PRIMARY KEY,
-    name TEXT NOT NULL,
-    email TEXT UNIQUE NOT NULL,
-    plan TEXT NOT NULL DEFAULT 'Free',
+    name TEXT NOT NULL DEFAULT 'Creator',
+    email TEXT UNIQUE,
+    username TEXT,
+    phone TEXT,
+    avatar_url TEXT DEFAULT '',
+    bio TEXT DEFAULT '',
+    plan TEXT NOT NULL DEFAULT 'free',
     subscription_status TEXT DEFAULT 'free',
     chat_count_today INT DEFAULT 0,
     image_count_today INT DEFAULT 0,
@@ -29,15 +33,33 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     agent_status BOOLEAN DEFAULT FALSE,
     balance NUMERIC DEFAULT 0,
     referral_code TEXT UNIQUE,
+    agent_id TEXT,
+    referral_link TEXT,
     referred_by TEXT,
+    verified_referrals INT DEFAULT 0,
+    verified_referrals_count INT DEFAULT 0,
     active_agent_id TEXT DEFAULT 'assistant',
+    allow_contact_discovery BOOLEAN DEFAULT TRUE,
+    is_discoverable BOOLEAN DEFAULT TRUE,
+    who_can_message TEXT DEFAULT 'everyone',
+    who_can_view_posts TEXT DEFAULT 'everyone',
+    contact_syncing_enabled BOOLEAN DEFAULT FALSE,
+    followers_count INT DEFAULT 0,
+    following_count INT DEFAULT 0,
+    total_likes INT DEFAULT 0,
+    is_verified BOOLEAN DEFAULT FALSE,
+    badges JSONB DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Safely ensure ALL columns exist on an existing profiles table
-ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS name TEXT;
+-- Safely ensure ALL columns exist on an existing profiles table without dropping existing data
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS name TEXT DEFAULT 'Creator';
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS email TEXT;
-ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'Free';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS username TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT DEFAULT '';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT '';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS subscription_status TEXT DEFAULT 'free';
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS chat_count_today INT DEFAULT 0;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS image_count_today INT DEFAULT 0;
@@ -52,9 +74,34 @@ ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS refund_request_date TIMESTA
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS agent_status BOOLEAN DEFAULT FALSE;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS balance NUMERIC DEFAULT 0;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS referral_code TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS agent_id TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS referral_link TEXT;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS referred_by TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS verified_referrals INT DEFAULT 0;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS verified_referrals_count INT DEFAULT 0;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS active_agent_id TEXT DEFAULT 'assistant';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS allow_contact_discovery BOOLEAN DEFAULT TRUE;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_discoverable BOOLEAN DEFAULT TRUE;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS who_can_message TEXT DEFAULT 'everyone';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS who_can_view_posts TEXT DEFAULT 'everyone';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS contact_syncing_enabled BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS followers_count INT DEFAULT 0;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS following_count INT DEFAULT 0;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS total_likes INT DEFAULT 0;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS badges JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+
+-- Ensure optional profile fields never block auth registration when initially empty
+ALTER TABLE public.profiles ALTER COLUMN name SET DEFAULT 'Creator';
+ALTER TABLE public.profiles ALTER COLUMN plan SET DEFAULT 'free';
+ALTER TABLE public.profiles ALTER COLUMN subscription_status SET DEFAULT 'free';
+ALTER TABLE public.profiles ALTER COLUMN balance SET DEFAULT 0;
+ALTER TABLE public.profiles ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE public.profiles ALTER COLUMN username DROP NOT NULL;
+ALTER TABLE public.profiles ALTER COLUMN bio DROP NOT NULL;
+ALTER TABLE public.profiles ALTER COLUMN avatar_url DROP NOT NULL;
+ALTER TABLE public.profiles ALTER COLUMN phone DROP NOT NULL;
 
 -- Safely ensure unique constraints exist on existing profiles table if they don't already
 DO $$
@@ -84,8 +131,10 @@ BEGIN
     END IF;
 END $$;
 
--- Enable RLS on Profiles
+-- Enable RLS on Profiles & ensure trigger/service roles have required privileges
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+GRANT ALL ON TABLE public.profiles TO postgres, service_role, supabase_auth_admin;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.profiles TO authenticated;
 
 -- Profiles Policies (Drop first to avoid duplicate policy errors)
 DROP POLICY IF EXISTS "Public profiles are viewable by everyone." ON public.profiles;
@@ -105,31 +154,116 @@ CREATE POLICY "Users can update their own profile."
     USING (auth.uid() = id OR (auth.jwt() ->> 'role') IN ('admin', 'service_role'))
     WITH CHECK (auth.uid() = id OR (auth.jwt() ->> 'role') IN ('admin', 'service_role'));
 
-ALTER POLICY "Users can view their own profile only" ON public.profiles 
-    USING (auth.uid() = id OR (auth.jwt() ->> 'role') IN ('admin', 'service_role'));
-
-ALTER POLICY "Users can update their own profile." ON public.profiles 
-    USING (auth.uid() = id OR (auth.jwt() ->> 'role') IN ('admin', 'service_role'));
-
 -- Trigger function to automatically create a profile for new auth users
 CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, pg_temp
+AS $$
+DECLARE
+    v_email TEXT;
+    v_name TEXT;
+    v_base_username TEXT;
+    v_username TEXT;
+    v_avatar_url TEXT;
+    v_ref_code TEXT;
 BEGIN
-    INSERT INTO public.profiles (id, name, email, referral_code, plan, subscription_status)
-    VALUES (
-        new.id,
-        COALESCE(new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)),
-        new.email,
-        'ORBIT-' || UPPER(SUBSTRING(MD5(RANDOM()::TEXT) FROM 1 FOR 6)),
-        'Free',
-        'free'
+    v_email := NULLIF(LOWER(TRIM(COALESCE(NEW.email, ''))), '');
+
+    v_name := COALESCE(
+        NULLIF(TRIM(NEW.raw_user_meta_data->>'name'), ''),
+        NULLIF(TRIM(NEW.raw_user_meta_data->>'full_name'), ''),
+        NULLIF(split_part(COALESCE(v_email, ''), '@', 1), ''),
+        'Creator'
+    );
+
+    v_base_username := LOWER(REGEXP_REPLACE(
+        COALESCE(
+            NULLIF(TRIM(NEW.raw_user_meta_data->>'username'), ''),
+            NULLIF(split_part(COALESCE(v_email, ''), '@', 1), ''),
+            'creator'
+        ),
+        '[^a-z0-9_]',
+        '',
+        'g'
+    ));
+    IF v_base_username IS NULL OR LENGTH(v_base_username) < 3 THEN
+        v_base_username := 'creator';
+    END IF;
+    v_base_username := LEFT(v_base_username, 20);
+
+    v_username := v_base_username;
+    IF EXISTS (
+        SELECT 1 FROM public.profiles p
+        WHERE LOWER(COALESCE(p.username, '')) = v_username
+          AND p.id <> NEW.id
+    ) THEN
+        v_username := LEFT(v_base_username, 15) || '_' || LOWER(SUBSTR(REPLACE(NEW.id::text, '-', ''), 1, 4));
+    END IF;
+
+    v_avatar_url := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'avatar_url'), ''), '');
+
+    v_ref_code := 'CX-' || UPPER(SUBSTR(REPLACE(NEW.id::text, '-', ''), 1, 8));
+    IF EXISTS (
+        SELECT 1 FROM public.profiles p
+        WHERE (p.referral_code = v_ref_code OR p.agent_id = v_ref_code)
+          AND p.id <> NEW.id
+    ) THEN
+        v_ref_code := 'CX-' || UPPER(SUBSTR(REPLACE(NEW.id::text, '-', ''), 1, 12));
+    END IF;
+
+    IF v_email IS NOT NULL THEN
+        UPDATE public.profiles p
+        SET email = NULL
+        WHERE LOWER(p.email) = v_email
+          AND p.id <> NEW.id
+          AND NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = p.id);
+    END IF;
+
+    INSERT INTO public.profiles (
+        id,
+        name,
+        email,
+        username,
+        avatar_url,
+        bio,
+        plan,
+        subscription_status,
+        balance,
+        referral_code,
+        agent_id,
+        agent_status,
+        created_at
     )
-    ON CONFLICT (id) DO NOTHING;
+    VALUES (
+        NEW.id,
+        v_name,
+        v_email,
+        v_username,
+        v_avatar_url,
+        '',
+        'free',
+        'free',
+        0,
+        v_ref_code,
+        v_ref_code,
+        FALSE,
+        COALESCE(NEW.created_at, NOW())
+    )
+    ON CONFLICT (id) DO UPDATE SET
+        name = COALESCE(NULLIF(TRIM(public.profiles.name), ''), EXCLUDED.name),
+        email = COALESCE(public.profiles.email, EXCLUDED.email),
+        username = COALESCE(NULLIF(TRIM(public.profiles.username), ''), EXCLUDED.username),
+        avatar_url = COALESCE(public.profiles.avatar_url, EXCLUDED.avatar_url),
+        referral_code = COALESCE(NULLIF(TRIM(public.profiles.referral_code), ''), EXCLUDED.referral_code),
+        agent_id = COALESCE(NULLIF(TRIM(public.profiles.agent_id), ''), EXCLUDED.agent_id);
+
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
--- Recreate trigger
+-- Recreate trigger cleanly without duplicates
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
     AFTER INSERT ON auth.users

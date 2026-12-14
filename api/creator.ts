@@ -406,8 +406,7 @@ function classifySupabaseAuthFailure(
       return {
         httpStatus: 500,
         code: 'SUPABASE_DB_ERROR',
-        error:
-          'Supabase could not save the new user profile record (database trigger or constraint error). Check the public.profiles schema and trigger in Supabase.'
+        error: `Supabase could not save the new user profile record (${msg || 'database trigger or constraint error'}). Run creatorx_schema_migration.sql in your Supabase SQL Editor to update public.profiles and handle_new_user().`
       };
     }
     return {
@@ -822,16 +821,17 @@ async function handleAuthSignup(req: any, res: any) {
       });
     }
 
+    const refSuffix = data.user.id.replace(/-/g, '').substring(0, 8).toUpperCase();
     const newUser = {
       uid: data.user.id,
       name: cleanName,
       email: cleanEmail,
       username: baseHandle,
       avatarUrl: '',
-      bio: 'New Creator on Creator X',
+      bio: '',
       plan: 'free',
       balance: 0,
-      referralCode: `CX-${data.user.id.substring(0, 6).toUpperCase()}`,
+      referralCode: `CX-${refSuffix}`,
       agentStatus: false,
       createdAt: data.user.created_at || new Date().toISOString()
     };
@@ -843,7 +843,8 @@ async function handleAuthSignup(req: any, res: any) {
         name: newUser.name,
         email: newUser.email,
         username: newUser.username,
-        bio: newUser.bio,
+        avatar_url: '',
+        bio: '',
         plan: newUser.plan,
         balance: 0,
         referral_code: newUser.referralCode,
