@@ -1234,13 +1234,14 @@ async function handleContact(req: any, res: any) {
   }
 
   const referenceId = `CX-${Date.now().toString().slice(-6)}`;
+  const auth = await resolveAuthenticatedUser(req);
   let savedToSupabase = false;
 
   if (supabase) {
     try {
       const { error } = await supabase.from('support_tickets').insert({
         id: referenceId,
-        user_id: null,
+        user_id: auth?.uid || null,
         subject: `[${cleanTopic}] ${cleanName} (${cleanEmail})`,
         message: cleanMessage,
         status: 'Open',
@@ -1248,14 +1249,22 @@ async function handleContact(req: any, res: any) {
       });
       if (!error) savedToSupabase = true;
     } catch {
-      // Non-fatal if RLS prevents anonymous ticket insertion
+      savedToSupabase = false;
     }
+  }
+
+  if (!savedToSupabase) {
+    return res.status(503).json({
+      success: false,
+      persisted: false,
+      error: 'Unable to record your inquiry right now. Please email ndamulelomakushu63@gmail.com directly.'
+    });
   }
 
   return res.json({
     success: true,
     referenceId,
-    persisted: savedToSupabase,
+    persisted: true,
     message: 'Your inquiry has been logged for review.'
   });
 }

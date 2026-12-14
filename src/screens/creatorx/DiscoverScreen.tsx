@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
 import { CreatorVideo, CreatorProfileData, VideoCategory } from '../../types';
+import { CreatorXPublicFooter } from './PublicPagesScreen';
 
 export const DiscoverScreen: React.FC = () => {
   const { 
@@ -100,22 +101,22 @@ export const DiscoverScreen: React.FC = () => {
           <span className="text-[15px] sm:text-base font-bold tracking-[0.08em] text-white uppercase">
             CREATOR <span className="text-red-600">X</span>
           </span>
-          <span className="text-xs font-medium text-neutral-900">Discover</span>
+          <h1 className="text-xs font-medium text-neutral-300">Discover</h1>
         </div>
 
         <div className="relative flex items-center">
-          <Search className="w-4 h-4 text-neutral-900 absolute left-3.5 stroke-[1.75]" />
+          <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 stroke-[1.75]" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search creators, hashtags, videos, arena..."
-            className="w-full min-w-0 bg-neutral-900 text-xs text-white placeholder-neutral-500 rounded-xl pl-9 pr-10 py-2.5 border border-neutral-800 focus:outline-none focus:border-blue-600 transition-colors"
+            className="w-full min-w-0 bg-neutral-900 text-xs text-white placeholder-neutral-400 rounded-xl pl-9 pr-10 py-2.5 border border-neutral-800 focus:outline-none focus:border-blue-600 transition-colors"
           />
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
-              className="absolute right-1.5 w-8 h-8 flex items-center justify-center rounded-full text-neutral-900 hover:text-white cursor-pointer"
+              className="absolute right-1.5 w-8 h-8 flex items-center justify-center rounded-full text-neutral-400 hover:text-white cursor-pointer"
               aria-label="Clear search"
             >
               <X className="w-4 h-4 stroke-[1.75]" />
@@ -135,7 +136,7 @@ export const DiscoverScreen: React.FC = () => {
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs whitespace-nowrap cursor-pointer transition-all ${
                   isActive
                     ? 'bg-white text-black font-semibold shadow-md'
-                    : 'bg-neutral-900/80 text-neutral-900 hover:text-white font-medium'
+                    : 'bg-neutral-900/80 text-neutral-300 hover:text-white font-medium'
                 }`}
               >
                 {Icon && <Icon className="w-3.5 h-3.5" />}
@@ -150,7 +151,7 @@ export const DiscoverScreen: React.FC = () => {
         {/* Creator Search Results (if searching) */}
         {searchedCreators.length > 0 && (
           <div className="space-y-3">
-            <h3 className="text-xs font-medium text-neutral-900">
+            <h3 className="text-xs font-medium text-neutral-300">
               Creators ({searchedCreators.length})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -177,7 +178,7 @@ export const DiscoverScreen: React.FC = () => {
                         <p className="text-[13px] font-semibold text-white truncate">
                           {creator.displayName}
                         </p>
-                        <p className="text-[11px] text-neutral-900 truncate">
+                        <p className="text-[11px] text-neutral-400 truncate">
                           @{creator.username}
                         </p>
                       </div>
@@ -211,7 +212,7 @@ export const DiscoverScreen: React.FC = () => {
               </div>
               <button
                 onClick={() => setCurrentTab('arena')}
-                className="text-xs font-medium text-neutral-900 hover:text-white transition-colors cursor-pointer"
+                className="text-xs font-medium text-neutral-300 hover:text-white transition-colors cursor-pointer"
               >
                 View Arena →
               </button>
@@ -244,7 +245,7 @@ export const DiscoverScreen: React.FC = () => {
                     <p className="text-xs text-neutral-300 line-clamp-1">
                       {comp.subtitle}
                     </p>
-                    <div className="flex items-center gap-2 text-[11px] text-neutral-900 pt-1 tabular-nums">
+                    <div className="flex items-center gap-2 text-[11px] text-neutral-300 pt-1 tabular-nums">
                       <span>{comp.entriesCount} Entries</span>
                       <span>·</span>
                       <span className="text-blue-400 font-semibold">{comp.prizePool}</span>
@@ -259,7 +260,7 @@ export const DiscoverScreen: React.FC = () => {
         {/* Popular Creators Horizontal Carousel (when not searching) */}
         {!searchQuery && selectedCategory === 'all' && (
           <div className="space-y-3">
-            <h3 className="text-xs font-medium text-neutral-900">
+            <h3 className="text-xs font-medium text-neutral-300">
               Popular Creators
             </h3>
             <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
@@ -287,7 +288,7 @@ export const DiscoverScreen: React.FC = () => {
                       <p className="text-xs font-semibold text-white truncate">
                         {c.displayName}
                       </p>
-                      <p className="text-[11px] text-neutral-900 truncate">
+                      <p className="text-[11px] text-neutral-400 truncate">
                         @{c.username}
                       </p>
                     </div>
@@ -311,11 +312,11 @@ export const DiscoverScreen: React.FC = () => {
         {/* Video Grid Section */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-medium text-neutral-900">
+            <h3 className="text-xs font-medium text-neutral-300">
               {selectedCategory === 'trending' ? 'Trending Videos' : selectedCategory === 'arena' ? 'Arena Competition Submissions' : 'Explore Videos'} ({filteredVideos.length})
             </h3>
             {selectedCategory === 'trending' && (
-              <span className="text-[11px] text-neutral-900">
+              <span className="text-[11px] text-neutral-400">
                 Sorted by engagement
               </span>
             )}
@@ -323,9 +324,9 @@ export const DiscoverScreen: React.FC = () => {
 
           {filteredVideos.length === 0 ? (
             <div className="py-16 text-center space-y-2">
-              <Search className="w-8 h-8 text-neutral-900 mx-auto" />
+              <Search className="w-8 h-8 text-neutral-400 mx-auto" />
               <p className="text-sm font-semibold text-neutral-300">No videos found</p>
-              <p className="text-xs text-neutral-900 max-w-xs mx-auto">
+              <p className="text-xs text-neutral-400 max-w-xs mx-auto">
                 No videos match your search or filter. Try a different category or search term.
               </p>
             </div>
@@ -352,7 +353,7 @@ export const DiscoverScreen: React.FC = () => {
                       </span>
                     )}
                     {vid.isSample && (
-                      <span className="text-[11px] bg-black/60 backdrop-blur-sm text-neutral-900 px-1.5 py-0.5 rounded">
+                      <span className="text-[11px] bg-black/75 backdrop-blur-sm text-neutral-200 px-1.5 py-0.5 rounded">
                         Sample
                       </span>
                     )}
@@ -370,7 +371,7 @@ export const DiscoverScreen: React.FC = () => {
                     <p className="text-xs font-medium text-white line-clamp-2 leading-tight drop-shadow">
                       {vid.caption}
                     </p>
-                    <div className="flex items-center justify-between text-[11px] text-neutral-900">
+                    <div className="flex items-center justify-between text-[11px] text-neutral-300">
                       <span className="truncate">@{vid.creatorUsername}</span>
                       <span className="tabular-nums">
                         {vid.viewsCount} views
@@ -381,6 +382,12 @@ export const DiscoverScreen: React.FC = () => {
               ))}
             </div>
           )}
+        </div>
+      </div>
+
+      <div className="max-w-3xl mx-auto px-4 mt-4">
+        <div className="rounded-2xl overflow-hidden border border-neutral-800">
+          <CreatorXPublicFooter compact />
         </div>
       </div>
     </div>

@@ -7,13 +7,17 @@ interface SignedOutWelcomeViewProps {
   onLogin: (prefillEmail?: string) => void;
   onSignup: () => void;
   onRemoveRecentAccount?: (email: string) => void;
+  title?: string;
+  subtitle?: string;
 }
 
 export const SignedOutWelcomeView: React.FC<SignedOutWelcomeViewProps> = ({
   recentAccounts,
   onLogin,
   onSignup,
-  onRemoveRecentAccount
+  onRemoveRecentAccount,
+  title = 'Create, compete, and get discovered.',
+  subtitle = 'Sign in to publish videos, enter live Arena competitions, and manage your creator profile.'
 }) => {
   const { setCurrentTab } = useCreatorX();
   const primarySavedAccount = recentAccounts[0] || null;
@@ -34,10 +38,10 @@ export const SignedOutWelcomeView: React.FC<SignedOutWelcomeViewProps> = ({
           </div>
 
           <h1 className="mt-3 text-[19px] sm:text-[21px] font-semibold tracking-tight text-black leading-snug [text-wrap:balance]">
-            Create, compete, and get discovered.
+            {title}
           </h1>
           <p className="mt-1.5 text-[12.5px] text-black max-w-[280px] leading-relaxed">
-            Sign in to publish videos, enter live Arena competitions, and manage your creator profile.
+            {subtitle}
           </p>
 
           {/* Minimal unboxed feature row with hairline icons */}

@@ -644,6 +644,12 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const openCreatePicker = (options?: { append?: boolean }) => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      setCreatePickerError(null);
+      setCreateInitialStage('gallery');
+      setCurrentTabInternal('create');
+      return;
+    }
     nativeCreateAppendRef.current = Boolean(options?.append);
     setCreatePickerError(null);
     const input = nativeCreateInputRef.current;
@@ -2097,9 +2103,12 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Save video as Draft
   const saveVideoAsDraft = async (draftData: Omit<VideoDraft, 'id' | 'savedAt' | 'creatorId'>): Promise<{ success: boolean; draftId: string }> => {
-    const draftId = `draft_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const isSignedIn = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
-    const creatorId = currentUser?.uid || getOrCreateGuestVoterId();
+    if (!isSignedIn || !currentUser) {
+      return { success: false, draftId: '' };
+    }
+    const draftId = `draft_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const creatorId = currentUser.uid;
 
     const defaultExt = draftData.mediaType === 'image' ? 'jpg' : 'webm';
     const persistedVideoUrl = isSignedIn

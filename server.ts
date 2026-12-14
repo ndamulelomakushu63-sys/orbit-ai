@@ -325,7 +325,9 @@ function getPublicSiteOrigin(req: express.Request): string {
 app.get("/robots.txt", (req, res) => {
   const origin = getPublicSiteOrigin(req);
   res.type("text/plain");
-  res.send(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin/\nDisallow: /inbox\nDisallow: /create\n\nSitemap: ${origin}/sitemap.xml\n`);
+  res.send(
+    `User-agent: Mediapartners-Google\nAllow: /\nDisallow: /api/\nDisallow: /admin/\nDisallow: /inbox\nDisallow: /create\nDisallow: /profile\n\nUser-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin/\nDisallow: /inbox\nDisallow: /create\nDisallow: /profile\n\nSitemap: ${origin}/sitemap.xml\n`
+  );
 });
 
 // Sitemap.xml endpoint
@@ -352,7 +354,7 @@ app.get("/sitemap.xml", (req, res) => {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${routes
     .map(
       (r) =>
-        `  <url>\n    <loc>${origin}${r.path}</loc>\n    <lastmod>2026-12-11</lastmod>\n    <changefreq>${r.freq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`
+        `  <url>\n    <loc>${origin}${r.path}</loc>\n    <lastmod>2026-12-14</lastmod>\n    <changefreq>${r.freq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`
     )
     .join("\n")}\n</urlset>\n`;
   res.type("application/xml");

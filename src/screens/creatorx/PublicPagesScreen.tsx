@@ -217,7 +217,8 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
     privacySettings,
     updatePrivacySettings,
     selectedGuideSlug,
-    setSelectedGuideSlug
+    setSelectedGuideSlug,
+    authSessionToken
   } = useCreatorX();
 
   // Contact form state
@@ -299,7 +300,10 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
     try {
       const res = await fetch('/api/contact', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+        },
         body: JSON.stringify({
           name: contactName.trim(),
           email: contactEmail.trim(),

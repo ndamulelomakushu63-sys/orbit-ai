@@ -623,7 +623,7 @@ export const VideoItem: React.FC<VideoItemProps> = ({
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <Disc3 className="w-3.5 h-3.5 text-neutral-900" />
+                <Disc3 className="w-3.5 h-3.5 text-neutral-300" />
               )}
               {/* Spindle hole */}
               <div className="absolute inset-0 m-auto w-1 h-1 rounded-full bg-black border border-white/30" />

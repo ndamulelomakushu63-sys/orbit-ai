@@ -11,6 +11,7 @@ import {
   Flag
 } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
+import { SignedOutWelcomeView } from '../../components/creatorx/SignedOutWelcomeView';
 
 export const InboxScreen: React.FC = () => {
   const { 
@@ -27,9 +28,13 @@ export const InboxScreen: React.FC = () => {
     setActiveDirectChatId,
     privacySettings,
     openAuthModal,
+    recentAccounts,
+    removeRecentAccount,
     blockedUsers,
     setActiveReportTarget
   } = useCreatorX();
+
+  const isAuthenticated = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
 
   useEffect(() => {
     if (activeDirectChatId) {
@@ -215,6 +220,38 @@ export const InboxScreen: React.FC = () => {
   const handleDeclineRequest = (id: string) => {
     setMessageRequests(prev => prev.filter(r => r.id !== id));
   };
+
+  if (!isAuthenticated) {
+    return (
+      <div className="h-full w-full bg-white text-neutral-900 overflow-y-auto overflow-x-hidden pb-24 flex flex-col">
+        <header className="sticky top-0 z-30 w-full bg-white border-b border-neutral-100 max-w-xl mx-auto px-4 py-3 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setCurrentTab('home')}
+            className="min-h-[44px] flex items-center gap-1.5 text-xs font-semibold text-neutral-900 hover:text-blue-600 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4 stroke-[1.75]" />
+            <span>Back</span>
+          </button>
+          <span className="text-sm font-semibold text-neutral-900">Inbox</span>
+          <div className="w-12" />
+        </header>
+
+        <div className="max-w-lg mx-auto w-full flex-1 flex flex-col">
+          <SignedOutWelcomeView
+            recentAccounts={recentAccounts}
+            onLogin={(prefillEmail) =>
+              openAuthModal('login', prefillEmail !== undefined ? { email: prefillEmail } : undefined)
+            }
+            onSignup={() => openAuthModal('signup')}
+            onRemoveRecentAccount={removeRecentAccount}
+            title="Private messages require an account"
+            subtitle="Sign in or create a Creator X account to view direct messages, creator activity, and message requests."
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="h-full w-full bg-white text-neutral-900 overflow-y-auto overflow-x-hidden pb-24 select-none">

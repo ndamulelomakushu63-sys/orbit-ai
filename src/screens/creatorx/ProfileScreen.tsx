@@ -168,9 +168,10 @@ export const ProfileScreen: React.FC = () => {
   const swipeStartY = useRef<number>(0);
 
   // Determine if viewing own profile or another creator's
+  const isAuthenticated = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
   const isViewingSelf = !viewingCreatorId || (currentUser !== null && (viewingCreatorId === currentUser.uid || viewingCreatorId === currentUser.username));
   const targetCreator = !isViewingSelf ? getCreatorById(viewingCreatorId!) : null;
-  const selfProfileData = isViewingSelf && currentUser ? getCreatorById(currentUser.uid) : null;
+  const selfProfileData = isViewingSelf && isAuthenticated && currentUser ? getCreatorById(currentUser.uid) : null;
 
   useEffect(() => {
     if (!isViewingSelf && targetCreator?.id) {
@@ -311,7 +312,7 @@ export const ProfileScreen: React.FC = () => {
             )}
           </div>
 
-          {isViewingSelf && (
+          {isViewingSelf && isAuthenticated && (
             <button
               onClick={() => setIsMenuDrawerOpen(true)}
               className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-1.5 flex items-center justify-center rounded-full text-black hover:bg-neutral-100 transition-colors cursor-pointer shrink-0"
@@ -334,7 +335,7 @@ export const ProfileScreen: React.FC = () => {
         {/* ============================================================== */}
         {/* UNAUTHENTICATED PROFILE GATE (Visitor View)                    */}
         {/* ============================================================== */}
-        {isViewingSelf && !currentUser ? (
+        {isViewingSelf && !isAuthenticated ? (
           <SignedOutWelcomeView
             recentAccounts={recentAccounts}
             onLogin={(prefillEmail) =>
@@ -343,6 +344,23 @@ export const ProfileScreen: React.FC = () => {
             onSignup={() => openAuthModal('signup')}
             onRemoveRecentAccount={removeRecentAccount}
           />
+        ) : !isViewingSelf && !targetCreator ? (
+          <div className="flex-1 flex flex-col items-center justify-center px-6 py-16 text-center space-y-4">
+            <h1 className="text-lg font-semibold text-black">Creator profile not found</h1>
+            <p className="text-xs text-neutral-700 max-w-xs leading-relaxed">
+              This creator profile may have been updated or is no longer available publicly.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setViewingCreatorId(null);
+                setCurrentTab('community');
+              }}
+              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Back to Community
+            </button>
+          </div>
         ) : (
           <>
             {/* ============================================================== */}

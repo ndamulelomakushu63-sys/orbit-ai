@@ -1,8 +1,17 @@
+User-agent: Mediapartners-Google
+Allow: /
+Disallow: /api/
+Disallow: /admin/
+Disallow: /inbox
+Disallow: /create
+Disallow: /profile
+
 User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /admin/
 Disallow: /inbox
 Disallow: /create
+Disallow: /profile
 
 Sitemap: https://creatorx.app/sitemap.xml

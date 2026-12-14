@@ -49,6 +49,7 @@ import {
 import { MediaEditor, MediaExportResult } from '../../components/creatorx/studio/MediaEditor';
 import { MusicLibraryDrawer } from '../../components/creatorx/studio/MusicLibraryDrawer';
 import { CreatorXLoader } from '../../components/creatorx/CreatorXLoader';
+import { SignedOutWelcomeView } from '../../components/creatorx/SignedOutWelcomeView';
 
 type CreateStage = 'gallery' | 'camera' | 'live' | 'selected_media' | 'edit' | 'publish';
 type CameraCaptureMode = '15s' | '60s' | 'photo';
@@ -73,6 +74,8 @@ export const CreateVideoScreen: React.FC = () => {
     getSoundById,
     currentUser,
     openAuthModal,
+    recentAccounts,
+    removeRecentAccount,
     privacySettings,
     updatePrivacySettings,
     pendingCreateMedia,
@@ -82,6 +85,8 @@ export const CreateVideoScreen: React.FC = () => {
     openCreatePicker,
     clearPendingCreateMedia
   } = useCreatorX();
+
+  const isAuthenticated = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
 
   const initialHasPending = !editingDraft && createInitialStage !== 'live' && pendingCreateMedia.length > 0;
   const initialAllImages = initialHasPending && pendingCreateMedia.every((i) => i.type === 'image');
@@ -388,7 +393,7 @@ export const CreateVideoScreen: React.FC = () => {
     let permStatusObj: PermissionStatus | undefined;
 
     const init = async () => {
-      if (stage !== 'camera' && stage !== 'live') {
+      if (!isAuthenticated || (stage !== 'camera' && stage !== 'live')) {
         stopCameraStream();
         return;
       }
@@ -1005,6 +1010,38 @@ export const CreateVideoScreen: React.FC = () => {
     (finalPublishMediaType === 'image' ? finalPublishMediaUrl || undefined : undefined);
 
   const visiblePickerError = errorMessage || createPickerError;
+
+  if (!isAuthenticated) {
+    return (
+      <div className="fixed inset-0 z-50 bg-white text-black flex flex-col overflow-y-auto">
+        <header className="px-4 pt-safe pt-2.5 pb-2 border-b border-neutral-100 flex items-center justify-between shrink-0 max-w-lg w-full mx-auto">
+          <button
+            type="button"
+            onClick={handleCloseCreate}
+            className="min-w-[44px] min-h-[44px] -ml-2 flex items-center justify-center text-black hover:opacity-75 cursor-pointer"
+            aria-label="Close Create"
+          >
+            <X className="w-6 h-6 stroke-[1.75]" />
+          </button>
+          <span className="text-sm font-semibold text-black tracking-tight">Creator Studio</span>
+          <div className="w-10" />
+        </header>
+
+        <div className="max-w-lg w-full mx-auto flex-1 flex flex-col">
+          <SignedOutWelcomeView
+            recentAccounts={recentAccounts}
+            onLogin={(prefillEmail) =>
+              openAuthModal('login', prefillEmail !== undefined ? { email: prefillEmail } : undefined)
+            }
+            onSignup={() => openAuthModal('signup')}
+            onRemoveRecentAccount={removeRecentAccount}
+            title="Creator Studio requires an account"
+            subtitle="Sign in or create a Creator X account to record or upload videos, mix audio, save drafts, or host a LIVE broadcast."
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 bg-black text-white flex flex-col justify-between overflow-hidden select-none font-sans">
