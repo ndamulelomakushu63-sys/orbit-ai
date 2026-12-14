@@ -300,7 +300,12 @@ interface CreatorXContextType {
   authModalMode: 'login' | 'signup' | 'forgot' | 'reset';
   setAuthModalMode: (mode: 'login' | 'signup' | 'forgot' | 'reset') => void;
   authModalPrefillEmail: string | null;
-  openAuthModal: (mode?: 'login' | 'signup' | 'forgot' | 'reset', options?: { email?: string }) => void;
+  authModalNotice: { type: 'error' | 'success'; message: string } | null;
+  setAuthModalNotice: (notice: { type: 'error' | 'success'; message: string } | null) => void;
+  openAuthModal: (
+    mode?: 'login' | 'signup' | 'forgot' | 'reset',
+    options?: { email?: string; error?: string; success?: string }
+  ) => void;
   logout: () => void;
 }
 
@@ -380,6 +385,9 @@ function resolveRouteFromPath(pathname: string): {
       return { tab: 'cookies', competitionId: null, guideSlug: null };
     case '/guides':
       return { tab: 'guides', competitionId: null, guideSlug: null };
+    case '/auth/callback':
+    case '/auth/confirm':
+      return { tab: 'profile', competitionId: null, guideSlug: null };
     default: {
       if (normalized.startsWith('/guides/')) {
         const slug = decodeURIComponent(normalized.slice('/guides/'.length));
@@ -396,6 +404,44 @@ function resolveRouteFromPath(pathname: string): {
       return { tab: 'not_found', competitionId: null, guideSlug: null };
     }
   }
+}
+
+function getAuthCallbackStateFromWindow() {
+  if (typeof window === 'undefined') {
+    return { isCallbackPath: false, hasParams: false, type: '', code: '', tokenHash: '', errorMsg: '' };
+  }
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+  const isCallbackPath = pathname === '/auth/callback' || pathname === '/auth/confirm';
+  const searchParams = new URLSearchParams(window.location.search || '');
+  const rawHash = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
+  const hashParams = new URLSearchParams(rawHash.includes('=') ? rawHash : '');
+
+  const type = (searchParams.get('type') || hashParams.get('type') || '').toLowerCase();
+  const code = searchParams.get('code') || '';
+  const tokenHash = searchParams.get('token_hash') || searchParams.get('token') || '';
+  const accessToken = hashParams.get('access_token') || '';
+  const errorCode = searchParams.get('error_code') || hashParams.get('error_code') || '';
+  const rawErrorDesc =
+    searchParams.get('error_description') ||
+    hashParams.get('error_description') ||
+    searchParams.get('error') ||
+    hashParams.get('error') ||
+    '';
+  const errorMsg = rawErrorDesc ? rawErrorDesc.replace(/\+/g, ' ').trim() : errorCode;
+
+  const hasParams = Boolean(
+    isCallbackPath ||
+      code ||
+      tokenHash ||
+      accessToken ||
+      errorMsg ||
+      type === 'recovery' ||
+      type === 'signup' ||
+      type === 'email' ||
+      type === 'magiclink'
+  );
+
+  return { isCallbackPath, hasParams, type, code, tokenHash, errorMsg };
 }
 
 function getPathForState(tab: CreatorXTab, competitionId: string | null, guideSlug: string | null): string {
@@ -1105,23 +1151,37 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'signup' | 'forgot' | 'reset'>('login');
   const [authModalPrefillEmail, setAuthModalPrefillEmail] = useState<string | null>(null);
+  const [authModalNotice, setAuthModalNotice] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
   const [isAppInitializing, setIsAppInitializing] = useState<boolean>(true);
   const [feedLoading, setFeedLoading] = useState<boolean>(false);
   const [feedError, setFeedError] = useState<string | null>(null);
+  const authCallbackSettledRef = useRef<boolean>(!getAuthCallbackStateFromWindow().hasParams);
 
   const finishAppInitializing = () => setIsAppInitializing(false);
 
-  const openAuthModal = (mode: 'login' | 'signup' | 'forgot' | 'reset' = 'login', options?: { email?: string }) => {
+  const openAuthModal = (
+    mode: 'login' | 'signup' | 'forgot' | 'reset' = 'login',
+    options?: { email?: string; error?: string; success?: string }
+  ) => {
     setAuthModalMode(mode);
     setAuthModalPrefillEmail(options?.email !== undefined ? options.email : null);
+    if (options?.error) {
+      setAuthModalNotice({ type: 'error', message: options.error });
+    } else if (options?.success) {
+      setAuthModalNotice({ type: 'success', message: options.success });
+    } else {
+      setAuthModalNotice(null);
+    }
     setAuthModalOpen(true);
   };
 
-  // Sync Supabase user session & profiles row on startup and auth changes
+  // Sync Supabase user session, process auth confirmation/recovery callbacks, and load profiles row
   useEffect(() => {
+    let active = true;
+
     const syncSupabaseUser = async (u: any) => {
       if (!u) return;
-      const dbProfile = await dbFetchProfileById(u.id);
+      const dbProfile = await dbFetchProfileById(u.id).catch(() => null);
       const updated: UserProfile = {
         uid: u.id,
         name: dbProfile?.name || u.user_metadata?.name || u.email?.split('@')[0] || "Creator",
@@ -1141,7 +1201,11 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         who_can_view_posts: dbProfile?.who_can_view_posts,
         contact_syncing_enabled: dbProfile?.contact_syncing_enabled
       };
+      if (!active) return;
       setCurrentUser(updated);
+      if (!dbProfile && isSupabaseConfigured) {
+        dbUpsertProfile(updated).catch(() => false);
+      }
 
       const localSearches = safeGetStorage<string[]>(getRecentSearchesStorageKey(u.id), []);
       const remoteSearches = Array.isArray(u.user_metadata?.recent_searches)
@@ -1172,58 +1236,144 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     };
 
-    try {
-      const isRecoveryUrl =
-        typeof window !== 'undefined' &&
-        (window.location.search.includes('type=recovery') || window.location.hash.includes('type=recovery'));
+    const cleanCallbackUrl = (targetTab: CreatorXTab = 'profile') => {
+      if (typeof window === 'undefined') return;
+      try {
+        const cleanPath = getPathForState(targetTab, null, null);
+        window.history.replaceState({ tab: targetTab, competitionId: null, guideSlug: null }, '', cleanPath);
+      } catch {}
+    };
 
-      if (isRecoveryUrl) {
-        setAuthModalMode('reset');
-        setAuthModalOpen(true);
-      }
-
-      if (!isSupabaseConfigured) {
-        return;
-      }
-
-      supabase.auth.getSession().then(({ data }) => {
-        if (data?.session?.access_token) {
-          setAuthSessionToken(prev => prev || data.session!.access_token);
+    const processInitialAuthAndCallback = async () => {
+      const cb = getAuthCallbackStateFromWindow();
+      try {
+        if (cb.errorMsg) {
+          const isExpired = cb.errorMsg.toLowerCase().includes('expired') || cb.errorMsg.toLowerCase().includes('invalid');
+          const friendlyError = isExpired
+            ? 'This email verification or reset link has expired or was already used. Please sign in or request a new link.'
+            : cb.errorMsg;
+          setCurrentTabInternal('profile');
+          cleanCallbackUrl('profile');
+          openAuthModal(cb.type === 'recovery' ? 'forgot' : 'login', { error: friendlyError });
+          return;
         }
-        if (data?.session?.user) {
-          syncSupabaseUser(data.session.user);
-        }
-      }).catch(() => {});
 
-      const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
-        if (session?.access_token) {
-          setAuthSessionToken(session.access_token);
-        }
-        if (event === 'PASSWORD_RECOVERY') {
+        if (cb.type === 'recovery') {
           setAuthModalMode('reset');
           setAuthModalOpen(true);
         }
-        if (event === 'SIGNED_OUT') {
-          setCurrentUser(null);
-          setAuthSessionToken(null);
-          setMonetizationData(DEFAULT_MONETIZATION_STATE);
-          setVerificationData({ status: 'not_applied' });
-          setProfileVisits(0);
-          setDirectMessages([]);
-          try {
-            localStorage.removeItem('creatorx_monetization_data');
-            localStorage.removeItem('creatorx_verification_data');
-            localStorage.removeItem('creatorx_direct_messages');
-          } catch {}
-        } else if (session?.user) {
-          syncSupabaseUser(session.user);
-        }
-      });
 
+        if (!isSupabaseConfigured) {
+          if (cb.hasParams) {
+            setCurrentTabInternal('profile');
+            cleanCallbackUrl('profile');
+          }
+          return;
+        }
+
+        const { data: initialData, error: initialErr } = await supabase.auth.getSession();
+        let activeSession = initialData?.session || null;
+
+        if (!activeSession && cb.code) {
+          const { data: exData, error: exErr } = await supabase.auth.exchangeCodeForSession(cb.code);
+          if (exErr) {
+            setCurrentTabInternal('profile');
+            cleanCallbackUrl('profile');
+            openAuthModal(cb.type === 'recovery' ? 'forgot' : 'login', {
+              error: exErr.message || 'Verification link expired or could not be verified. Please sign in.'
+            });
+            return;
+          }
+          activeSession = exData?.session || null;
+        } else if (!activeSession && cb.tokenHash) {
+          const validOtpTypes = new Set(['signup', 'email', 'recovery', 'magiclink', 'invite', 'email_change']);
+          const otpType = validOtpTypes.has(cb.type) ? cb.type : 'email';
+          const { data: otpData, error: otpErr } = await supabase.auth.verifyOtp({
+            token_hash: cb.tokenHash,
+            type: otpType as any
+          });
+          if (otpErr) {
+            setCurrentTabInternal('profile');
+            cleanCallbackUrl('profile');
+            openAuthModal(cb.type === 'recovery' ? 'forgot' : 'login', {
+              error: otpErr.message || 'Verification link expired or could not be verified. Please sign in.'
+            });
+            return;
+          }
+          activeSession = otpData?.session || null;
+        }
+
+        if (activeSession?.access_token && active) {
+          setAuthSessionToken(prev => prev || activeSession!.access_token);
+        }
+        if (activeSession?.user && active) {
+          await syncSupabaseUser(activeSession.user);
+          if (cb.type === 'recovery') {
+            setCurrentTabInternal('profile');
+            cleanCallbackUrl('profile');
+            openAuthModal('reset');
+          } else if (cb.hasParams) {
+            setCurrentTabInternal('profile');
+            cleanCallbackUrl('profile');
+          }
+        } else if (cb.hasParams && active) {
+          setCurrentTabInternal('profile');
+          cleanCallbackUrl('profile');
+          if (initialErr?.message) {
+            openAuthModal('login', { error: initialErr.message });
+          } else {
+            openAuthModal('login', {
+              success: 'Email verified! Please sign in with your email and password to continue.'
+            });
+          }
+        }
+      } catch {
+        if (cb.hasParams) {
+          setCurrentTabInternal('profile');
+          cleanCallbackUrl('profile');
+        }
+      } finally {
+        authCallbackSettledRef.current = true;
+      }
+    };
+
+    processInitialAuthAndCallback();
+
+    if (!isSupabaseConfigured) {
       return () => {
-        authListener?.subscription?.unsubscribe();
+        active = false;
       };
-    } catch (e) {}
+    }
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (session?.access_token) {
+        setAuthSessionToken(session.access_token);
+      }
+      if (event === 'PASSWORD_RECOVERY') {
+        setAuthModalMode('reset');
+        setAuthModalOpen(true);
+      }
+      if (event === 'SIGNED_OUT') {
+        setCurrentUser(null);
+        setAuthSessionToken(null);
+        setMonetizationData(DEFAULT_MONETIZATION_STATE);
+        setVerificationData({ status: 'not_applied' });
+        setProfileVisits(0);
+        setDirectMessages([]);
+        try {
+          localStorage.removeItem('creatorx_monetization_data');
+          localStorage.removeItem('creatorx_verification_data');
+          localStorage.removeItem('creatorx_direct_messages');
+        } catch {}
+      } else if (session?.user) {
+        syncSupabaseUser(session.user);
+      }
+    });
+
+    return () => {
+      active = false;
+      authListener?.subscription?.unsubscribe();
+    };
   }, []);
 
   const fetchCreatorContentFromServer = async (tokenOverride?: string | null, uidOverride?: string | null) => {
@@ -1367,6 +1517,15 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
         } else if (active && sbAccessToken) {
           setAuthSessionToken(sbAccessToken);
+        } else if (
+          active &&
+          sessionRes &&
+          sessionRes.status === 401 &&
+          !sbSessionRes?.data?.session &&
+          !getAuthCallbackStateFromWindow().hasParams
+        ) {
+          setCurrentUser(null);
+          setAuthSessionToken(null);
         }
 
         await Promise.allSettled([
@@ -1471,6 +1630,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Sync browser URL path, popstate navigation, and per-route document metadata
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (!authCallbackSettledRef.current && getAuthCallbackStateFromWindow().hasParams) {
+      return;
+    }
     const targetPath = getPathForState(currentTab, selectedCompetitionId, selectedGuideSlug);
     const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
     if (currentPath !== targetPath) {
@@ -3661,6 +3823,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         authModalMode,
         setAuthModalMode,
         authModalPrefillEmail,
+        authModalNotice,
+        setAuthModalNotice,
         openAuthModal,
         logout
       }}

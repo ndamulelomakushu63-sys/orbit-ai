@@ -5,6 +5,8 @@ import {
   supabaseUrl,
   supabaseAnonKey,
   getSupabaseDiagnostics,
+  getLastSupabaseAuthHttpError,
+  clearLastSupabaseAuthHttpError,
   dbFetchProfileById,
   dbUpsertProfile
 } from '../../services/supabase';
@@ -14,23 +16,39 @@ import { CreatorXLoader } from './CreatorXLoader';
 
 type AuthFormMode = 'login' | 'signup' | 'forgot' | 'reset';
 
+const SERVER_AUTHORITATIVE_ERROR_CODES = new Set([
+  'SUPABASE_EMAIL_SEND_FAILED',
+  'SUPABASE_DB_ERROR',
+  'SUPABASE_AUTH_SERVER_ERROR',
+  'SUPABASE_INVALID_API_KEY',
+  'EMAIL_ALREADY_REGISTERED',
+  'SIGNUP_DISABLED',
+  'RATE_LIMITED'
+]);
+
 function isApiTransportOrFallbackNeeded(err?: any, status?: number, data?: any): boolean {
-  if (typeof status === 'number' && status >= 500) return true;
-  if (typeof status === 'number' && (status === 404 || !data)) return true;
+  if (data?.code && SERVER_AUTHORITATIVE_ERROR_CODES.has(String(data.code))) {
+    return false;
+  }
   if (
     data?.code === 'SUPABASE_FETCH_FAILED' ||
-    data?.code === 'SUPABASE_INVALID_API_KEY' ||
     data?.code === 'SUPABASE_NOT_CONFIGURED'
   ) {
+    return true;
+  }
+  if (typeof status === 'number' && (status === 404 || status === 502 || status === 503 || status === 504 || !data)) {
     return true;
   }
   if (!err) return false;
   if (err?.name === 'AbortError') return true;
   const msg = String(err?.message || err || '').toLowerCase();
   const name = String(err?.name || '').toLowerCase();
+  const errStatus = Number(err?.status || 0);
+  if (name.includes('authretryablefetcherror')) {
+    return !errStatus || errStatus === 0;
+  }
   return (
     name === 'typeerror' ||
-    name.includes('authretryablefetcherror') ||
     msg.includes('failed to fetch') ||
     msg.includes('fetch failed') ||
     msg.includes('networkerror') ||
@@ -39,10 +57,16 @@ function isApiTransportOrFallbackNeeded(err?: any, status?: number, data?: any):
 }
 
 function isNetworkFailureMessage(err: any): boolean {
+  const errStatus = Number(err?.status || 0);
+  if (errStatus >= 500) {
+    return false;
+  }
   const msg = typeof err?.message === 'string' ? err.message.trim().toLowerCase() : '';
   const name = String(err?.name || '').toLowerCase();
+  if (name.includes('authretryablefetcherror')) {
+    return !errStatus || errStatus === 0;
+  }
   return (
-    name.includes('authretryablefetcherror') ||
     !msg ||
     msg.includes('failed to fetch') ||
     msg.includes('fetch failed') ||
@@ -54,7 +78,7 @@ function isNetworkFailureMessage(err: any): boolean {
 async function fetchAuthApiWithTimeout(
   url: string,
   payload: Record<string, any>,
-  timeoutMs = 7500,
+  timeoutMs = 15000,
   extraHeaders?: Record<string, string>
 ): Promise<{ res: Response | null; data: any; err: any }> {
   const apiController = new AbortController();
@@ -81,9 +105,14 @@ async function fetchAuthApiWithTimeout(
 
 async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?: number): Promise<string> {
   const diag = getSupabaseDiagnostics();
-  const rawMsg = typeof err?.message === 'string' ? err.message.trim() : '';
+  const captured = getLastSupabaseAuthHttpError();
+  const rawErrMsg =
+    typeof err?.message === 'string' && err.message.trim() && err.message.trim() !== '{}'
+      ? err.message.trim()
+      : '';
+  const rawMsg = (rawErrMsg || captured?.message || '').trim();
   const lowerMsg = rawMsg.toLowerCase();
-  const errStatus = Number(err?.status || 0);
+  const errStatus = Number(err?.status || captured?.status || 0);
 
   if (!diag.configured) {
     return (
@@ -100,12 +129,38 @@ async function diagnoseSupabaseAuthError(err: any, fallback: string, apiStatus?:
     return `Supabase (${diag.host}) rejected the API key (HTTP ${errStatus || 401}). Verify VITE_SUPABASE_ANON_KEY and SUPABASE_ANON_KEY.`;
   }
 
-  if (errStatus === 429 || lowerMsg.includes('rate limit')) {
+  if (errStatus === 429 || lowerMsg.includes('rate limit') || lowerMsg.includes('too many requests')) {
     return 'Too many authentication attempts. Please wait a minute and try again.';
   }
 
   if (lowerMsg.includes('email not confirmed')) {
     return 'Please confirm your email address using the link we sent you before signing in.';
+  }
+
+  if (lowerMsg.includes('user already registered') || lowerMsg.includes('already been registered')) {
+    return 'An account with this email already exists. Please sign in or reset your password.';
+  }
+
+  if (lowerMsg.includes('signup is disabled') || lowerMsg.includes('signups not allowed')) {
+    return 'New account signups are currently disabled in Supabase Auth settings.';
+  }
+
+  if (errStatus >= 500) {
+    if (
+      lowerMsg.includes('error sending confirmation email') ||
+      lowerMsg.includes('error sending recovery email') ||
+      lowerMsg.includes('error sending magic link') ||
+      lowerMsg.includes('sending email') ||
+      lowerMsg.includes('smtp')
+    ) {
+      return 'Supabase could not send the confirmation email. Verify your Supabase Auth email/SMTP settings or disable email confirmation in Supabase Auth.';
+    }
+    if (lowerMsg.includes('database error saving new user') || lowerMsg.includes('database error')) {
+      return 'Supabase could not save the new user profile record (database trigger or constraint error). Check the public.profiles schema and trigger in Supabase.';
+    }
+    return rawMsg
+      ? `Supabase authentication error (HTTP ${errStatus}): ${rawMsg}`
+      : `Supabase authentication returned HTTP ${errStatus}. Check Supabase Auth logs for details.`;
   }
 
   if (!isNetworkFailureMessage(err)) {
@@ -159,6 +214,8 @@ export const AuthModal: React.FC = () => {
     setAuthModalOpen,
     authModalMode,
     authModalPrefillEmail,
+    authModalNotice,
+    setAuthModalNotice,
     authSessionToken,
     setCurrentUser,
     setAuthSessionToken
@@ -181,22 +238,23 @@ export const AuthModal: React.FC = () => {
       setEmail(authModalPrefillEmail !== null ? authModalPrefillEmail : '');
       setPassword('');
       setConfirmPassword('');
-      setErrorMsg(null);
-      setSuccessMsg(null);
+      setErrorMsg(authModalNotice?.type === 'error' ? authModalNotice.message : null);
+      setSuccessMsg(authModalNotice?.type === 'success' ? authModalNotice.message : null);
       setShowPassword(false);
     }
-  }, [authModalOpen, authModalMode, authModalPrefillEmail]);
+  }, [authModalOpen, authModalMode, authModalPrefillEmail, authModalNotice]);
 
   useEffect(() => {
     if (!authModalOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setAuthModalNotice(null);
         setAuthModalOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [authModalOpen, setAuthModalOpen]);
+  }, [authModalOpen, setAuthModalOpen, setAuthModalNotice]);
 
   if (!authModalOpen) return null;
 
@@ -205,6 +263,7 @@ export const AuthModal: React.FC = () => {
   const isReset = mode === 'reset';
 
   const switchMode = (nextMode: AuthFormMode) => {
+    setAuthModalNotice(null);
     setMode(nextMode);
     setPassword('');
     setConfirmPassword('');
@@ -238,7 +297,7 @@ export const AuthModal: React.FC = () => {
         const { res: apiRes, data: apiData, err: apiFetchErr } = await fetchAuthApiWithTimeout(
           '/api/auth/forgot-password',
           { email: cleanEmail },
-          7500
+          15000
         );
 
         if (apiRes && apiRes.ok && apiData?.success) {
@@ -255,9 +314,10 @@ export const AuthModal: React.FC = () => {
         ) {
           setErrorMsg(apiData?.error || 'Could not send recovery email. Please try again.');
         } else if (diag.configured && isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
+          clearLastSupabaseAuthHttpError();
           const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creatorx.app';
           const { error: sbErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-            redirectTo: `${origin}/?type=recovery`
+            redirectTo: `${origin}/auth/callback?type=recovery`
           });
           if (sbErr) {
             setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Could not send recovery email. Please try again.', apiRes?.status));
@@ -300,7 +360,7 @@ export const AuthModal: React.FC = () => {
           const { res, data } = await fetchAuthApiWithTimeout(
             '/api/auth/update-password',
             { newPassword: password },
-            7500,
+            15000,
             { Authorization: `Bearer ${recoveryToken}` }
           );
           if (!res || !res.ok || !data?.success) {
@@ -363,28 +423,39 @@ export const AuthModal: React.FC = () => {
             name: cleanName,
             username: rawHandle
           },
-          7500
+          15000
         );
 
         if (apiRes && apiRes.ok && apiData?.success && apiData?.user) {
-          if (diag.configured && apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
-            await supabase.auth
-              .setSession({
-                access_token: apiData.sessionToken,
-                refresh_token: apiData.refreshToken
-              })
-              .catch(() => {});
+          const needsEmailConfirmation = Boolean(apiData.requiresEmailConfirmation || !apiData.sessionToken);
+          if (needsEmailConfirmation) {
+            setAuthSessionToken(null);
+            setMode('login');
+            setPassword('');
+            setConfirmPassword('');
+            setName('');
+            setUsername('');
+            setErrorMsg(null);
+            setSuccessMsg(
+              'Account created! Check your email inbox (and spam folder) to confirm your account, then sign in.'
+            );
+          } else {
+            if (diag.configured && apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
+              await supabase.auth
+                .setSession({
+                  access_token: apiData.sessionToken,
+                  refresh_token: apiData.refreshToken
+                })
+                .catch(() => {});
+            }
+            setAuthSessionToken(apiData.sessionToken);
+            setCurrentUser(apiData.user);
+            setSuccessMsg('Account created successfully!');
+            setTimeout(() => {
+              setAuthModalNotice(null);
+              setAuthModalOpen(false);
+            }, 750);
           }
-          setAuthSessionToken(apiData.sessionToken || null);
-          setCurrentUser(apiData.user);
-          setSuccessMsg(
-            apiData.requiresEmailConfirmation
-              ? 'Account created! Check your email to confirm.'
-              : 'Account created successfully!'
-          );
-          setTimeout(() => {
-            setAuthModalOpen(false);
-          }, 750);
         } else if (
           apiRes &&
           apiRes.status >= 400 &&
@@ -397,10 +468,13 @@ export const AuthModal: React.FC = () => {
         ) {
           setErrorMsg(apiData?.error || 'Could not create your account. Please verify your details.');
         } else if (diag.configured && isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
+          clearLastSupabaseAuthHttpError();
+          const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creatorx.app';
           const { data: sbData, error: sbErr } = await supabase.auth.signUp({
             email: cleanEmail,
             password,
             options: {
+              emailRedirectTo: `${origin}/auth/callback`,
               data: {
                 name: cleanName,
                 username: rawHandle,
@@ -411,6 +485,11 @@ export const AuthModal: React.FC = () => {
 
           if (sbErr || !sbData?.user) {
             setErrorMsg(await diagnoseSupabaseAuthError(sbErr, 'Could not create your account. Please try again.', apiRes?.status));
+            return;
+          }
+
+          if (Array.isArray(sbData.user.identities) && sbData.user.identities.length === 0 && !sbData.session) {
+            setErrorMsg('An account with this email already exists. Please sign in or reset your password.');
             return;
           }
 
@@ -430,18 +509,25 @@ export const AuthModal: React.FC = () => {
 
           if (sbData.session?.access_token) {
             await dbUpsertProfile(newUser).catch(() => false);
+            setAuthSessionToken(sbData.session.access_token);
+            setCurrentUser(newUser);
+            setSuccessMsg('Account created successfully!');
+            setTimeout(() => {
+              setAuthModalNotice(null);
+              setAuthModalOpen(false);
+            }, 750);
+          } else {
+            setAuthSessionToken(null);
+            setMode('login');
+            setPassword('');
+            setConfirmPassword('');
+            setName('');
+            setUsername('');
+            setErrorMsg(null);
+            setSuccessMsg(
+              'Account created! Check your email inbox (and spam folder) to confirm your account, then sign in.'
+            );
           }
-
-          setAuthSessionToken(sbData.session?.access_token || null);
-          setCurrentUser(newUser);
-          setSuccessMsg(
-            !sbData.session
-              ? 'Account created! Check your email to confirm.'
-              : 'Account created successfully!'
-          );
-          setTimeout(() => {
-            setAuthModalOpen(false);
-          }, 750);
         } else {
           setErrorMsg(
             apiData?.error ||
@@ -466,7 +552,7 @@ export const AuthModal: React.FC = () => {
             email: cleanEmail,
             password
           },
-          7500
+          15000
         );
 
         if (apiRes && apiRes.ok && apiData?.success && apiData?.user) {
@@ -482,6 +568,7 @@ export const AuthModal: React.FC = () => {
           setCurrentUser(apiData.user);
           setSuccessMsg('Signed in successfully!');
           setTimeout(() => {
+            setAuthModalNotice(null);
             setAuthModalOpen(false);
           }, 750);
         } else if (
@@ -496,6 +583,7 @@ export const AuthModal: React.FC = () => {
         ) {
           setErrorMsg(apiData?.error || 'Invalid email or password.');
         } else if (diag.configured && isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
+          clearLastSupabaseAuthHttpError();
           const { data: sbData, error: sbErr } = await supabase.auth.signInWithPassword({
             email: cleanEmail,
             password
@@ -532,6 +620,7 @@ export const AuthModal: React.FC = () => {
           setCurrentUser(profile);
           setSuccessMsg('Signed in successfully!');
           setTimeout(() => {
+            setAuthModalNotice(null);
             setAuthModalOpen(false);
           }, 750);
         } else {
@@ -597,7 +686,10 @@ export const AuthModal: React.FC = () => {
         </span>
         <button
           type="button"
-          onClick={() => setAuthModalOpen(false)}
+          onClick={() => {
+            setAuthModalNotice(null);
+            setAuthModalOpen(false);
+          }}
           className="min-w-[40px] min-h-[40px] -mr-1.5 flex items-center justify-center text-black hover:opacity-70 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-lg"
           aria-label="Close"
         >

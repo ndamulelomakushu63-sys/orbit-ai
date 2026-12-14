@@ -175,9 +175,8 @@ function resolveFirstEnvCandidate(
 
 const envMeta: Record<string, string | undefined> = (() => {
   try {
-    return typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env as Record<string, string | undefined>)
-      : {};
+    const metaEnv = typeof import.meta !== 'undefined' ? (import.meta as { env?: Record<string, string | undefined> }).env : undefined;
+    return metaEnv || {};
   } catch {
     return {};
   }
@@ -344,6 +343,62 @@ export async function isBrowserSupabaseReachable(forceRefresh = false): Promise<
   return browserReachableInFlight;
 }
 
+export interface CapturedBrowserAuthHttpError {
+  status: number;
+  message: string;
+  code?: string;
+  at: number;
+}
+
+let lastBrowserAuthHttpError: CapturedBrowserAuthHttpError | null = null;
+
+export function getLastSupabaseAuthHttpError(): CapturedBrowserAuthHttpError | null {
+  if (!lastBrowserAuthHttpError) return null;
+  if (Date.now() - lastBrowserAuthHttpError.at > 30_000) return null;
+  return lastBrowserAuthHttpError;
+}
+
+export function clearLastSupabaseAuthHttpError(): void {
+  lastBrowserAuthHttpError = null;
+}
+
+const supabaseBrowserFetch: typeof fetch = async (input, init) => {
+  const res = await fetch(input, init);
+  const reqUrl = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+  if (reqUrl.includes('/auth/v1/') && res && !res.ok && res.status >= 500) {
+    try {
+      const text = await res.clone().text();
+      let message = '';
+      let code: string | undefined;
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === 'object') {
+          message = String(
+            parsed.msg || parsed.message || parsed.error_description || parsed.error || ''
+          ).trim();
+          if (typeof parsed.error_code === 'string') code = parsed.error_code;
+          else if (typeof parsed.code === 'string') code = parsed.code;
+        }
+      } catch {
+        message = text.trim().slice(0, 240);
+      }
+      lastBrowserAuthHttpError = {
+        status: res.status,
+        message,
+        code,
+        at: Date.now()
+      };
+    } catch {
+      lastBrowserAuthHttpError = {
+        status: res.status,
+        message: '',
+        at: Date.now()
+      };
+    }
+  }
+  return res;
+};
+
 // Initialize a single shared Supabase client instance
 export const supabase = createClient(
   isSupabaseConfigured ? supabaseUrl : 'https://missing-supabase-env.invalid',
@@ -353,6 +408,9 @@ export const supabase = createClient(
       persistSession: isSupabaseConfigured,
       autoRefreshToken: isSupabaseConfigured,
       detectSessionInUrl: isSupabaseConfigured
+    },
+    global: {
+      fetch: supabaseBrowserFetch
     }
   }
 );
@@ -565,7 +623,25 @@ export async function dbUpsertProfile(p: UserProfile): Promise<boolean> {
         active_agent_id: p.activeAgentId || 'assistant',
         created_at: p.createdAt
       }, { onConflict: 'id' });
-    if (error) throw error;
+    if (error) {
+      const errCode = String((error as any).code || '').toUpperCase();
+      const errMsg = String(error.message || '').toLowerCase();
+      if (errCode === '42703' || errCode === 'PGRST204' || errMsg.includes('could not find the') || (errMsg.includes('column') && errMsg.includes('does not exist'))) {
+        const { error: fallbackErr } = await supabase
+          .from('profiles')
+          .upsert({
+            id: p.uid,
+            name: p.name,
+            email: p.email,
+            plan: p.plan,
+            balance: p.balance ?? 0,
+            referral_code: agentId,
+            created_at: p.createdAt
+          }, { onConflict: 'id' });
+        if (!fallbackErr) return true;
+      }
+      throw error;
+    }
     return true;
   } catch (err) {
     console.warn("Supabase upsert profile failed: ", err);
