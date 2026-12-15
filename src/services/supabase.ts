@@ -238,10 +238,6 @@ if (keyDiag.error) configIssues.push(keyDiag.error);
 export const supabaseConfigError: string | null =
   configIssues.length > 0 ? configIssues.join(' ') : null;
 
-if (supabaseConfigError) {
-  console.warn('[CreatorX Supabase] Configuration error:', supabaseConfigError);
-}
-
 export interface SupabaseHealthDiagnostics {
   host: string;
   configured: boolean;

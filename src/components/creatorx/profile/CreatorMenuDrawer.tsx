@@ -14,9 +14,18 @@ import {
   ChevronRight,
   BadgeCheck,
   ArrowLeftRight,
-  Music
+  Music,
+  Info,
+  ShieldCheck,
+  FileText,
+  Scale,
+  Mail,
+  Copyright,
+  Flag,
+  Cookie,
+  BookOpen
 } from 'lucide-react';
-import { useCreatorX } from '../../../services/creatorxState';
+import { useCreatorX, CreatorXTab } from '../../../services/creatorxState';
 import { VerifiedBadge } from '../VerifiedBadge';
 import { isAuthorizedAdminEmailClient } from '../../../services/musicApi';
 import { formatCurrency } from '../../../utils/formatCurrency';
@@ -55,12 +64,20 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
     monetizationData,
     verificationData,
     directMessages,
-    openAuthModal
+    openAuthModal,
+    setCurrentTab
   } = useCreatorX();
 
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
 
   if (!isOpen) return null;
+
+  const isAuthenticated = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
+
+  const handleOpenInfoPage = (tab: CreatorXTab) => {
+    onClose();
+    setCurrentTab(tab);
+  };
 
   const unreadMessagesCount = directMessages.filter((m) => !m.read).length;
 
@@ -126,36 +143,38 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
           </div>
 
           {/* Primary Communication: Chats / Inbox */}
-          <div className="border-b border-neutral-100">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenModal('inbox');
-              }}
-              className="w-full min-h-[52px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <MessageCircle className="w-[19px] h-[19px] text-neutral-900 shrink-0 stroke-[1.75]" />
-                <span className="text-[14px] font-medium text-black truncate">Chats / Inbox</span>
+          {isAuthenticated && (
+            <>
+              <div className="border-b border-neutral-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenModal('inbox');
+                  }}
+                  className="w-full min-h-[52px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <MessageCircle className="w-[19px] h-[19px] text-neutral-900 shrink-0 stroke-[1.75]" />
+                    <span className="text-[14px] font-medium text-black truncate">Chats / Inbox</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {unreadMessagesCount > 0 && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums text-blue-600">
+                        <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
+                        <span>{unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}</span>
+                      </span>
+                    )}
+                    <ChevronRight className="w-4 h-4 text-neutral-900" />
+                  </div>
+                </button>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {unreadMessagesCount > 0 && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums text-blue-600">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
-                    <span>{unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}</span>
-                  </span>
-                )}
-                <ChevronRight className="w-4 h-4 text-neutral-900" />
-              </div>
-            </button>
-          </div>
 
-          {/* Section 1: Creator Tools */}
-          <div className="pt-4 pb-1 border-b border-neutral-100">
-            <p className="text-xs font-medium text-neutral-900 px-5 pb-1.5">
-              Creator tools
-            </p>
+              {/* Section 1: Creator Tools */}
+              <div className="pt-4 pb-1 border-b border-neutral-100">
+                <p className="text-xs font-medium text-neutral-900 px-5 pb-1.5">
+                  Creator tools
+                </p>
             <div className="divide-y divide-neutral-100">
               <button
                 type="button"
@@ -290,52 +309,91 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
               </button>
             </div>
           </div>
+            </>
+          )}
 
           {/* Section 2: Settings & Support */}
+          {isAuthenticated && (
+            <div className="pt-4 pb-1 border-b border-neutral-100">
+              <p className="text-xs font-medium text-neutral-900 px-5 pb-1.5">
+                Settings &amp; support
+              </p>
+              <div className="divide-y divide-neutral-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenModal('privacy');
+                  }}
+                  className="w-full min-h-[48px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <Settings className="w-[19px] h-[19px] text-neutral-900 shrink-0 stroke-[1.75]" />
+                    <span className="text-[14px] font-medium text-black truncate">Settings &amp; Privacy</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-neutral-900 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenModal('help');
+                  }}
+                  className="w-full min-h-[48px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <HelpCircle className="w-[19px] h-[19px] text-neutral-900 shrink-0 stroke-[1.75]" />
+                    <span className="text-[14px] font-medium text-black truncate">Help &amp; Support</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-neutral-900 shrink-0" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Section 3: Information & Legal Pages */}
           <div className="pt-4 pb-1 border-b border-neutral-100">
             <p className="text-xs font-medium text-neutral-900 px-5 pb-1.5">
-              Settings &amp; support
+              Information &amp; legal
             </p>
             <div className="divide-y divide-neutral-100">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenModal('privacy');
-                }}
-                className="w-full min-h-[48px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <Settings className="w-[19px] h-[19px] text-neutral-900 shrink-0 stroke-[1.75]" />
-                  <span className="text-[14px] font-medium text-black truncate">Settings &amp; Privacy</span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-neutral-900 shrink-0" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenModal('help');
-                }}
-                className="w-full min-h-[48px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <HelpCircle className="w-[19px] h-[19px] text-neutral-900 shrink-0 stroke-[1.75]" />
-                  <span className="text-[14px] font-medium text-black truncate">Help &amp; Support</span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-neutral-900 shrink-0" />
-              </button>
+              {(
+                [
+                  { id: 'about', label: 'About Us', Icon: Info },
+                  { id: 'privacy', label: 'Privacy Policy', Icon: ShieldCheck },
+                  { id: 'terms', label: 'Terms & Conditions', Icon: FileText },
+                  { id: 'guidelines', label: 'Community Guidelines', Icon: Scale },
+                  { id: 'contact', label: 'Contact Us', Icon: Mail },
+                  { id: 'copyright', label: 'Copyright & IP', Icon: Copyright },
+                  { id: 'reporting', label: 'Content Reporting', Icon: Flag },
+                  { id: 'cookies', label: 'Cookie Policy', Icon: Cookie },
+                  { id: 'guides', label: 'Creator Handbook', Icon: BookOpen }
+                ] as const
+              ).map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleOpenInfoPage(id)}
+                  className="w-full min-h-[46px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <Icon className="w-[19px] h-[19px] text-neutral-900 shrink-0 stroke-[1.75]" />
+                    <span className="text-[14px] font-medium text-black truncate">{label}</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-neutral-900 shrink-0" />
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Section 3: Account */}
+          {/* Section 4: Account */}
           <div className="pt-4">
             <p className="text-xs font-medium text-neutral-900 px-5 pb-1.5">
               Account
             </p>
             <div className="divide-y divide-neutral-100">
-              {!currentUser && (
+              {!isAuthenticated && (
                 <button
                   type="button"
                   onClick={() => {
@@ -365,13 +423,13 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
                 <div className="flex items-center gap-3.5 min-w-0">
                   <ArrowLeftRight className="w-[19px] h-[19px] text-neutral-900 shrink-0 stroke-[1.75]" />
                   <span className="text-[14px] font-medium text-black truncate">
-                    {currentUser ? 'Switch Account' : 'Log In'}
+                    {isAuthenticated ? 'Switch Account' : 'Log In'}
                   </span>
                 </div>
                 <ChevronRight className="w-4 h-4 text-neutral-900 shrink-0" />
               </button>
 
-              {currentUser && (
+              {isAuthenticated && (
                 <button
                   type="button"
                   onClick={() => setConfirmLogoutOpen(true)}

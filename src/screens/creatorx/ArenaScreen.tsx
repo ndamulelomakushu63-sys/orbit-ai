@@ -14,7 +14,6 @@ import { VideoItem } from '../../components/creatorx/VideoItem';
 import { CompetitionEntryModal } from '../../components/creatorx/CompetitionEntryModal';
 import { CompetitionInfoModal } from '../../components/creatorx/CompetitionInfoModal';
 import { TopInboxButton } from '../../components/creatorx/TopInboxButton';
-import { CreatorXPublicFooter } from './PublicPagesScreen';
 
 type ArenaMainTab = 'live' | 'upcoming' | 'hall_of_fame';
 type EpicFailTab = 'all' | 'leaderboard' | 'info';
@@ -803,10 +802,6 @@ export const ArenaScreen: React.FC = () => {
           )}
         </main>
 
-        <div className="max-w-3xl mx-auto px-4">
-          <CreatorXPublicFooter compact />
-        </div>
-
         {/* Entry modal */}
         <CompetitionEntryModal
           competition={selectedCompetition}
@@ -1097,10 +1092,6 @@ export const ArenaScreen: React.FC = () => {
           </div>
         )}
       </main>
-
-      <div className="max-w-3xl mx-auto px-4">
-        <CreatorXPublicFooter compact />
-      </div>
 
       {/* Hall of Fame Winner Video Modal */}
       {playingWinnerVideo && (

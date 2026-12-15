@@ -4130,7 +4130,7 @@ async function setupVite() {
       if (fs.existsSync(adminPath) && fs.existsSync(path.join(adminPath, "vite.config.ts"))) {
         const adminVite = await createViteServer({
           configFile: path.join(adminPath, "vite.config.ts"),
-          server: { middlewareMode: true, hmr: false },
+          server: { middlewareMode: true, hmr: false, ws: false },
           appType: "spa",
           base: "/admin/",
           root: adminPath
@@ -4143,7 +4143,7 @@ async function setupVite() {
 
     // Root Creator X Vite development server
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: "spa",
     });
 

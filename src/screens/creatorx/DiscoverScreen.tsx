@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
 import { CreatorVideo, CreatorProfileData, VideoCategory } from '../../types';
-import { CreatorXPublicFooter } from './PublicPagesScreen';
 
 export const DiscoverScreen: React.FC = () => {
   const { 
@@ -382,12 +381,6 @@ export const DiscoverScreen: React.FC = () => {
               ))}
             </div>
           )}
-        </div>
-      </div>
-
-      <div className="max-w-3xl mx-auto px-4 mt-4">
-        <div className="rounded-2xl overflow-hidden border border-neutral-800">
-          <CreatorXPublicFooter compact />
         </div>
       </div>
     </div>

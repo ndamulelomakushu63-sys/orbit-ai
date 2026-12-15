@@ -1,6 +1,6 @@
 import React from 'react';
-import { ArrowRight, Plus, Film, Trophy, Music } from 'lucide-react';
-import { RecentAccountHint, useCreatorX, CreatorXTab } from '../../services/creatorxState';
+import { ArrowRight, Plus } from 'lucide-react';
+import { RecentAccountHint } from '../../services/creatorxState';
 
 interface SignedOutWelcomeViewProps {
   recentAccounts: RecentAccountHint[];
@@ -17,16 +17,9 @@ export const SignedOutWelcomeView: React.FC<SignedOutWelcomeViewProps> = ({
   onSignup,
   onRemoveRecentAccount,
   title = 'Create, compete, and get discovered.',
-  subtitle = 'Sign in to publish videos, enter live Arena competitions, and manage your creator profile.'
+  subtitle
 }) => {
-  const { setCurrentTab } = useCreatorX();
   const primarySavedAccount = recentAccounts[0] || null;
-
-  const handlePublicLink = (e: React.MouseEvent<HTMLAnchorElement>, tab: CreatorXTab) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    e.preventDefault();
-    setCurrentTab(tab);
-  };
 
   return (
     <div className="flex-1 w-full bg-white text-black flex flex-col justify-between px-5 sm:px-8 pt-6 pb-8 min-h-[calc(100dvh-10rem)]">
@@ -40,27 +33,11 @@ export const SignedOutWelcomeView: React.FC<SignedOutWelcomeViewProps> = ({
           <h1 className="mt-3 text-[19px] sm:text-[21px] font-semibold tracking-tight text-black leading-snug [text-wrap:balance]">
             {title}
           </h1>
-          <p className="mt-1.5 text-[12.5px] text-black max-w-[280px] leading-relaxed">
-            {subtitle}
-          </p>
-
-          {/* Minimal unboxed feature row with hairline icons */}
-          <div className="mt-5 flex items-center justify-center gap-4 text-[11.5px] font-medium text-black">
-            <span className="inline-flex items-center gap-1.5">
-              <Film className="w-3.5 h-3.5 text-black stroke-[1.75]" />
-              <span>Studio</span>
-            </span>
-            <span aria-hidden="true" className="text-neutral-300">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <Music className="w-3.5 h-3.5 text-black stroke-[1.75]" />
-              <span>Music</span>
-            </span>
-            <span aria-hidden="true" className="text-neutral-300">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <Trophy className="w-3.5 h-3.5 text-black stroke-[1.75]" />
-              <span>Arena</span>
-            </span>
-          </div>
+          {subtitle && (
+            <p className="mt-1.5 text-[12.5px] text-black max-w-[280px] leading-relaxed">
+              {subtitle}
+            </p>
+          )}
         </div>
 
         {/* Saved Account Quick-Restore + Primary Auth Actions */}
@@ -137,22 +114,11 @@ export const SignedOutWelcomeView: React.FC<SignedOutWelcomeViewProps> = ({
         </div>
       </div>
 
-      {/* Subtle Bottom Helper + Legal Links */}
-      <div className="pt-5 space-y-2.5 text-center">
+      {/* Subtle Bottom Helper */}
+      <div className="pt-5 text-center">
         <p className="text-[11px] text-black max-w-[290px] mx-auto">
           Your Creator X drafts, private posts, and Arena entries stay safely linked to your account.
         </p>
-        <nav aria-label="Creator X Information Links" className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1 text-[11px] font-semibold text-black">
-          <a href="/guides" onClick={(e) => handlePublicLink(e, 'guides')} className="hover:text-blue-600">Guides</a>
-          <a href="/about" onClick={(e) => handlePublicLink(e, 'about')} className="hover:text-blue-600">About</a>
-          <a href="/contact" onClick={(e) => handlePublicLink(e, 'contact')} className="hover:text-blue-600">Contact</a>
-          <a href="/privacy" onClick={(e) => handlePublicLink(e, 'privacy')} className="hover:text-blue-600">Privacy</a>
-          <a href="/terms" onClick={(e) => handlePublicLink(e, 'terms')} className="hover:text-blue-600">Terms</a>
-          <a href="/guidelines" onClick={(e) => handlePublicLink(e, 'guidelines')} className="hover:text-blue-600">Guidelines</a>
-          <a href="/copyright" onClick={(e) => handlePublicLink(e, 'copyright')} className="hover:text-blue-600">Copyright</a>
-          <a href="/reporting" onClick={(e) => handlePublicLink(e, 'reporting')} className="hover:text-blue-600">Reporting</a>
-          <a href="/cookies" onClick={(e) => handlePublicLink(e, 'cookies')} className="hover:text-blue-600">Cookies &amp; Ads</a>
-        </nav>
       </div>
     </div>
   );

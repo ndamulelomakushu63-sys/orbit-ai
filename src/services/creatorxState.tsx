@@ -1734,7 +1734,11 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     }
 
-    const fullUrl = `https://creatorx.app${targetPath}`;
+    const currentOrigin =
+      typeof window !== 'undefined' && window.location.origin
+        ? window.location.origin
+        : 'https://creatorx.app';
+    const fullUrl = `${currentOrigin}${targetPath}`;
     document.title = meta.title;
 
     const setMetaTag = (selector: string, content: string) => {

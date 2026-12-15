@@ -11,8 +11,8 @@ interface EpicFailArenaBannerProps {
 export const EpicFailArenaBanner: React.FC<EpicFailArenaBannerProps> = ({
   className = '',
   isLive = true,
-  entriesCount = 3,
-  totalVotes = 142,
+  entriesCount = 0,
+  totalVotes = 0,
   compact = false
 }) => {
   return (
@@ -39,8 +39,8 @@ export const EpicFailArenaBanner: React.FC<EpicFailArenaBannerProps> = ({
             <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-neutral-300">
               CREATOR <span className="text-red-600">X</span>
             </span>
-            <span className="text-neutral-900 text-xs">/</span>
-            <span className="text-[11px] font-medium text-neutral-900">
+            <span className="text-neutral-500 text-xs">/</span>
+            <span className="text-[11px] font-medium text-neutral-300">
               Official Arena
             </span>
           </div>
@@ -57,7 +57,7 @@ export const EpicFailArenaBanner: React.FC<EpicFailArenaBannerProps> = ({
         {/* Center: Clean Typographic Banner */}
         <div className={`my-auto text-center ${compact ? 'py-3' : 'py-5 sm:py-6'}`}>
           <div className="inline-block relative">
-            <p className="text-[11px] font-medium text-neutral-900 mb-1">
+            <p className="text-[11px] font-medium text-neutral-400 mb-1">
               Annual Comedy Showdown
             </p>
 
@@ -80,9 +80,9 @@ export const EpicFailArenaBanner: React.FC<EpicFailArenaBannerProps> = ({
         </div>
 
         {/* Bottom Metadata Bar */}
-        <div className="pt-2.5 border-t border-neutral-800/80 flex items-center justify-between text-[11px] text-neutral-900">
+        <div className="pt-2.5 border-t border-neutral-800/80 flex items-center justify-between text-[11px] text-neutral-300">
           <span className="truncate">
-            Audience Voting · {entriesCount} {entriesCount === 1 ? 'Entry' : 'Entries'}
+            Audience Voting · {entriesCount} {entriesCount === 1 ? 'Entry' : 'Entries'}{totalVotes > 0 ? ` · ${totalVotes} Votes` : ''}
           </span>
           <span className="text-blue-400 font-medium shrink-0 ml-2">
             Watch &amp; Vote

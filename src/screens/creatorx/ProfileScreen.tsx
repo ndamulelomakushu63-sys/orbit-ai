@@ -312,7 +312,7 @@ export const ProfileScreen: React.FC = () => {
             )}
           </div>
 
-          {isViewingSelf && isAuthenticated && (
+          {isViewingSelf && (
             <button
               onClick={() => setIsMenuDrawerOpen(true)}
               className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-1.5 flex items-center justify-center rounded-full text-black hover:bg-neutral-100 transition-colors cursor-pointer shrink-0"

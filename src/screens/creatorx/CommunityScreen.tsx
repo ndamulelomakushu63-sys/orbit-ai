@@ -4,7 +4,6 @@ import { useCreatorX } from '../../services/creatorxState';
 import { CreatorVideo, VideoCategory } from '../../types';
 import { VerifiedBadge } from '../../components/creatorx/VerifiedBadge';
 import { TopInboxButton } from '../../components/creatorx/TopInboxButton';
-import { CreatorXPublicFooter } from './PublicPagesScreen';
 
 export const CommunityScreen: React.FC = () => {
   const { 
@@ -247,7 +246,7 @@ export const CommunityScreen: React.FC = () => {
           {filteredVideos.length === 0 ? (
             <div className="py-16 text-center space-y-1">
               <p className="text-sm font-semibold text-neutral-900">No videos available</p>
-              <p className="text-xs text-neutral-900">Try selecting another filter or clear your search.</p>
+              <p className="text-xs text-neutral-700">Try selecting another filter or clear your search.</p>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -275,10 +274,6 @@ export const CommunityScreen: React.FC = () => {
             </div>
           )}
         </div>
-      </div>
-
-      <div className="max-w-3xl mx-auto px-4">
-        <CreatorXPublicFooter compact />
       </div>
     </div>
   );
