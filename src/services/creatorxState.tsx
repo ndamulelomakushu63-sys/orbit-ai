@@ -87,13 +87,20 @@ interface CreatorXContextType {
   setSelectedGuideSlug: (slug: string | null) => void;
   targetCompetitionForCreate: string | null;
   setTargetCompetitionForCreate: (id: string | null) => void;
-  createInitialStage: 'gallery' | 'live';
+  createInitialStage: 'gallery' | 'camera' | 'live';
   openGoLive: () => void;
+  openCreateStudio: (options?: { initialStage?: 'gallery' | 'camera' | 'live' }) => void;
+  deviceMediaLibrary: PendingCreateMediaItem[];
+  setDeviceMediaLibrary: React.Dispatch<React.SetStateAction<PendingCreateMediaItem[]>>;
   pendingCreateMedia: PendingCreateMediaItem[];
   setPendingCreateMedia: React.Dispatch<React.SetStateAction<PendingCreateMediaItem[]>>;
   createPickerError: string | null;
   setCreatePickerError: React.Dispatch<React.SetStateAction<string | null>>;
-  openCreatePicker: (options?: { append?: boolean }) => void;
+  openCreatePicker: (options?: {
+    append?: boolean;
+    immediatePicker?: boolean;
+    acceptMode?: 'all' | 'image' | 'video';
+  }) => void;
   clearPendingCreateMedia: (revokeUrls?: boolean) => void;
 
   // Feed Filter: 'live' | 'following' | 'for_you' | 'community'
@@ -599,9 +606,11 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [selectedCompetitionId, setSelectedCompetitionId] = useState<string | null>(initialRoute.competitionId);
   const [selectedGuideSlug, setSelectedGuideSlug] = useState<string | null>(initialRoute.guideSlug);
   const [targetCompetitionForCreate, setTargetCompetitionForCreate] = useState<string | null>(null);
-  const [createInitialStage, setCreateInitialStage] = useState<'gallery' | 'live'>('gallery');
+  const [createInitialStage, setCreateInitialStage] = useState<'gallery' | 'camera' | 'live'>('gallery');
+  const [deviceMediaLibrary, setDeviceMediaLibrary] = useState<PendingCreateMediaItem[]>([]);
   const [pendingCreateMedia, setPendingCreateMedia] = useState<PendingCreateMediaItem[]>([]);
   const [createPickerError, setCreatePickerError] = useState<string | null>(null);
+  const [nativePickerAccept, setNativePickerAccept] = useState<string>('video/*,image/*');
   const nativeCreateInputRef = useRef<HTMLInputElement>(null);
   const nativeCreateAppendRef = useRef(false);
 
@@ -627,9 +636,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   };
 
-  const clearPendingCreateMedia = (revokeUrls = true) => {
-    setPendingCreateMedia((prev) => {
-      if (revokeUrls) {
+  const clearPendingCreateMedia = (revokeUrls = false) => {
+    setPendingCreateMedia([]);
+    if (revokeUrls) {
+      setDeviceMediaLibrary((prev) => {
         prev.forEach((item) => {
           if (item.url.startsWith('blob:')) {
             try {
@@ -637,28 +647,55 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             } catch {}
           }
         });
-      }
-      return [];
-    });
+        return [];
+      });
+    }
     setCreatePickerError(null);
   };
 
-  const openCreatePicker = (options?: { append?: boolean }) => {
+  const openCreateStudio = (options?: { initialStage?: 'gallery' | 'camera' | 'live' }) => {
+    setCreatePickerError(null);
+    setEditingDraft(null);
+    setCreateInitialStage(options?.initialStage || 'gallery');
+    setCurrentTabInternal('create');
+  };
+
+  const openCreatePicker = (options?: {
+    append?: boolean;
+    immediatePicker?: boolean;
+    acceptMode?: 'all' | 'image' | 'video';
+  }) => {
     if (!currentUser || currentUser.uid.startsWith('guest_')) {
       setCreatePickerError(null);
       setCreateInitialStage('gallery');
       setCurrentTabInternal('create');
       return;
     }
+
+    // Default navigation behavior (BottomNav +, Profile, Search, SoundDetail):
+    // ALWAYS open the dedicated Create Entry Screen cleanly instead of firing an OS dialog over Home/Profile.
+    if (!options?.immediatePicker) {
+      openCreateStudio({ initialStage: 'gallery' });
+      return;
+    }
+
+    const nextAccept =
+      options.acceptMode === 'image'
+        ? 'image/*'
+        : options.acceptMode === 'video'
+        ? 'video/*'
+        : 'video/*,image/*';
+    setNativePickerAccept(nextAccept);
     nativeCreateAppendRef.current = Boolean(options?.append);
     setCreatePickerError(null);
+
     const input = nativeCreateInputRef.current;
     if (input) {
+      input.accept = nextAccept;
       input.value = '';
       input.click();
     } else {
-      setCreateInitialStage('gallery');
-      setCurrentTabInternal('create');
+      openCreateStudio({ initialStage: 'gallery' });
     }
   };
 
@@ -673,8 +710,24 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return;
     }
 
-    const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v', 'video/3gpp', 'video/x-matroska']);
-    const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+    const ALLOWED_VIDEO_MIMES = new Set([
+      'video/mp4',
+      'video/webm',
+      'video/quicktime',
+      'video/x-m4v',
+      'video/3gpp',
+      'video/x-matroska'
+    ]);
+    const ALLOWED_IMAGE_MIMES = new Set([
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+      'image/avif',
+      'image/heic',
+      'image/heif'
+    ]);
     const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
     const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 
@@ -691,7 +744,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const isImage =
         mime.startsWith('image/') ||
         ALLOWED_IMAGE_MIMES.has(mime) ||
-        ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext);
+        ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'heic', 'heif'].includes(ext);
 
       if (!isVideo && !isImage) {
         errors.push(`Unsupported format (${file.name}). Select a video or photo.`);
@@ -721,17 +774,11 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setCreatePickerError(errors.length > 0 ? errors[0] : null);
 
     if (pickedItems.length > 0) {
+      setDeviceMediaLibrary((prev) => [...pickedItems, ...prev].slice(0, 60));
       setPendingCreateMedia((prev) => {
         if (isAppend && prev.length > 0) {
           return [...prev, ...pickedItems].slice(0, 10);
         }
-        prev.forEach((old) => {
-          if (old.url.startsWith('blob:')) {
-            try {
-              URL.revokeObjectURL(old.url);
-            } catch {}
-          }
-        });
         return pickedItems.slice(0, 10);
       });
       setEditingDraft(null);
@@ -3756,6 +3803,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setTargetCompetitionForCreate,
         createInitialStage,
         openGoLive,
+        openCreateStudio,
+        deviceMediaLibrary,
+        setDeviceMediaLibrary,
         pendingCreateMedia,
         setPendingCreateMedia,
         createPickerError,
@@ -3907,7 +3957,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       <input
         ref={nativeCreateInputRef}
         type="file"
-        accept="video/*,image/*"
+        accept={nativePickerAccept}
         multiple
         onChange={handleNativeCreateFilesPicked}
         className="hidden"

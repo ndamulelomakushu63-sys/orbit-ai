@@ -796,7 +796,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             type="button"
             onClick={handleNext}
             disabled={isExporting}
-            className="min-h-[36px] px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shadow-sm"
+            className="min-h-[40px] px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shadow-sm"
           >
             Next
           </button>
@@ -807,6 +807,21 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
       <div className="flex-1 relative flex flex-col lg:flex-row min-h-0 overflow-hidden bg-neutral-950">
         {/* Dominant Dark Stage */}
         <div className="relative flex-1 min-h-0 flex flex-col items-center justify-center p-2.5 sm:p-4 overflow-hidden">
+          {exportError && !activeTab && (
+            <div className="absolute top-3 inset-x-4 z-30 mx-auto max-w-md py-2 px-3 rounded-xl bg-red-950/95 border border-red-500/40 text-xs text-red-100 flex items-center gap-2 shadow-xl">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              <span className="flex-1">{exportError}</span>
+              <button
+                type="button"
+                onClick={() => setExportError(null)}
+                className="min-w-[32px] min-h-[32px] flex items-center justify-center text-red-200 hover:text-white cursor-pointer"
+                aria-label="Dismiss export error"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {/* Top-left Playback / Slideshow Indicator */}
           <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
             {(isTimedMedia || Boolean(selectedSound?.audioUrl) || Boolean(editState.voiceoverUrl)) && (
@@ -946,7 +961,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
           </div>
 
           {isTimedMedia && (
-            <div className="mt-1.5 text-[11px] tabular-nums text-neutral-900">
+            <div className="mt-2 px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] font-medium tabular-nums text-white/90">
               {formatTime(currentTime)} /{' '}
               {formatTime(isMultiSlideshow ? mediaDuration : effectiveTrimEnd - effectiveTrimStart)}
             </div>
@@ -954,7 +969,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
 
           {/* Compact Vertical Right-Side Studio Rail (Hidden in clean Preview Mode) */}
           {!isPreviewOnly && (
-            <aside className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1.5 max-h-[82%] overflow-y-auto no-scrollbar py-1">
+            <aside className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 max-h-[84%] overflow-y-auto no-scrollbar py-1">
               {rightRailTools.map((tool) => {
                 const isActive = activeTab === tool.id;
                 return (
@@ -962,22 +977,22 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     key={tool.id}
                     type="button"
                     onClick={() => setActiveTab((prev) => (prev === tool.id ? null : tool.id))}
-                    className="relative flex flex-col items-center gap-0.5 cursor-pointer group"
+                    className="relative min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer group"
                     aria-label={tool.label}
                   >
                     <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors backdrop-blur-md border ${
+                      className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors backdrop-blur-md border ${
                         isActive
-                          ? 'bg-blue-600 border-blue-400 text-white'
-                          : 'bg-black/65 border-white/15 text-white group-hover:bg-black/85'
+                          ? 'bg-blue-600 border-blue-400 text-white shadow-lg shadow-blue-600/30'
+                          : 'bg-black/70 border-white/20 text-white group-hover:bg-black/90'
                       }`}
                     >
                       {tool.icon}
                     </div>
                     {tool.badge && !isActive && (
-                      <span className="absolute top-0 right-0.5 w-2 h-2 rounded-full bg-red-600 ring-1 ring-black" />
+                      <span className="absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-red-600 ring-2 ring-black" />
                     )}
-                    <span className="text-[11px] font-medium text-white/90 drop-shadow">
+                    <span className="text-[11px] font-medium text-white/95 drop-shadow">
                       {tool.label}
                     </span>
                   </button>

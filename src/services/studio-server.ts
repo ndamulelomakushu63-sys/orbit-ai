@@ -528,7 +528,7 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
     creatorAvatar: String(row.creator_avatar || row.creatorAvatar || ''),
     videoUrl: String(row.video_url || row.videoUrl || ''),
     thumbnailUrl: String(row.thumbnail_url || row.thumbnailUrl || '/og-creatorx.svg'),
-    mediaType: row.media_type === 'photo' || row.mediaType === 'photo' ? 'photo' : 'video',
+    mediaType: (row.media_type === 'image' || row.mediaType === 'image' || row.media_type === 'photo' || row.mediaType === 'photo') ? 'image' : 'video',
     caption: String(row.caption || ''),
     hashtags: Array.isArray(row.hashtags) ? row.hashtags : [],
     soundId: row.sound_id || row.soundId || undefined,
