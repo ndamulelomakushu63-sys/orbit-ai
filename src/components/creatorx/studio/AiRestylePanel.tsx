@@ -200,16 +200,16 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 text-[#FFFFFF]">
       {/* Sub-mode Toggle - Open underline tabs */}
-      <div className="flex items-center gap-6 border-b border-neutral-100">
+      <div className="flex items-center gap-6 border-b border-white/10">
         <button
           type="button"
           onClick={() => setMode('look')}
           className={`pb-2.5 text-xs flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
             mode === 'look'
-              ? 'border-blue-600 text-blue-600 font-semibold'
-              : 'border-transparent text-neutral-900 hover:text-black font-medium'
+              ? 'border-[#2463EB] text-[#FFFFFF] font-semibold'
+              : 'border-transparent text-[#A0A2AA] hover:text-[#FFFFFF] font-medium'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
@@ -220,8 +220,8 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
           onClick={() => setMode('restyle')}
           className={`pb-2.5 text-xs flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
             mode === 'restyle'
-              ? 'border-blue-600 text-blue-600 font-semibold'
-              : 'border-transparent text-neutral-900 hover:text-black font-medium'
+              ? 'border-[#2463EB] text-[#FFFFFF] font-semibold'
+              : 'border-transparent text-[#A0A2AA] hover:text-[#FFFFFF] font-medium'
           }`}
         >
           <Wand2 className="w-3.5 h-3.5" />
@@ -233,10 +233,10 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
       {mode === 'look' && (
         <div className="space-y-3.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-black">
+            <span className="text-xs font-semibold text-[#FFFFFF]">
               Smart Color Grade & Caption
             </span>
-            <span className="text-[11px] font-medium text-neutral-900">
+            <span className="text-[11px] font-medium text-[#A0A2AA]">
               {mediaType === 'video' ? 'Analyzes video frame' : 'Analyzes photo'}
             </span>
           </div>
@@ -254,8 +254,8 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                 onClick={() => setLookPrompt(chip)}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                   lookPrompt === chip
-                    ? 'bg-black text-white'
-                    : 'bg-neutral-100 text-neutral-900 hover:bg-neutral-200'
+                    ? 'bg-[#2463EB] text-[#FFFFFF]'
+                    : 'bg-white/10 text-[#FFFFFF] hover:bg-white/15'
                 }`}
               >
                 {chip}
@@ -263,19 +263,19 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-2 border-b border-neutral-200 focus-within:border-blue-600 pb-1.5 transition-colors">
+          <div className="flex items-center gap-2 border-b border-white/15 focus-within:border-[#2463EB] pb-1.5 transition-colors">
             <input
               type="text"
               value={lookPrompt}
               onChange={(e) => setLookPrompt(e.target.value)}
               placeholder="Describe the mood or style you want..."
-              className="flex-1 py-1.5 bg-transparent text-xs text-black placeholder-neutral-400 outline-none"
+              className="flex-1 py-1.5 bg-transparent text-xs text-[#FFFFFF] placeholder-[#A0A2AA] outline-none"
             />
             <button
               type="button"
               onClick={handleRunLookAssist}
               disabled={isAnalyzingLook}
-              className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+              className="px-3.5 py-1.5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
             >
               {isAnalyzingLook ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -287,26 +287,26 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
           </div>
 
           {lookError && (
-            <div className="py-2 px-3 rounded-lg bg-red-50 text-[11px] text-red-700 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <div className="py-2 px-3 rounded-lg bg-[#E32636]/15 border border-[#E32636]/40 text-[11px] text-[#FFFFFF] flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0 mt-0.5" />
               <span>{lookError}</span>
             </div>
           )}
 
           {lookSuggestion && (
-            <div className="pt-3 border-t border-neutral-100 space-y-2.5">
+            <div className="pt-3 border-t border-white/10 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-black capitalize">
+                <span className="text-xs font-semibold text-[#FFFFFF] capitalize">
                   Preset: {lookSuggestion.filterPreset} ({lookSuggestion.filterIntensity}%)
                 </span>
-                <span className="text-[11px] tabular-nums text-neutral-900">
+                <span className="text-[11px] tabular-nums text-[#A0A2AA]">
                   B {lookSuggestion.brightness}% · C {lookSuggestion.contrast}% · S {lookSuggestion.saturation}%
                 </span>
               </div>
-              <p className="text-[11px] text-neutral-900 leading-relaxed">{lookSuggestion.rationale}</p>
-              <div className="py-2 border-y border-neutral-100 space-y-1">
-                <p className="text-xs font-medium text-black">"{lookSuggestion.caption}"</p>
-                <p className="text-[11px] text-blue-600 font-medium">
+              <p className="text-[11px] text-[#A0A2AA] leading-relaxed">{lookSuggestion.rationale}</p>
+              <div className="py-2 border-y border-white/10 space-y-1">
+                <p className="text-xs font-medium text-[#FFFFFF]">"{lookSuggestion.caption}"</p>
+                <p className="text-[11px] text-[#2463EB] font-medium">
                   {lookSuggestion.hashtags.map((h) => `#${h.replace(/^#/, '')}`).join(' ')}
                 </p>
               </div>
@@ -317,7 +317,7 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                     onApplyLookSuggestion(lookSuggestion);
                     setLookApplied(true);
                   }}
-                  className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 py-2 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>{lookApplied ? 'Applied to Studio' : 'Apply Look & Caption'}</span>
@@ -328,7 +328,7 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                     setLookSuggestion(null);
                     setLookApplied(false);
                   }}
-                  className="px-3 py-2 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-xs font-semibold cursor-pointer"
+                  className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-[#FFFFFF] text-xs font-semibold cursor-pointer"
                 >
                   Discard
                 </button>
@@ -342,7 +342,7 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
       {mode === 'restyle' && (
         <div className="space-y-3.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-black">AI Style Transformation</span>
+            <span className="text-xs font-semibold text-[#FFFFFF]">AI Style Transformation</span>
             {hasAcceptedRestyle && (
               <button
                 type="button"
@@ -350,7 +350,7 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                   onRevertRestyledImage();
                   setRestyleResultUrl(null);
                 }}
-                className="text-[11px] font-semibold text-red-600 hover:underline flex items-center gap-1 cursor-pointer"
+                className="text-[11px] font-semibold text-[#E32636] hover:underline flex items-center gap-1 cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Revert to Original</span>
@@ -359,18 +359,18 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
           </div>
 
           {mediaType === 'video' ? (
-            <div className="flex items-start gap-2.5 text-xs text-neutral-900 py-1">
-              <ImageIcon className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2.5 text-xs text-[#A0A2AA] py-1">
+              <ImageIcon className="w-4 h-4 text-[#2463EB] shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                Full-stream pixel restyling applies to still photos. For video clips, switch to{' '}
+                Pixel restyling applies to still photos. For video clips, switch to{' '}
                 <button
                   type="button"
                   onClick={() => setMode('look')}
-                  className="font-semibold text-blue-600 underline cursor-pointer"
+                  className="font-semibold text-[#2463EB] underline cursor-pointer"
                 >
                   Look & Caption AI
                 </button>{' '}
-                to color-grade the entire video cleanly.
+                to color-grade your video.
               </p>
             </div>
           ) : (
@@ -383,8 +383,8 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                     onClick={() => setSelectedStylePreset(preset)}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                       selectedStylePreset === preset
-                        ? 'bg-black text-white'
-                        : 'bg-neutral-100 text-neutral-900 hover:bg-neutral-200'
+                        ? 'bg-[#2463EB] text-[#FFFFFF]'
+                        : 'bg-white/10 text-[#FFFFFF] hover:bg-white/15'
                     }`}
                   >
                     {preset}
@@ -392,19 +392,19 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                 ))}
               </div>
 
-              <div className="flex items-center gap-2 border-b border-neutral-200 focus-within:border-blue-600 pb-1.5 transition-colors">
+              <div className="flex items-center gap-2 border-b border-white/15 focus-within:border-[#2463EB] pb-1.5 transition-colors">
                 <input
                   type="text"
                   value={restylePrompt}
                   onChange={(e) => setRestylePrompt(e.target.value)}
                   placeholder="Optional custom instructions (e.g. warm film grain)..."
-                  className="flex-1 py-1.5 bg-transparent text-xs text-black placeholder-neutral-400 outline-none"
+                  className="flex-1 py-1.5 bg-transparent text-xs text-[#FFFFFF] placeholder-[#A0A2AA] outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleRunImageRestyle}
                   disabled={isRestyling}
-                  className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   {isRestyling ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -418,16 +418,16 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
           )}
 
           {restyleError && (
-            <div className="py-2 px-3 rounded-lg bg-red-50 text-[11px] text-red-700 space-y-1.5">
+            <div className="py-2 px-3 rounded-lg bg-[#E32636]/15 border border-[#E32636]/40 text-[11px] text-[#FFFFFF] space-y-1.5">
               <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0 mt-0.5" />
                 <span>{restyleError.message}</span>
               </div>
               {mediaType === 'image' && (
                 <button
                   type="button"
                   onClick={handleRunImageRestyle}
-                  className="inline-flex items-center gap-1 font-semibold text-red-700 hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 font-semibold text-[#FFFFFF] underline cursor-pointer"
                 >
                   <RefreshCw className="w-3 h-3" />
                   <span>Try again</span>
@@ -438,13 +438,13 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
 
           {/* Before vs After Comparison */}
           {restyleResultUrl && (
-            <div className="pt-3 border-t border-neutral-100 space-y-2.5">
+            <div className="pt-3 border-t border-white/10 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-black">Before & After Preview</span>
+                <span className="text-xs font-semibold text-[#FFFFFF]">Before & After Preview</span>
                 <button
                   type="button"
                   onClick={() => setShowOriginalCompare((p) => !p)}
-                  className="px-2.5 py-1 rounded-md bg-neutral-100 hover:bg-neutral-200 text-[11px] font-semibold text-black cursor-pointer"
+                  className="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-[#FFFFFF] cursor-pointer"
                 >
                   {showOriginalCompare ? 'Viewing: Original' : 'Viewing: AI Restyled'}
                 </button>
@@ -453,8 +453,8 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
               <div className="grid grid-cols-2 gap-2.5">
                 <div
                   onClick={() => setShowOriginalCompare(true)}
-                  className={`rounded-lg overflow-hidden cursor-pointer ${
-                    showOriginalCompare ? 'ring-2 ring-blue-600' : ''
+                  className={`rounded-lg overflow-hidden cursor-pointer bg-[#090A0D] ${
+                    showOriginalCompare ? 'ring-2 ring-[#2463EB]' : 'border border-white/10'
                   }`}
                 >
                   <img
@@ -462,14 +462,14 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                     alt="Before"
                     className="w-full h-28 object-cover"
                   />
-                  <div className="py-1 text-[11px] font-semibold text-neutral-900 text-center">
+                  <div className="py-1 text-[11px] font-semibold text-[#A0A2AA] text-center">
                     Original
                   </div>
                 </div>
                 <div
                   onClick={() => setShowOriginalCompare(false)}
-                  className={`rounded-lg overflow-hidden cursor-pointer ${
-                    !showOriginalCompare ? 'ring-2 ring-blue-600' : ''
+                  className={`rounded-lg overflow-hidden cursor-pointer bg-[#090A0D] ${
+                    !showOriginalCompare ? 'ring-2 ring-[#2463EB]' : 'border border-white/10'
                   }`}
                 >
                   <img
@@ -477,13 +477,13 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                     alt="After AI Restyle"
                     className="w-full h-28 object-cover"
                   />
-                  <div className="py-1 text-[11px] font-semibold text-blue-600 text-center">
+                  <div className="py-1 text-[11px] font-semibold text-[#2463EB] text-center">
                     AI Restyled
                   </div>
                 </div>
               </div>
 
-              {restyleNote && <p className="text-[11px] text-neutral-900">{restyleNote}</p>}
+              {restyleNote && <p className="text-[11px] text-[#A0A2AA]">{restyleNote}</p>}
 
               <div className="flex items-center gap-2">
                 <button
@@ -492,7 +492,7 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                     onAcceptRestyledImage(restyleResultUrl);
                     setRestyleResultUrl(null);
                   }}
-                  className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 py-2 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>Use Restyled Image</span>
@@ -500,7 +500,7 @@ export const AiRestylePanel: React.FC<AiRestylePanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setRestyleResultUrl(null)}
-                  className="px-3 py-2 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-xs font-semibold cursor-pointer"
+                  className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-[#FFFFFF] text-xs font-semibold cursor-pointer"
                 >
                   Discard
                 </button>

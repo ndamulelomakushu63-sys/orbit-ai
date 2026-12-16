@@ -375,44 +375,131 @@ export async function requestMicrophoneAudioOnlyStream(): Promise<MicStreamResul
   }
 }
 
-export type GalleryPermissionStatus = 'prompt' | 'granted' | 'denied' | 'unavailable';
+export type GalleryPermissionStatus =
+  | 'prompt'
+  | 'granted'
+  | 'limited'
+  | 'denied'
+  | 'unavailable';
 
 export interface GalleryPermissionResult {
   status: GalleryPermissionStatus;
+  isLimited?: boolean;
+  hasNativeLibraryBridge?: boolean;
   errorTitle?: string;
   errorMessage?: string;
   canOpenNativeSettings?: boolean;
 }
 
+function hasAndroidNativeMediaBridge(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as any;
+  return Boolean(
+    w.Capacitor?.Plugins?.Media ||
+      w.Capacitor?.Plugins?.MediaLibrary ||
+      w.AndroidBridge?.getDeviceMedia ||
+      w.AndroidBridge?.getRecentMedia ||
+      w.AndroidBridge?.getGalleryMedia
+  );
+}
+
 /**
- * Requests Android / native container media library permissions ONLY when the user
- * actively taps to pick device photos/videos. Standard web browsers & Android Chrome
- * use the OS-level file picker safely with zero upfront permission dialog needed.
+ * Checks the current Android / Capacitor media permission state without forcing an unwanted prompt.
  */
-export async function requestDeviceMediaLibraryPermission(): Promise<GalleryPermissionResult> {
+export async function queryDeviceMediaLibraryPermission(): Promise<GalleryPermissionResult> {
+  const hasNative = hasAndroidNativeMediaBridge();
   if (typeof window === 'undefined') {
-    return { status: 'granted' };
+    return { status: 'granted', hasNativeLibraryBridge: hasNative };
   }
 
   const w = window as any;
 
-  // 1. Optional native Android WebView / Capacitor bridge support when packaged for Android
   try {
     const capCamera = w.Capacitor?.Plugins?.Camera;
     if (capCamera && typeof capCamera.checkPermissions === 'function') {
       const current = await capCamera.checkPermissions();
       const photosState = String(current?.photos || '').toLowerCase();
-      if (photosState === 'granted' || photosState === 'limited') {
-        return { status: 'granted' };
+      if (photosState === 'limited') {
+        return { status: 'limited', isLimited: true, hasNativeLibraryBridge: hasNative };
+      }
+      if (photosState === 'granted') {
+        return { status: 'granted', hasNativeLibraryBridge: hasNative };
+      }
+      if (photosState === 'denied') {
+        return {
+          status: 'denied',
+          hasNativeLibraryBridge: hasNative,
+          canOpenNativeSettings: Boolean(w.Capacitor?.Plugins?.App || w.AndroidBridge?.openAppSettings),
+          errorTitle: 'Photos & Videos Permission Needed',
+          errorMessage:
+            'Allow Photos and Videos access in Android Settings -> Apps -> Creator X -> Permissions to load your gallery.'
+        };
+      }
+      return { status: 'prompt', hasNativeLibraryBridge: hasNative };
+    }
+
+    if (w.AndroidBridge && typeof w.AndroidBridge.getMediaPermissionStatus === 'function') {
+      const state = String(await Promise.resolve(w.AndroidBridge.getMediaPermissionStatus())).toLowerCase();
+      if (state === 'limited') {
+        return { status: 'limited', isLimited: true, hasNativeLibraryBridge: hasNative };
+      }
+      if (state === 'granted') {
+        return { status: 'granted', hasNativeLibraryBridge: hasNative };
+      }
+      if (state === 'denied') {
+        return {
+          status: 'denied',
+          hasNativeLibraryBridge: hasNative,
+          canOpenNativeSettings: typeof w.AndroidBridge.openAppSettings === 'function',
+          errorTitle: 'Storage / Media Access Blocked',
+          errorMessage:
+            'Grant Photos & Videos permission in Android App Settings, then tap Retry.'
+        };
+      }
+      return { status: 'prompt', hasNativeLibraryBridge: hasNative };
+    }
+  } catch {
+    // Fall back safely
+  }
+
+  return { status: 'prompt', hasNativeLibraryBridge: hasNative };
+}
+
+/**
+ * Requests Android / native container media library permissions (supporting Full & Limited access).
+ * Standard web browsers & Android Chrome use the OS File/Directory Picker safely.
+ */
+export async function requestDeviceMediaLibraryPermission(): Promise<GalleryPermissionResult> {
+  const hasNative = hasAndroidNativeMediaBridge();
+  if (typeof window === 'undefined') {
+    return { status: 'granted', hasNativeLibraryBridge: hasNative };
+  }
+
+  const w = window as any;
+
+  try {
+    const capCamera = w.Capacitor?.Plugins?.Camera;
+    if (capCamera && typeof capCamera.checkPermissions === 'function') {
+      const current = await capCamera.checkPermissions();
+      const photosState = String(current?.photos || '').toLowerCase();
+      if (photosState === 'limited') {
+        return { status: 'limited', isLimited: true, hasNativeLibraryBridge: hasNative };
+      }
+      if (photosState === 'granted') {
+        return { status: 'granted', hasNativeLibraryBridge: hasNative };
       }
       if (typeof capCamera.requestPermissions === 'function') {
         const requested = await capCamera.requestPermissions({ permissions: ['photos'] });
         const nextState = String(requested?.photos || '').toLowerCase();
-        if (nextState === 'granted' || nextState === 'limited') {
-          return { status: 'granted' };
+        if (nextState === 'limited') {
+          return { status: 'limited', isLimited: true, hasNativeLibraryBridge: hasNative };
+        }
+        if (nextState === 'granted') {
+          return { status: 'granted', hasNativeLibraryBridge: hasNative };
         }
         return {
           status: 'denied',
+          hasNativeLibraryBridge: hasNative,
           canOpenNativeSettings: Boolean(w.Capacitor?.Plugins?.App || w.AndroidBridge?.openAppSettings),
           errorTitle: 'Photos & Videos Permission Needed',
           errorMessage:
@@ -422,20 +509,27 @@ export async function requestDeviceMediaLibraryPermission(): Promise<GalleryPerm
     }
 
     if (w.AndroidBridge && typeof w.AndroidBridge.requestMediaPermission === 'function') {
-      const allowed = await Promise.resolve(w.AndroidBridge.requestMediaPermission());
-      if (!allowed) {
-        return {
-          status: 'denied',
-          canOpenNativeSettings: typeof w.AndroidBridge.openAppSettings === 'function',
-          errorTitle: 'Storage / Media Access Blocked',
-          errorMessage:
-            'Grant Photos & Videos permission in Android App Settings, then tap Retry Access.'
-        };
+      const result = await Promise.resolve(w.AndroidBridge.requestMediaPermission());
+      const str = String(result).toLowerCase();
+      if (str === 'limited') {
+        return { status: 'limited', isLimited: true, hasNativeLibraryBridge: hasNative };
       }
+      if (result === true || str === 'granted') {
+        return { status: 'granted', hasNativeLibraryBridge: hasNative };
+      }
+      return {
+        status: 'denied',
+        hasNativeLibraryBridge: hasNative,
+        canOpenNativeSettings: typeof w.AndroidBridge.openAppSettings === 'function',
+        errorTitle: 'Storage / Media Access Blocked',
+        errorMessage:
+          'Grant Photos & Videos permission in Android App Settings, then tap Retry.'
+      };
     }
   } catch {
     return {
       status: 'denied',
+      hasNativeLibraryBridge: hasNative,
       canOpenNativeSettings: Boolean(w.AndroidBridge?.openAppSettings || w.Capacitor?.Plugins?.App),
       errorTitle: 'Media Library Access Blocked',
       errorMessage:
@@ -443,7 +537,7 @@ export async function requestDeviceMediaLibraryPermission(): Promise<GalleryPerm
     };
   }
 
-  return { status: 'granted' };
+  return { status: 'granted', hasNativeLibraryBridge: hasNative };
 }
 
 export function openDeviceMediaSettingsGuidance(): boolean {

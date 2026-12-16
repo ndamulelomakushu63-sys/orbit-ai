@@ -1,31 +1,30 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
-  Sliders,
-  Crop,
-  Scissors,
-  Type as TypeIcon,
+  X,
+  Undo2,
+  Redo2,
   Music,
-  Sparkles,
-  Play,
-  Pause,
+  SlidersHorizontal,
+  WandSparkles,
+  Crop,
+  RotateCw,
+  Type as TypeIcon,
+  Scissors,
   Volume2,
   VolumeX,
-  RotateCw,
+  Play,
+  Pause,
   FlipHorizontal2,
   FlipVertical2,
   RotateCcw,
   Trash2,
   Plus,
   AlertCircle,
-  BookmarkCheck,
   Mic,
   Square,
-  Sticker,
-  Eye,
-  EyeOff,
   ChevronDown,
-  SlidersHorizontal
+  Sparkles,
+  RefreshCw
 } from 'lucide-react';
 import { CreatorSound } from '../../../types';
 import {
@@ -78,26 +77,39 @@ interface MediaEditorProps {
   onRevertRestyledImage: () => void;
   hasAcceptedRestyle: boolean;
   onBack: () => void;
-  onSaveDraft: (exported?: MediaExportResult) => Promise<void> | void;
   onContinueToPublish: (result: MediaExportResult) => void;
   initialDurationHint?: number;
+  clipItems?: {
+    id: string;
+    url: string;
+    thumbnailUrl?: string;
+    type: 'video' | 'image';
+    name: string;
+  }[];
+  activeClipIndex?: number;
+  onSelectClipItem?: (index: number) => void;
+  onRemoveClipItem?: (id: string) => void;
+  onAddMoreMedia?: () => void;
+  onReplaceMedia?: () => void;
+  autoCutNotice?: string | null;
+  onDismissAutoCutNotice?: () => void;
 }
 
-type EditorTab =
+type EditorTool =
   | 'music'
-  | 'text'
-  | 'stickers'
   | 'filters'
+  | 'ai'
+  | 'effects'
   | 'crop'
+  | 'rotate'
+  | 'text'
   | 'trim'
-  | 'voiceover'
-  | 'volume'
-  | 'ai';
+  | 'volume';
 
-const TEXT_COLORS = ['#FFFFFF', '#000000', '#2563EB', '#DC2626', '#FACC15'];
+const TEXT_COLORS = ['#FFFFFF', '#000000', '#2463EB', '#E32636', '#FACC15'];
 const FONT_OPTIONS: { id: StudioOverlayFont; label: string }[] = [
   { id: 'sans', label: 'Sans' },
-  { id: 'display', label: 'Bold Display' },
+  { id: 'display', label: 'Bold' },
   { id: 'serif', label: 'Serif' },
   { id: 'mono', label: 'Mono' }
 ];
@@ -107,6 +119,14 @@ function formatTime(sec: number): string {
   const mins = Math.floor(s / 60);
   const rem = s % 60;
   return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
+}
+
+function cloneEditState(state: MediaEditState): MediaEditState {
+  return {
+    ...state,
+    textOverlays: state.textOverlays.map((t) => ({ ...t })),
+    stickerOverlays: (state.stickerOverlays || []).map((s) => ({ ...s }))
+  };
 }
 
 export const MediaEditor: React.FC<MediaEditorProps> = ({
@@ -124,21 +144,82 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   onRevertRestyledImage,
   hasAcceptedRestyle,
   onBack,
-  onSaveDraft,
   onContinueToPublish,
-  initialDurationHint = 15
+  initialDurationHint = 15,
+  clipItems,
+  activeClipIndex = 0,
+  onSelectClipItem,
+  onRemoveClipItem,
+  onAddMoreMedia,
+  onReplaceMedia,
+  autoCutNotice,
+  onDismissAutoCutNotice
 }) => {
   const isMultiSlideshow = Boolean(multiImageUrls && multiImageUrls.length > 1);
   const isTimedMedia = mediaType === 'video' || isMultiSlideshow;
 
-  const [activeTab, setActiveTab] = useState<EditorTab | null>(null);
-  const [isPreviewOnly, setIsPreviewOnly] = useState(false);
+  const [activeTool, setActiveTool] = useState<EditorTool | null>(null);
+  const [effectsSubTab, setEffectsSubTab] = useState<'stamps' | 'ai'>('stamps');
   const [isPlayingPreview, setIsPlayingPreview] = useState(true);
   const [isPreviewMuted, setIsPreviewMuted] = useState(false);
 
+  // Undo / Redo History Stack
+  const [pastHistory, setPastHistory] = useState<MediaEditState[]>([]);
+  const [futureHistory, setFutureHistory] = useState<MediaEditState[]>([]);
+  const latestEditStateRef = useRef<MediaEditState>(editState);
+  latestEditStateRef.current = editState;
+  const gestureSnapshotRef = useRef<MediaEditState | null>(null);
+
+  const commitEditChange = useCallback(
+    (updater: (prev: MediaEditState) => MediaEditState) => {
+      const current = latestEditStateRef.current;
+      const next = updater(current);
+      if (JSON.stringify(current) === JSON.stringify(next)) return;
+      setPastHistory((prev) => [...prev.slice(-24), cloneEditState(current)]);
+      setFutureHistory([]);
+      onChangeEditState(next);
+    },
+    [onChangeEditState]
+  );
+
+  const beginContinuousGesture = useCallback(() => {
+    if (!gestureSnapshotRef.current) {
+      gestureSnapshotRef.current = cloneEditState(latestEditStateRef.current);
+    }
+  }, []);
+
+  const endContinuousGesture = useCallback(() => {
+    const startSnap = gestureSnapshotRef.current;
+    gestureSnapshotRef.current = null;
+    if (!startSnap) return;
+    const current = latestEditStateRef.current;
+    if (JSON.stringify(startSnap) !== JSON.stringify(current)) {
+      setPastHistory((prev) => [...prev.slice(-24), startSnap]);
+      setFutureHistory([]);
+    }
+  }, []);
+
+  const handleUndo = () => {
+    if (pastHistory.length === 0) return;
+    const previous = pastHistory[pastHistory.length - 1];
+    const current = cloneEditState(latestEditStateRef.current);
+    setPastHistory((prev) => prev.slice(0, -1));
+    setFutureHistory((prev) => [current, ...prev.slice(0, 24)]);
+    onChangeEditState(previous);
+  };
+
+  const handleRedo = () => {
+    if (futureHistory.length === 0) return;
+    const nextState = futureHistory[0];
+    const current = cloneEditState(latestEditStateRef.current);
+    setFutureHistory((prev) => prev.slice(1));
+    setPastHistory((prev) => [...prev.slice(-24), current]);
+    onChangeEditState(nextState);
+  };
+
   // Media duration / slideshow playback state
   const [mediaDuration, setMediaDuration] = useState<number>(
-    isMultiSlideshow ? (multiImageUrls!.length * 3) : initialDurationHint
+    isMultiSlideshow ? multiImageUrls!.length * 3 : initialDurationHint
   );
   const [currentTime, setCurrentTime] = useState<number>(0);
 
@@ -149,10 +230,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   const [newOverlayFont, setNewOverlayFont] = useState<StudioOverlayFont>('sans');
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
 
-  // Sticker overlay selection state
+  // Sticker / stamp overlay state
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
 
-  // Voiceover recording state (requested lazily on Record tap)
+  // Voiceover recording state (requested lazily inside Volume)
   const [isRecordingVoiceover, setIsRecordingVoiceover] = useState(false);
   const [voiceoverSeconds, setVoiceoverSeconds] = useState(0);
   const [voiceoverError, setVoiceoverError] = useState<string | null>(null);
@@ -388,7 +469,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
           voiceTimerRef.current = null;
         }
         setIsRecordingVoiceover(false);
-        onChangeEditState((prev) => ({
+        commitEditChange((prev) => ({
           ...prev,
           voiceoverUrl: url,
           voiceoverVolume: prev.voiceoverVolume ?? 100
@@ -431,12 +512,12 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
 
   // Pointer drag handlers for text, stickers, and crop pan
   const handleStagePointerDown = (e: React.PointerEvent) => {
-    if (isPreviewOnly) return;
-    if (activeTab !== 'crop') {
+    if (activeTool !== 'crop') {
       setSelectedOverlayId(null);
       setSelectedStickerId(null);
       return;
     }
+    beginContinuousGesture();
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     dragStateRef.current = {
       kind: 'pan',
@@ -448,21 +529,22 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   };
 
   const handleOverlayPointerDown = (overlayId: string, e: React.PointerEvent) => {
-    if (isPreviewOnly) return;
     e.stopPropagation();
+    beginContinuousGesture();
     setSelectedOverlayId(overlayId);
     setSelectedStickerId(null);
-    setActiveTab('text');
+    setActiveTool('text');
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     dragStateRef.current = { kind: 'overlay', overlayId };
   };
 
   const handleStickerPointerDown = (stickerId: string, e: React.PointerEvent) => {
-    if (isPreviewOnly) return;
     e.stopPropagation();
+    beginContinuousGesture();
     setSelectedStickerId(stickerId);
     setSelectedOverlayId(null);
-    setActiveTab('stickers');
+    setActiveTool('effects');
+    setEffectsSubTab('stamps');
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     dragStateRef.current = { kind: 'sticker', stickerId };
   };
@@ -502,7 +584,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   };
 
   const handleStagePointerUp = () => {
-    dragStateRef.current = null;
+    if (dragStateRef.current) {
+      dragStateRef.current = null;
+      endContinuousGesture();
+    }
   };
 
   const handleAddTextOverlay = () => {
@@ -519,7 +604,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
       startTime: 0,
       endTime: isTimedMedia ? Number(mediaDuration.toFixed(1)) : 0
     };
-    onChangeEditState((prev) => ({
+    commitEditChange((prev) => ({
       ...prev,
       textOverlays: [...prev.textOverlays, newOverlay]
     }));
@@ -528,7 +613,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   };
 
   const handleRemoveOverlay = (id: string) => {
-    onChangeEditState((prev) => ({
+    commitEditChange((prev) => ({
       ...prev,
       textOverlays: prev.textOverlays.filter((o) => o.id !== id)
     }));
@@ -549,7 +634,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
       startTime: 0,
       endTime: isTimedMedia ? Number(mediaDuration.toFixed(1)) : 0
     };
-    onChangeEditState((prev) => ({
+    commitEditChange((prev) => ({
       ...prev,
       stickerOverlays: [...(prev.stickerOverlays || []), nextSticker]
     }));
@@ -557,7 +642,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   };
 
   const handleRemoveSticker = (id: string) => {
-    onChangeEditState((prev) => ({
+    commitEditChange((prev) => ({
       ...prev,
       stickerOverlays: (prev.stickerOverlays || []).filter((s) => s.id !== id)
     }));
@@ -565,9 +650,8 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   };
 
   const runExport = async (): Promise<MediaExportResult> => {
-    // Multi-photo slideshow compilation -> video reel
     if (isMultiSlideshow && multiImageUrls && multiImageUrls.length > 1) {
-      setExportStatus('Compiling multi-photo reel...');
+      setExportStatus('Compiling photo reel...');
       setExportPct(10);
       const exported = await exportMultiPhotoSlideshow(multiImageUrls, editState, {
         secondsPerSlide: 3,
@@ -595,7 +679,6 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
           editorBakedAudio: false
         };
       }
-      // If voiceover or music was added onto a single still image, compile as short timed clip if audio present, else crisp JPEG
       if (editState.voiceoverUrl) {
         setExportStatus('Mixing photo & voiceover...');
         setExportPct(12);
@@ -628,11 +711,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
       };
     }
 
-    // Video export (fast-path automatically returned if untouched)
     setExportStatus(
       hasNonTrivialEdits(editState, Boolean(selectedSound?.audioUrl), mediaDuration)
-        ? 'Rendering filters, overlays & audio...'
-        : 'Preparing video clip...'
+        ? 'Applying edits...'
+        : 'Preparing video...'
     );
     setExportPct(8);
 
@@ -676,24 +758,6 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
     }
   };
 
-  const handleQuickDraft = async () => {
-    setExportError(null);
-    setIsExporting(true);
-    setExportPct(10);
-    videoRef.current?.pause();
-    musicAudioRef.current?.pause();
-    voiceoverAudioRef.current?.pause();
-
-    try {
-      const result = await runExport();
-      await onSaveDraft(result);
-      setIsExporting(false);
-    } catch (err: any) {
-      setIsExporting(false);
-      setExportError(err?.message || 'Failed to save draft.');
-    }
-  };
-
   const previewCssFilter = computeCanvasFilterString(editState);
   const previewCssTransform = [
     `translate(${editState.panX * 20}%, ${editState.panY * 20}%)`,
@@ -707,7 +771,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
     editState.aspectRatio === '1:1'
       ? 'aspect-square w-full max-w-[360px] max-h-full'
       : editState.aspectRatio === '16:9'
-      ? 'aspect-video w-full max-w-[480px]'
+      ? 'aspect-video w-full max-w-[520px]'
       : 'aspect-[9/16] h-full max-h-full w-auto max-w-full';
 
   const currentSlideIdx = isMultiSlideshow
@@ -715,653 +779,643 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
     : 0;
   const activeVisualUrl = isMultiSlideshow ? multiImageUrls![currentSlideIdx] : sourceUrl;
 
-  const rightRailTools: { id: EditorTab; label: string; icon: React.ReactNode; badge?: boolean }[] = [
-    { id: 'music', label: 'Sound', icon: <Music className="w-[18px] h-[18px]" />, badge: Boolean(selectedSound) },
-    { id: 'text', label: 'Text', icon: <TypeIcon className="w-[18px] h-[18px]" />, badge: editState.textOverlays.length > 0 },
-    { id: 'stickers', label: 'Stickers', icon: <Sticker className="w-[18px] h-[18px]" />, badge: (editState.stickerOverlays?.length || 0) > 0 },
-    { id: 'filters', label: 'Filters', icon: <Sliders className="w-[18px] h-[18px]" />, badge: editState.filterPreset !== 'natural' },
-    { id: 'crop', label: 'Crop', icon: <Crop className="w-[18px] h-[18px]" />, badge: editState.aspectRatio !== '9:16' || editState.zoom > 1 || editState.rotation !== 0 },
-    { id: 'trim', label: 'Trim', icon: <Scissors className="w-[18px] h-[18px]" /> },
-    { id: 'voiceover', label: 'Voiceover', icon: <Mic className="w-[18px] h-[18px]" />, badge: Boolean(editState.voiceoverUrl) },
-    { id: 'volume', label: 'Volume', icon: <SlidersHorizontal className="w-[18px] h-[18px]" /> },
-    { id: 'ai', label: 'AI', icon: <Sparkles className="w-[18px] h-[18px]" /> }
+  // Horizontal bottom studio toolbar (Music, Filters, AI Edit, Crop, Effects, Rotate, Text, Trim, Volume)
+  const bottomToolbarItems: {
+    id: EditorTool;
+    label: string;
+    icon: React.ReactNode;
+    activeDot?: boolean;
+  }[] = [
+    { id: 'music', label: 'Music', icon: <Music className="w-[19px] h-[19px]" />, activeDot: Boolean(selectedSound) },
+    { id: 'filters', label: 'Filters', icon: <SlidersHorizontal className="w-[19px] h-[19px]" />, activeDot: editState.filterPreset !== 'natural' },
+    { id: 'ai', label: 'AI Edit', icon: <Sparkles className="w-[19px] h-[19px]" />, activeDot: hasAcceptedRestyle },
+    { id: 'crop', label: 'Crop', icon: <Crop className="w-[19px] h-[19px]" />, activeDot: editState.aspectRatio !== '9:16' || editState.zoom > 1 },
+    { id: 'effects', label: 'Effects', icon: <WandSparkles className="w-[19px] h-[19px]" />, activeDot: (editState.stickerOverlays?.length || 0) > 0 },
+    { id: 'rotate', label: 'Rotate', icon: <RotateCw className="w-[19px] h-[19px]" />, activeDot: editState.rotation !== 0 || editState.flipH || editState.flipV },
+    { id: 'text', label: 'Text', icon: <TypeIcon className="w-[19px] h-[19px]" />, activeDot: editState.textOverlays.length > 0 },
+    { id: 'trim', label: 'Trim', icon: <Scissors className="w-[19px] h-[19px]" />, activeDot: mediaType === 'video' && (editState.trimStart > 0 || (editState.trimEnd > 0 && editState.trimEnd < mediaDuration)) },
+    { id: 'volume', label: 'Volume', icon: <Volume2 className="w-[19px] h-[19px]" />, activeDot: Boolean(editState.voiceoverUrl) || editState.originalVolume !== 100 }
   ];
 
   const selectedOverlay = editState.textOverlays.find((o) => o.id === selectedOverlayId) || null;
   const selectedSticker = (editState.stickerOverlays || []).find((s) => s.id === selectedStickerId) || null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden select-none">
+    <div className="fixed inset-0 z-50 bg-[#090A0D] text-[#FFFFFF] flex flex-col overflow-hidden select-none">
       <audio ref={musicAudioRef} crossOrigin="anonymous" className="hidden" />
       <audio ref={voiceoverAudioRef} className="hidden" />
 
-      {/* Minimal Top Overlay Bar */}
-      <header className="px-4 pt-safe py-2.5 bg-black/90 border-b border-white/10 flex items-center justify-between shrink-0 z-30">
+      {/* BLOCK 8 TOP BAR: Close | Undo | Redo | Next */}
+      <header className="px-3.5 pt-safe py-2.5 bg-[#090A0D] border-b border-white/10 flex items-center justify-between shrink-0 z-30">
         <button
           type="button"
           onClick={onBack}
           disabled={isExporting}
-          className="min-h-[40px] flex items-center gap-1.5 text-xs font-semibold text-white hover:text-neutral-300 cursor-pointer disabled:opacity-50"
+          className="min-w-[44px] min-h-[44px] -ml-1.5 rounded-full hover:bg-[#17181D] flex items-center justify-center text-[#FFFFFF] cursor-pointer disabled:opacity-40"
+          aria-label="Close editor"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back</span>
+          <X className="w-6 h-6 stroke-[1.75]" />
         </button>
-
-        {selectedSound && !isPreviewOnly ? (
-          <button
-            type="button"
-            onClick={() => setActiveTab('music')}
-            className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/15 text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer max-w-[175px]"
-          >
-            <Music className="w-3 h-3 text-blue-400 shrink-0" />
-            <span className="truncate">{selectedSound.title}</span>
-          </button>
-        ) : (
-          <span className="text-xs font-bold tracking-[0.08em] uppercase text-white">
-            CREATOR <span className="text-red-600">X</span>
-          </span>
-        )}
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              setIsPreviewOnly((p) => !p);
-              setSelectedOverlayId(null);
-              setSelectedStickerId(null);
-            }}
-            className={`min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer ${
-              isPreviewOnly ? 'bg-blue-600 text-white' : 'bg-white/10 hover:bg-white/15 text-white'
-            }`}
-            title={isPreviewOnly ? 'Exit Preview' : 'Preview Fullscreen'}
+            onClick={handleUndo}
+            disabled={isExporting || pastHistory.length === 0}
+            className="min-w-[40px] min-h-[40px] rounded-full bg-[#17181D] hover:bg-white/15 flex items-center justify-center text-[#FFFFFF] disabled:text-[#A0A2AA] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            aria-label="Undo"
+            title="Undo"
           >
-            {isPreviewOnly ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{isPreviewOnly ? 'Edit' : 'Preview'}</span>
+            <Undo2 className="w-[18px] h-[18px]" />
           </button>
-
-          {!isPreviewOnly && (
-            <button
-              type="button"
-              onClick={handleQuickDraft}
-              disabled={isExporting}
-              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
-              title="Save Draft"
-            >
-              <BookmarkCheck className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Draft</span>
-            </button>
-          )}
-
           <button
             type="button"
-            onClick={handleNext}
-            disabled={isExporting}
-            className="min-h-[40px] px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shadow-sm"
+            onClick={handleRedo}
+            disabled={isExporting || futureHistory.length === 0}
+            className="min-w-[40px] min-h-[40px] rounded-full bg-[#17181D] hover:bg-white/15 flex items-center justify-center text-[#FFFFFF] disabled:text-[#A0A2AA] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            aria-label="Redo"
+            title="Redo"
           >
-            Next
+            <Redo2 className="w-[18px] h-[18px]" />
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={handleNext}
+          disabled={isExporting}
+          className="min-h-[38px] px-5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-[#FFFFFF] text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+        >
+          Next
+        </button>
       </header>
 
-      {/* Main Studio Stage + Compact Tool Rail / Drawer */}
-      <div className="flex-1 relative flex flex-col lg:flex-row min-h-0 overflow-hidden bg-neutral-950">
-        {/* Dominant Dark Stage */}
-        <div className="relative flex-1 min-h-0 flex flex-col items-center justify-center p-2.5 sm:p-4 overflow-hidden">
-          {exportError && !activeTab && (
-            <div className="absolute top-3 inset-x-4 z-30 mx-auto max-w-md py-2 px-3 rounded-xl bg-red-950/95 border border-red-500/40 text-xs text-red-100 flex items-center gap-2 shadow-xl">
-              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-              <span className="flex-1">{exportError}</span>
+      {/* CENTER: Large Full-Height Aspect-Ratio Preview Canvas */}
+      <div className="relative flex-1 min-h-0 flex flex-col items-center justify-center p-2.5 sm:p-4 bg-[#090A0D] overflow-hidden">
+        {exportError && !activeTool && (
+          <div className="absolute top-3 inset-x-4 z-30 mx-auto max-w-md py-2 px-3 rounded-lg bg-[#17181D] border border-[#E32636]/60 text-xs text-white flex items-center gap-2 shadow-xl">
+            <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0" />
+            <span className="flex-1">{exportError}</span>
+            <button
+              type="button"
+              onClick={() => setExportError(null)}
+              className="min-w-[32px] min-h-[32px] flex items-center justify-center text-[#A0A2AA] hover:text-white cursor-pointer"
+              aria-label="Dismiss error"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {autoCutNotice && !exportError && !activeTool && (
+          <div className="absolute top-14 inset-x-4 z-20 mx-auto max-w-sm py-1.5 px-3 rounded-full bg-[#17181D]/95 border border-[#2463EB]/60 text-[11px] font-medium text-white flex items-center justify-between gap-2 shadow-lg">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 text-[#2463EB] shrink-0" />
+              <span className="truncate">{autoCutNotice}</span>
+            </div>
+            {onDismissAutoCutNotice && (
               <button
                 type="button"
-                onClick={() => setExportError(null)}
-                className="min-w-[32px] min-h-[32px] flex items-center justify-center text-red-200 hover:text-white cursor-pointer"
-                aria-label="Dismiss export error"
+                onClick={onDismissAutoCutNotice}
+                className="text-[#A0A2AA] hover:text-white px-1 cursor-pointer shrink-0"
+                aria-label="Dismiss AutoCut notice"
               >
                 ×
               </button>
-            </div>
-          )}
-
-          {/* Top-left Playback / Slideshow Indicator */}
-          <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
-            {(isTimedMedia || Boolean(selectedSound?.audioUrl) || Boolean(editState.voiceoverUrl)) && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setIsPlayingPreview((p) => !p)}
-                  className="w-9 h-9 rounded-full bg-black/70 border border-white/15 text-white flex items-center justify-center hover:bg-black cursor-pointer"
-                  aria-label={isPlayingPreview ? 'Pause preview' : 'Play preview'}
-                >
-                  {isPlayingPreview ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsPreviewMuted((m) => !m)}
-                  className="w-9 h-9 rounded-full bg-black/70 border border-white/15 text-white flex items-center justify-center hover:bg-black cursor-pointer"
-                  aria-label={isPreviewMuted ? 'Unmute preview' : 'Mute preview'}
-                >
-                  {isPreviewMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                </button>
-              </>
             )}
+          </div>
+        )}
 
+        {/* Playback & Mute Overlay Controls */}
+        {(isTimedMedia || Boolean(selectedSound?.audioUrl) || Boolean(editState.voiceoverUrl)) && (
+          <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsPlayingPreview((p) => !p)}
+              className="w-9 h-9 rounded-full bg-[#17181D]/90 border border-white/15 text-white flex items-center justify-center hover:bg-[#17181D] cursor-pointer"
+              aria-label={isPlayingPreview ? 'Pause preview' : 'Play preview'}
+            >
+              {isPlayingPreview ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsPreviewMuted((m) => !m)}
+              className="w-9 h-9 rounded-full bg-[#17181D]/90 border border-white/15 text-white flex items-center justify-center hover:bg-[#17181D] cursor-pointer"
+              aria-label={isPreviewMuted ? 'Unmute preview' : 'Mute preview'}
+            >
+              {isPreviewMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
             {isMultiSlideshow && (
-              <span className="px-2.5 py-1 rounded-full bg-black/70 border border-white/15 text-[11px] font-semibold tabular-nums text-white">
-                Slide {currentSlideIdx + 1} / {multiImageUrls!.length}
+              <span className="px-2.5 py-1 rounded-md bg-[#17181D]/90 border border-white/15 text-[11px] font-semibold tabular-nums text-white">
+                {currentSlideIdx + 1} / {multiImageUrls!.length}
               </span>
             )}
           </div>
+        )}
 
-          {/* Aspect-Ratio Preview Canvas */}
-          <div
-            ref={stageFrameRef}
-            onPointerDown={handleStagePointerDown}
-            onPointerMove={handleStagePointerMove}
-            onPointerUp={handleStagePointerUp}
-            onPointerCancel={handleStagePointerUp}
-            className={`relative overflow-hidden rounded-xl bg-black border border-white/15 shadow-2xl flex items-center justify-center touch-none ${aspectClass}`}
+        {/* Selected Music Pill if chosen */}
+        {selectedSound && (
+          <button
+            type="button"
+            onClick={() => setActiveTool('music')}
+            className="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-full bg-[#17181D]/90 border border-white/15 text-white text-[11px] font-medium flex items-center gap-1.5 max-w-[170px] cursor-pointer hover:bg-[#17181D]"
           >
-            {mediaType === 'video' && !isMultiSlideshow ? (
-              <video
-                ref={videoRef}
-                src={sourceUrl}
-                playsInline
-                autoPlay
-                loop={false}
-                onLoadedMetadata={(e) => {
-                  const dur = e.currentTarget.duration;
-                  if (dur && isFinite(dur)) {
-                    setMediaDuration(Number(dur.toFixed(1)));
-                  }
-                }}
-                onTimeUpdate={handleVideoTimeUpdate}
+            <Music className="w-3 h-3 text-[#2463EB] shrink-0" />
+            <span className="truncate">{selectedSound.title}</span>
+          </button>
+        )}
+
+        <div
+          ref={stageFrameRef}
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerUp}
+          onPointerCancel={handleStagePointerUp}
+          className={`relative overflow-hidden rounded-xl bg-black border border-white/12 shadow-2xl flex items-center justify-center touch-none ${aspectClass}`}
+        >
+          {mediaType === 'video' && !isMultiSlideshow ? (
+            <video
+              ref={videoRef}
+              src={sourceUrl}
+              playsInline
+              autoPlay
+              loop={false}
+              onLoadedMetadata={(e) => {
+                const dur = e.currentTarget.duration;
+                if (dur && isFinite(dur)) {
+                  setMediaDuration(Number(dur.toFixed(1)));
+                }
+              }}
+              onTimeUpdate={handleVideoTimeUpdate}
+              style={{
+                filter: previewCssFilter,
+                transform: previewCssTransform
+              }}
+              className="w-full h-full object-cover pointer-events-none transition-transform duration-75"
+            />
+          ) : (
+            <img
+              src={activeVisualUrl}
+              alt="Editing studio preview"
+              style={{
+                filter: previewCssFilter,
+                transform: previewCssTransform
+              }}
+              className="w-full h-full object-cover pointer-events-none transition-transform duration-75"
+            />
+          )}
+
+          {/* Sticker / Visual Stamp Overlays */}
+          {(editState.stickerOverlays || []).map((st) => {
+            if (!isOverlayActiveAtTime(st, currentTime, isTimedMedia)) return null;
+            const preset =
+              STUDIO_STICKER_PRESETS.find((p) => p.id === st.stickerId) || STUDIO_STICKER_PRESETS[0];
+            const isSelected = selectedStickerId === st.id;
+            return (
+              <div
+                key={st.id}
+                onPointerDown={(e) => handleStickerPointerDown(st.id, e)}
                 style={{
-                  filter: previewCssFilter,
-                  transform: previewCssTransform
+                  left: `${st.x}%`,
+                  top: `${st.y}%`,
+                  backgroundColor: preset.bgColor,
+                  color: preset.textColor,
+                  transform: `translate(-50%, -50%) scale(${st.size || 1}) rotate(${st.rotation || 0}deg)`
                 }}
-                className="w-full h-full object-cover pointer-events-none transition-transform duration-75"
-              />
-            ) : (
-              <img
-                src={activeVisualUrl}
-                alt="Studio preview"
-                style={{
-                  filter: previewCssFilter,
-                  transform: previewCssTransform
-                }}
-                className="w-full h-full object-cover pointer-events-none transition-transform duration-75"
-              />
-            )}
-
-            {/* Sticker Overlays */}
-            {(editState.stickerOverlays || []).map((st) => {
-              if (!isOverlayActiveAtTime(st, currentTime, isTimedMedia)) return null;
-              const preset =
-                STUDIO_STICKER_PRESETS.find((p) => p.id === st.stickerId) || STUDIO_STICKER_PRESETS[0];
-              const isSelected = !isPreviewOnly && selectedStickerId === st.id;
-              return (
-                <div
-                  key={st.id}
-                  onPointerDown={(e) => handleStickerPointerDown(st.id, e)}
-                  style={{
-                    left: `${st.x}%`,
-                    top: `${st.y}%`,
-                    backgroundColor: preset.bgColor,
-                    color: preset.textColor,
-                    transform: `translate(-50%, -50%) scale(${st.size || 1}) rotate(${st.rotation || 0}deg)`
-                  }}
-                  className={`absolute px-3 py-1.5 rounded-lg font-bold text-[11px] tracking-wider uppercase shadow-lg flex items-center gap-1.5 whitespace-nowrap cursor-grab active:cursor-grabbing touch-none ${
-                    isSelected ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-black' : ''
-                  }`}
-                >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: preset.accentColor }}
-                  />
-                  <span>{st.label}</span>
-                </div>
-              );
-            })}
-
-            {/* Draggable Text Overlays */}
-            {editState.textOverlays.map((ov) => {
-              if (!isOverlayActiveAtTime(ov, currentTime, isTimedMedia)) return null;
-              const isSelected = !isPreviewOnly && selectedOverlayId === ov.id;
-              return (
-                <div
-                  key={ov.id}
-                  onPointerDown={(e) => handleOverlayPointerDown(ov.id, e)}
-                  style={{
-                    left: `${ov.x}%`,
-                    top: `${ov.y}%`,
-                    color: ov.color,
-                    fontFamily: OVERLAY_FONT_CSS[ov.fontFamily || 'sans'],
-                    fontSize: `${Math.max(14, Math.round(ov.size * 0.72))}px`,
-                    textShadow:
-                      ov.color === '#000000'
-                        ? '0 1px 4px rgba(255,255,255,0.85)'
-                        : '0 2px 6px rgba(0,0,0,0.8)'
-                  }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 font-bold whitespace-nowrap cursor-grab active:cursor-grabbing px-2 py-0.5 rounded-md touch-none ${
-                    isSelected ? 'ring-2 ring-blue-500 bg-black/25' : ''
-                  }`}
-                >
-                  {ov.text}
-                </div>
-              );
-            })}
-
-            {!isPreviewOnly && activeTab === 'crop' && (
-              <div className="absolute inset-0 pointer-events-none border-2 border-dashed border-white/40 flex items-end justify-center pb-2">
-                <span className="px-2 py-0.5 rounded bg-black/65 text-white text-[11px] font-medium">
-                  Drag to pan · {editState.aspectRatio}
-                </span>
+                className={`absolute px-3 py-1.5 rounded-lg font-bold text-[11px] tracking-wider uppercase shadow-lg flex items-center gap-1.5 whitespace-nowrap cursor-grab active:cursor-grabbing touch-none ${
+                  isSelected ? 'ring-2 ring-[#2463EB] ring-offset-2 ring-offset-[#090A0D]' : ''
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: preset.accentColor }}
+                />
+                <span>{st.label}</span>
               </div>
-            )}
-          </div>
+            );
+          })}
 
-          {isTimedMedia && (
-            <div className="mt-2 px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] font-medium tabular-nums text-white/90">
-              {formatTime(currentTime)} /{' '}
-              {formatTime(isMultiSlideshow ? mediaDuration : effectiveTrimEnd - effectiveTrimStart)}
+          {/* Draggable Text Overlays */}
+          {editState.textOverlays.map((ov) => {
+            if (!isOverlayActiveAtTime(ov, currentTime, isTimedMedia)) return null;
+            const isSelected = selectedOverlayId === ov.id;
+            return (
+              <div
+                key={ov.id}
+                onPointerDown={(e) => handleOverlayPointerDown(ov.id, e)}
+                style={{
+                  left: `${ov.x}%`,
+                  top: `${ov.y}%`,
+                  color: ov.color,
+                  fontFamily: OVERLAY_FONT_CSS[ov.fontFamily || 'sans'],
+                  fontSize: `${Math.max(14, Math.round(ov.size * 0.72))}px`,
+                  textShadow:
+                    ov.color === '#000000'
+                      ? '0 1px 4px rgba(255,255,255,0.85)'
+                      : '0 2px 6px rgba(0,0,0,0.8)'
+                }}
+                className={`absolute -translate-x-1/2 -translate-y-1/2 font-bold whitespace-nowrap cursor-grab active:cursor-grabbing px-2 py-0.5 rounded-md touch-none ${
+                  isSelected ? 'ring-2 ring-[#2463EB] bg-black/30' : ''
+                }`}
+              >
+                {ov.text}
+              </div>
+            );
+          })}
+
+          {activeTool === 'crop' && (
+            <div className="absolute inset-0 pointer-events-none border-2 border-dashed border-white/40 flex items-end justify-center pb-2">
+              <span className="px-2 py-0.5 rounded bg-[#090A0D]/80 text-white text-[11px] font-medium">
+                Drag to pan · {editState.aspectRatio}
+              </span>
             </div>
-          )}
-
-          {/* Compact Vertical Right-Side Studio Rail (Hidden in clean Preview Mode) */}
-          {!isPreviewOnly && (
-            <aside className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 max-h-[84%] overflow-y-auto no-scrollbar py-1">
-              {rightRailTools.map((tool) => {
-                const isActive = activeTab === tool.id;
-                return (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    onClick={() => setActiveTab((prev) => (prev === tool.id ? null : tool.id))}
-                    className="relative min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer group"
-                    aria-label={tool.label}
-                  >
-                    <div
-                      className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors backdrop-blur-md border ${
-                        isActive
-                          ? 'bg-blue-600 border-blue-400 text-white shadow-lg shadow-blue-600/30'
-                          : 'bg-black/70 border-white/20 text-white group-hover:bg-black/90'
-                      }`}
-                    >
-                      {tool.icon}
-                    </div>
-                    {tool.badge && !isActive && (
-                      <span className="absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-red-600 ring-2 ring-black" />
-                    )}
-                    <span className="text-[11px] font-medium text-white/95 drop-shadow">
-                      {tool.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </aside>
-          )}
-
-          {/* Floating Preview Mode Exit Pill */}
-          {isPreviewOnly && (
-            <button
-              type="button"
-              onClick={() => setIsPreviewOnly(false)}
-              className="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-black/80 border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xl"
-            >
-              <EyeOff className="w-3.5 h-3.5" />
-              <span>Exit Preview</span>
-            </button>
           )}
         </div>
 
-        {/* Active Tool Adjustment Drawer (Slides open when a right-rail tool is selected) */}
-        {!isPreviewOnly && activeTab && (
-          <div className="bg-white text-black border-t lg:border-t-0 lg:border-l border-neutral-200 w-full lg:w-[410px] max-h-[45vh] lg:max-h-full lg:h-full flex flex-col shrink-0 z-30">
-            <div className="px-4 py-2.5 border-b border-neutral-100 flex items-center justify-between shrink-0">
-              <span className="text-xs font-semibold text-black">
-                {rightRailTools.find((t) => t.id === activeTab)?.label}
-              </span>
+        {/* Multi-Clip Switcher, Remove, Replace & Add More */}
+        {!activeTool && (onAddMoreMedia || onReplaceMedia || (clipItems && clipItems.length > 0)) && (
+          <div className="mt-2.5 flex items-center gap-1.5 max-w-full overflow-x-auto no-scrollbar z-20">
+            {(clipItems || []).map((clip, idx) => {
+              const active = idx === activeClipIndex;
+              return (
+                <div key={clip.id} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onSelectClipItem?.(idx)}
+                    className={`w-10 h-10 rounded-md overflow-hidden border transition-all cursor-pointer block ${
+                      active ? 'border-[#2463EB] ring-1 ring-[#2463EB]' : 'border-white/20 opacity-80 hover:opacity-100'
+                    }`}
+                  >
+                    {clip.type === 'video' && !clip.thumbnailUrl ? (
+                      <video
+                        src={clip.url}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <img
+                        src={clip.thumbnailUrl || clip.url}
+                        alt={clip.name}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                  </button>
+                  {onRemoveClipItem && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveClipItem(clip.id);
+                      }}
+                      className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#090A0D] border border-white/30 text-white flex items-center justify-center cursor-pointer hover:bg-[#E32636]"
+                      aria-label="Remove clip"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+
+            {onReplaceMedia && (
               <button
                 type="button"
-                onClick={() => setActiveTab(null)}
-                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-[11px] font-semibold text-black flex items-center gap-1 cursor-pointer"
+                onClick={onReplaceMedia}
+                className="h-10 px-2.5 rounded-md bg-[#17181D] hover:bg-white/15 border border-white/12 text-[#FFFFFF] text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                aria-label="Replace media"
               >
-                <ChevronDown className="w-3.5 h-3.5" />
-                <span>Done</span>
+                <RefreshCw className="w-3.5 h-3.5 text-[#A0A2AA]" />
+                <span>Replace</span>
               </button>
-            </div>
-
-            {exportError && (
-              <div className="mx-4 mt-2 py-2 px-3 rounded-lg bg-red-50 text-xs text-red-700 flex items-center gap-2 shrink-0">
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                <span className="flex-1">{exportError}</span>
-              </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {/* 1. ADD SOUND */}
-              {activeTab === 'music' && (
-                <div className="space-y-4">
-                  <div className="pb-3 border-b border-neutral-100 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Music className="w-5 h-5 text-neutral-900 stroke-[1.75] shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-black truncate">
-                          {selectedSound ? selectedSound.title : 'No Background Track'}
-                        </p>
-                        <p className="text-[11px] text-neutral-900 truncate">
-                          {selectedSound
-                            ? `${selectedSound.artist} · ${formatTime(selectedSound.durationSeconds)}`
-                            : 'Select licensed or original Creator X audio'}
-                        </p>
-                      </div>
-                    </div>
+            {onAddMoreMedia && (
+              <button
+                type="button"
+                onClick={onAddMoreMedia}
+                className="h-10 px-2.5 rounded-md bg-[#17181D] hover:bg-white/15 border border-white/12 text-[#A0A2AA] hover:text-white text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                aria-label="Add more media"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#2463EB]" />
+                <span>Add</span>
+              </button>
+            )}
+          </div>
+        )}
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {selectedSound && (
-                        <button
-                          type="button"
-                          onClick={onClearSound}
-                          className="px-2.5 py-1.5 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-xs font-semibold text-black cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={onOpenMusicLibrary}
-                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        {selectedSound ? 'Change' : 'Browse Sounds'}
-                      </button>
+        {isTimedMedia && !activeTool && (
+          <div className="mt-1.5 text-[11px] font-medium tabular-nums text-[#A0A2AA]">
+            {formatTime(currentTime)} /{' '}
+            {formatTime(isMultiSlideshow ? mediaDuration : effectiveTrimEnd - effectiveTrimStart)}
+          </div>
+        )}
+      </div>
+
+      {/* ACTIVE TOOL DRAWER (Opens cleanly above the horizontal bottom toolbar) */}
+      {activeTool && (
+        <div className="bg-[#17181D] text-[#FFFFFF] border-t border-white/10 w-full max-h-[42vh] flex flex-col shrink-0 z-30">
+          <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between shrink-0">
+            <span className="text-xs font-semibold text-white">
+              {bottomToolbarItems.find((t) => t.id === activeTool)?.label}
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveTool(null)}
+              className="min-h-[32px] px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-white flex items-center gap-1 cursor-pointer"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+              <span>Done</span>
+            </button>
+          </div>
+
+          {exportError && (
+            <div className="mx-4 mt-2 py-2 px-3 rounded-lg bg-[#E32636]/15 border border-[#E32636]/40 text-xs text-white flex items-center gap-2 shrink-0">
+              <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0" />
+              <span className="flex-1">{exportError}</span>
+            </div>
+          )}
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* 1. MUSIC */}
+            {activeTool === 'music' && (
+              <div className="space-y-4">
+                <div className="pb-3 border-b border-white/10 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Music className="w-5 h-5 text-[#2463EB] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white truncate">
+                        {selectedSound ? selectedSound.title : 'No Background Track'}
+                      </p>
+                      <p className="text-[11px] text-[#A0A2AA] truncate">
+                        {selectedSound
+                          ? `${selectedSound.artist} · ${formatTime(selectedSound.durationSeconds)}`
+                          : 'Choose music or original audio'}
+                      </p>
                     </div>
                   </div>
 
-                  {selectedSound && (selectedSound.durationSeconds || 0) > 5 && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {selectedSound && (
+                      <button
+                        type="button"
+                        onClick={onClearSound}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onOpenMusicLibrary}
+                      className="px-3 py-1.5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {selectedSound ? 'Change' : 'Browse Sounds'}
+                    </button>
+                  </div>
+                </div>
+
+                {selectedSound && (selectedSound.durationSeconds || 0) > 5 && (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="font-medium text-[#A0A2AA]">Sound Start Offset</span>
+                      <span className="font-semibold tabular-nums text-white">
+                        {formatTime(editState.musicTrimStart)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(0, Math.floor((selectedSound.durationSeconds || 30) - 3))}
+                      step={1}
+                      value={editState.musicTrimStart}
+                      onPointerDown={beginContinuousGesture}
+                      onPointerUp={endContinuousGesture}
+                      onBlur={endContinuousGesture}
+                      onChange={(e) =>
+                        onChangeEditState((p) => ({ ...p, musicTrimStart: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#2463EB] cursor-pointer"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 2. FILTERS */}
+            {activeTool === 'filters' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">Presets</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitEditChange((prev) => ({
+                        ...prev,
+                        filterPreset: DEFAULT_MEDIA_EDIT_STATE.filterPreset,
+                        filterIntensity: DEFAULT_MEDIA_EDIT_STATE.filterIntensity,
+                        brightness: DEFAULT_MEDIA_EDIT_STATE.brightness,
+                        contrast: DEFAULT_MEDIA_EDIT_STATE.contrast,
+                        saturation: DEFAULT_MEDIA_EDIT_STATE.saturation
+                      }))
+                    }
+                    className="text-[11px] font-semibold text-[#2463EB] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset Look</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5">
+                  {FILTER_PRESET_LABELS.map((preset) => {
+                    const active = editState.filterPreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          commitEditChange((prev) => ({
+                            ...prev,
+                            filterPreset: preset.id as StudioFilterPreset
+                          }))
+                        }
+                        className={`py-2 px-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#2463EB] text-white'
+                            : 'bg-white/8 text-white hover:bg-white/15'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-3 pt-1">
+                  {editState.filterPreset !== 'natural' && (
                     <div className="space-y-1">
                       <div className="flex justify-between text-xs">
-                        <span className="font-semibold text-neutral-900">Sound Start Offset</span>
-                        <span className="font-semibold tabular-nums text-black">
-                          {formatTime(editState.musicTrimStart)}
-                        </span>
+                        <span className="text-[#A0A2AA]">Intensity</span>
+                        <span className="font-semibold tabular-nums text-white">{editState.filterIntensity}%</span>
                       </div>
                       <input
                         type="range"
                         min={0}
-                        max={Math.max(0, Math.floor((selectedSound.durationSeconds || 30) - 3))}
-                        step={1}
-                        value={editState.musicTrimStart}
+                        max={100}
+                        value={editState.filterIntensity}
+                        onPointerDown={beginContinuousGesture}
+                        onPointerUp={endContinuousGesture}
+                        onBlur={endContinuousGesture}
                         onChange={(e) =>
-                          onChangeEditState((p) => ({ ...p, musicTrimStart: Number(e.target.value) }))
+                          onChangeEditState((p) => ({ ...p, filterIntensity: Number(e.target.value) }))
                         }
-                        className="w-full accent-blue-600 cursor-pointer"
+                        className="w-full accent-[#2463EB] cursor-pointer"
                       />
                     </div>
                   )}
-                </div>
-              )}
 
-              {/* 2. TEXT OVERLAYS + INLINE EDIT + FONTS + TIMING */}
-              {activeTab === 'text' && (
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2 border-b border-neutral-200 focus-within:border-blue-600 pb-1.5">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#A0A2AA]">Brightness</span>
+                      <span className="font-semibold tabular-nums text-white">{editState.brightness}%</span>
+                    </div>
                     <input
-                      type="text"
-                      value={selectedOverlay ? selectedOverlay.text : newOverlayText}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (selectedOverlay) {
-                          onChangeEditState((p) => ({
-                            ...p,
-                            textOverlays: p.textOverlays.map((o) =>
-                              o.id === selectedOverlay.id ? { ...o, text: val.slice(0, 60) } : o
-                            )
-                          }));
-                        } else {
-                          setNewOverlayText(val);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !selectedOverlay) {
-                          e.preventDefault();
-                          handleAddTextOverlay();
-                        }
-                      }}
-                      placeholder={selectedOverlay ? 'Edit selected text...' : 'Type overlay text...'}
-                      maxLength={60}
-                      className="flex-1 py-1.5 bg-transparent text-xs text-black placeholder-neutral-400 outline-none"
+                      type="range"
+                      min={60}
+                      max={145}
+                      value={editState.brightness}
+                      onPointerDown={beginContinuousGesture}
+                      onPointerUp={endContinuousGesture}
+                      onBlur={endContinuousGesture}
+                      onChange={(e) =>
+                        onChangeEditState((p) => ({ ...p, brightness: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#2463EB] cursor-pointer"
                     />
-                    {selectedOverlay ? (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOverlayId(null)}
-                        className="px-3 py-1.5 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-black text-xs font-semibold cursor-pointer"
-                      >
-                        New
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleAddTextOverlay}
-                        disabled={!newOverlayText.trim()}
-                        className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add</span>
-                      </button>
-                    )}
                   </div>
 
-                  {/* Font Style Selector */}
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {FONT_OPTIONS.map((f) => {
-                      const activeFont = (selectedOverlay?.fontFamily || newOverlayFont) === f.id;
-                      return (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#A0A2AA]">Contrast</span>
+                      <span className="font-semibold tabular-nums text-white">{editState.contrast}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={60}
+                      max={150}
+                      value={editState.contrast}
+                      onPointerDown={beginContinuousGesture}
+                      onPointerUp={endContinuousGesture}
+                      onBlur={endContinuousGesture}
+                      onChange={(e) =>
+                        onChangeEditState((p) => ({ ...p, contrast: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#2463EB] cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#A0A2AA]">Saturation</span>
+                      <span className="font-semibold tabular-nums text-white">{editState.saturation}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={180}
+                      value={editState.saturation}
+                      onPointerDown={beginContinuousGesture}
+                      onPointerUp={endContinuousGesture}
+                      onBlur={endContinuousGesture}
+                      onChange={(e) =>
+                        onChangeEditState((p) => ({ ...p, saturation: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#2463EB] cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 2B. AI EDIT (Gemini Look Assist & Pixel Image Restyle) */}
+            {activeTool === 'ai' && (
+              <AiRestylePanel
+                sourceUrl={sourceUrl}
+                originalBackupUrl={originalBackupUrl}
+                mediaType={mediaType}
+                editState={editState}
+                onApplyLookSuggestion={(s) => {
+                  commitEditChange((prev) => ({
+                    ...prev,
+                    filterPreset: s.filterPreset,
+                    filterIntensity: s.filterIntensity,
+                    brightness: s.brightness,
+                    contrast: s.contrast,
+                    saturation: s.saturation
+                  }));
+                  onApplyAiCaptionAndTags(s.caption, s.hashtags);
+                }}
+                onAcceptRestyledImage={onAcceptRestyledImage}
+                onRevertRestyledImage={onRevertRestyledImage}
+                hasAcceptedRestyle={hasAcceptedRestyle}
+              />
+            )}
+
+            {/* 3. EFFECTS (Visual Stamps + Optional AI Style) */}
+            {activeTool === 'effects' && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-4 border-b border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setEffectsSubTab('stamps')}
+                    className={`pb-2 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
+                      effectsSubTab === 'stamps'
+                        ? 'border-[#2463EB] text-white'
+                        : 'border-transparent text-[#A0A2AA] hover:text-white'
+                    }`}
+                  >
+                    Visual Stamps
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEffectsSubTab('ai')}
+                    className={`pb-2 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
+                      effectsSubTab === 'ai'
+                        ? 'border-[#2463EB] text-white'
+                        : 'border-transparent text-[#A0A2AA] hover:text-white'
+                    }`}
+                  >
+                    AI Style & Caption
+                  </button>
+                </div>
+
+                {effectsSubTab === 'stamps' ? (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {STUDIO_STICKER_PRESETS.map((preset) => (
                         <button
-                          key={f.id}
+                          key={preset.id}
                           type="button"
-                          onClick={() => {
-                            if (selectedOverlay) {
-                              onChangeEditState((p) => ({
-                                ...p,
-                                textOverlays: p.textOverlays.map((o) =>
-                                  o.id === selectedOverlay.id ? { ...o, fontFamily: f.id } : o
-                                )
-                              }));
-                            } else {
-                              setNewOverlayFont(f.id);
-                            }
-                          }}
-                          style={{ fontFamily: OVERLAY_FONT_CSS[f.id] }}
-                          className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                            activeFont ? 'bg-black text-white' : 'bg-neutral-100 text-black hover:bg-neutral-200'
-                          }`}
+                          onClick={() => handleAddSticker(preset.id)}
+                          style={{ backgroundColor: preset.bgColor, color: preset.textColor }}
+                          className="py-2 px-2.5 rounded-lg text-[11px] font-bold tracking-wider uppercase border border-white/15 flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
                         >
-                          {f.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Color & Size */}
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-2">
-                      {TEXT_COLORS.map((c) => {
-                        const activeColor = (selectedOverlay ? selectedOverlay.color : newOverlayColor) === c;
-                        return (
-                          <button
-                            key={c}
-                            type="button"
-                            onClick={() => {
-                              if (selectedOverlay) {
-                                onChangeEditState((p) => ({
-                                  ...p,
-                                  textOverlays: p.textOverlays.map((o) =>
-                                    o.id === selectedOverlay.id ? { ...o, color: c } : o
-                                  )
-                                }));
-                              } else {
-                                setNewOverlayColor(c);
-                              }
-                            }}
-                            style={{ backgroundColor: c }}
-                            className={`w-6 h-6 rounded-full border cursor-pointer ${
-                              activeColor ? 'ring-2 ring-blue-600 ring-offset-2 border-black' : 'border-neutral-300'
-                            }`}
-                            aria-label={`Color ${c}`}
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: preset.accentColor }}
                           />
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-1 max-w-[160px]">
-                      <span className="text-[11px] font-semibold text-neutral-900">Size</span>
-                      <input
-                        type="range"
-                        min={18}
-                        max={44}
-                        value={selectedOverlay ? selectedOverlay.size : newOverlaySize}
-                        onChange={(e) => {
-                          const sz = Number(e.target.value);
-                          if (selectedOverlay) {
-                            onChangeEditState((p) => ({
-                              ...p,
-                              textOverlays: p.textOverlays.map((o) =>
-                                o.id === selectedOverlay.id ? { ...o, size: sz } : o
-                              )
-                            }));
-                          } else {
-                            setNewOverlaySize(sz);
-                          }
-                        }}
-                        className="w-full accent-blue-600 cursor-pointer"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Timing Controls for selected text on timed media */}
-                  {selectedOverlay && isTimedMedia && (
-                    <div className="pt-2 border-t border-neutral-100 grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[11px]">
-                          <span className="font-semibold text-neutral-900">Appear From</span>
-                          <span className="font-semibold tabular-nums text-black">
-                            {(selectedOverlay.startTime ?? 0).toFixed(1)}s
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={Math.max(0.5, (selectedOverlay.endTime || mediaDuration) - 0.5)}
-                          step={0.5}
-                          value={selectedOverlay.startTime ?? 0}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            onChangeEditState((p) => ({
-                              ...p,
-                              textOverlays: p.textOverlays.map((o) =>
-                                o.id === selectedOverlay.id ? { ...o, startTime: val } : o
-                              )
-                            }));
-                          }}
-                          className="w-full accent-blue-600 cursor-pointer"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[11px]">
-                          <span className="font-semibold text-neutral-900">Hide At</span>
-                          <span className="font-semibold tabular-nums text-black">
-                            {(selectedOverlay.endTime || mediaDuration).toFixed(1)}s
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={Math.min(mediaDuration, (selectedOverlay.startTime ?? 0) + 0.5)}
-                          max={Math.max(1, mediaDuration)}
-                          step={0.5}
-                          value={selectedOverlay.endTime || mediaDuration}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            onChangeEditState((p) => ({
-                              ...p,
-                              textOverlays: p.textOverlays.map((o) =>
-                                o.id === selectedOverlay.id ? { ...o, endTime: val } : o
-                              )
-                            }));
-                          }}
-                          className="w-full accent-red-600 cursor-pointer"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {editState.textOverlays.length === 0 ? (
-                    <p className="text-xs text-neutral-900">
-                      Add text and drag it anywhere on your media above.
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-neutral-100 border-t border-neutral-100">
-                      {editState.textOverlays.map((ov) => (
-                        <div
-                          key={ov.id}
-                          onClick={() => setSelectedOverlayId(ov.id)}
-                          className={`py-2 flex items-center justify-between cursor-pointer ${
-                            selectedOverlayId === ov.id ? 'text-blue-600' : 'text-black'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className="w-3 h-3 rounded-full border border-neutral-300 shrink-0"
-                              style={{ backgroundColor: ov.color }}
-                            />
-                            <span className="text-xs font-bold truncate">{ov.text}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRemoveOverlay(ov.id);
-                            }}
-                            className="p-1 text-neutral-900 hover:text-red-600 cursor-pointer"
-                            aria-label="Delete text overlay"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                          <span className="truncate">{preset.label}</span>
+                        </button>
                       ))}
                     </div>
-                  )}
-                </div>
-              )}
 
-              {/* 3. STICKERS & GRAPHIC STAMPS */}
-              {activeTab === 'stickers' && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {STUDIO_STICKER_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => handleAddSticker(preset.id)}
-                        style={{ backgroundColor: preset.bgColor, color: preset.textColor }}
-                        className="py-2 px-2.5 rounded-lg text-[11px] font-bold tracking-wider uppercase border border-neutral-200 flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: preset.accentColor }}
-                        />
-                        <span className="truncate">{preset.label}</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {selectedSticker && (
-                    <div className="pt-3 border-t border-neutral-100 space-y-3">
-                      <div className="grid grid-cols-2 gap-3">
+                    {selectedSticker && (
+                      <div className="pt-3 border-t border-white/10 grid grid-cols-2 gap-3">
                         <div className="space-y-1">
                           <div className="flex justify-between text-[11px]">
-                            <span className="font-semibold text-neutral-900">Scale</span>
-                            <span className="font-semibold tabular-nums text-black">
+                            <span className="text-[#A0A2AA]">Scale</span>
+                            <span className="font-semibold tabular-nums text-white">
                               {(selectedSticker.size || 1).toFixed(2)}x
                             </span>
                           </div>
@@ -1371,6 +1425,9 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                             max={1.8}
                             step={0.05}
                             value={selectedSticker.size || 1}
+                            onPointerDown={beginContinuousGesture}
+                            onPointerUp={endContinuousGesture}
+                            onBlur={endContinuousGesture}
                             onChange={(e) => {
                               const sz = Number(e.target.value);
                               onChangeEditState((p) => ({
@@ -1380,13 +1437,13 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                                 )
                               }));
                             }}
-                            className="w-full accent-blue-600 cursor-pointer"
+                            className="w-full accent-[#2463EB] cursor-pointer"
                           />
                         </div>
                         <div className="space-y-1">
                           <div className="flex justify-between text-[11px]">
-                            <span className="font-semibold text-neutral-900">Tilt</span>
-                            <span className="font-semibold tabular-nums text-black">
+                            <span className="text-[#A0A2AA]">Tilt</span>
+                            <span className="font-semibold tabular-nums text-white">
                               {selectedSticker.rotation || 0}°
                             </span>
                           </div>
@@ -1396,6 +1453,9 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                             max={25}
                             step={1}
                             value={selectedSticker.rotation || 0}
+                            onPointerDown={beginContinuousGesture}
+                            onPointerUp={endContinuousGesture}
+                            onBlur={endContinuousGesture}
                             onChange={(e) => {
                               const rot = Number(e.target.value);
                               onChangeEditState((p) => ({
@@ -1405,561 +1465,737 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                                 )
                               }));
                             }}
-                            className="w-full accent-black cursor-pointer"
+                            className="w-full accent-[#2463EB] cursor-pointer"
                           />
                         </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {(editState.stickerOverlays || []).length > 0 && (
-                    <div className="divide-y divide-neutral-100 border-t border-neutral-100">
-                      {(editState.stickerOverlays || []).map((st) => (
-                        <div
-                          key={st.id}
-                          onClick={() => setSelectedStickerId(st.id)}
-                          className={`py-2 flex items-center justify-between cursor-pointer ${
-                            selectedStickerId === st.id ? 'text-blue-600' : 'text-black'
-                          }`}
-                        >
-                          <span className="text-xs font-bold">{st.label}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRemoveSticker(st.id);
-                            }}
-                            className="p-1 text-neutral-900 hover:text-red-600 cursor-pointer"
-                            aria-label="Remove sticker"
+                    {(editState.stickerOverlays || []).length > 0 && (
+                      <div className="divide-y divide-white/10 border-t border-white/10">
+                        {(editState.stickerOverlays || []).map((st) => (
+                          <div
+                            key={st.id}
+                            onClick={() => setSelectedStickerId(st.id)}
+                            className={`py-2 flex items-center justify-between cursor-pointer ${
+                              selectedStickerId === st.id ? 'text-[#2463EB]' : 'text-white'
+                            }`}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+                            <span className="text-xs font-semibold">{st.label}</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveSticker(st.id);
+                              }}
+                              className="p-1 text-[#A0A2AA] hover:text-[#E32636] cursor-pointer"
+                              aria-label="Remove stamp"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <AiRestylePanel
+                    sourceUrl={sourceUrl}
+                    originalBackupUrl={originalBackupUrl}
+                    mediaType={mediaType}
+                    editState={editState}
+                    onApplyLookSuggestion={(s) => {
+                      commitEditChange((prev) => ({
+                        ...prev,
+                        filterPreset: s.filterPreset,
+                        filterIntensity: s.filterIntensity,
+                        brightness: s.brightness,
+                        contrast: s.contrast,
+                        saturation: s.saturation
+                      }));
+                      onApplyAiCaptionAndTags(s.caption, s.hashtags);
+                    }}
+                    onAcceptRestyledImage={onAcceptRestyledImage}
+                    onRevertRestyledImage={onRevertRestyledImage}
+                    hasAcceptedRestyle={hasAcceptedRestyle}
+                  />
+                )}
+              </div>
+            )}
 
-              {/* 4. FILTERS & VISUAL ADJUSTMENTS */}
-              {activeTab === 'filters' && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-black">Filter Presets</span>
+            {/* 4. CROP (Aspect Ratio, Zoom, Pan) */}
+            {activeTool === 'crop' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">Aspect Ratio & Framing</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitEditChange((p) => ({
+                        ...p,
+                        aspectRatio: '9:16',
+                        zoom: 1,
+                        panX: 0,
+                        panY: 0
+                      }))
+                    }
+                    className="text-[11px] font-semibold text-[#2463EB] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset Crop</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: '9:16', label: '9:16 Vertical' },
+                      { id: '1:1', label: '1:1 Square' },
+                      { id: '16:9', label: '16:9 Wide' }
+                    ] as const
+                  ).map((ratio) => (
                     <button
+                      key={ratio.id}
                       type="button"
                       onClick={() =>
-                        onChangeEditState((prev) => ({
-                          ...prev,
-                          filterPreset: DEFAULT_MEDIA_EDIT_STATE.filterPreset,
-                          filterIntensity: DEFAULT_MEDIA_EDIT_STATE.filterIntensity,
-                          brightness: DEFAULT_MEDIA_EDIT_STATE.brightness,
-                          contrast: DEFAULT_MEDIA_EDIT_STATE.contrast,
-                          saturation: DEFAULT_MEDIA_EDIT_STATE.saturation
+                        commitEditChange((p) => ({
+                          ...p,
+                          aspectRatio: ratio.id as StudioAspectRatio
                         }))
                       }
-                      className="text-[11px] font-semibold text-blue-600 hover:underline flex items-center gap-1 cursor-pointer"
+                      className={`py-2 px-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                        editState.aspectRatio === ratio.id
+                          ? 'bg-[#2463EB] text-white'
+                          : 'bg-white/8 text-white hover:bg-white/15'
+                      }`}
                     >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Reset Look</span>
+                      {ratio.label}
                     </button>
-                  </div>
+                  ))}
+                </div>
 
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {FILTER_PRESET_LABELS.map((preset) => {
-                      const active = editState.filterPreset === preset.id;
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#A0A2AA]">Zoom</span>
+                      <span className="font-semibold tabular-nums text-white">{editState.zoom.toFixed(2)}x</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={2.5}
+                      step={0.05}
+                      value={editState.zoom}
+                      onPointerDown={beginContinuousGesture}
+                      onPointerUp={endContinuousGesture}
+                      onBlur={endContinuousGesture}
+                      onChange={(e) =>
+                        onChangeEditState((p) => ({ ...p, zoom: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#2463EB] cursor-pointer"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-[#A0A2AA]">
+                        <span>Pan X</span>
+                        <span className="font-semibold tabular-nums text-white">{Math.round(editState.panX * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-1}
+                        max={1}
+                        step={0.05}
+                        value={editState.panX}
+                        onPointerDown={beginContinuousGesture}
+                        onPointerUp={endContinuousGesture}
+                        onBlur={endContinuousGesture}
+                        onChange={(e) =>
+                          onChangeEditState((p) => ({ ...p, panX: Number(e.target.value) }))
+                        }
+                        className="w-full accent-[#2463EB] cursor-pointer"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-[#A0A2AA]">
+                        <span>Pan Y</span>
+                        <span className="font-semibold tabular-nums text-white">{Math.round(editState.panY * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-1}
+                        max={1}
+                        step={0.05}
+                        value={editState.panY}
+                        onPointerDown={beginContinuousGesture}
+                        onPointerUp={endContinuousGesture}
+                        onBlur={endContinuousGesture}
+                        onChange={(e) =>
+                          onChangeEditState((p) => ({ ...p, panY: Number(e.target.value) }))
+                        }
+                        className="w-full accent-[#2463EB] cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 5. ROTATE (Dedicated Orientation Controls) */}
+            {activeTool === 'rotate' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">
+                    Orientation ({editState.rotation}°)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitEditChange((p) => ({
+                        ...p,
+                        rotation: 0,
+                        flipH: false,
+                        flipV: false
+                      }))
+                    }
+                    className="text-[11px] font-semibold text-[#2463EB] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset Orientation</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitEditChange((p) => ({
+                        ...p,
+                        rotation: (((p.rotation + 90) % 360) as 0 | 90 | 180 | 270)
+                      }))
+                    }
+                    className="py-3 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-xs font-semibold tabular-nums text-white flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCw className="w-4 h-4" />
+                    <span>Rotate 90°</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => commitEditChange((p) => ({ ...p, flipH: !p.flipH }))}
+                    className={`py-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      editState.flipH ? 'bg-[#2463EB] text-white' : 'bg-white/8 hover:bg-white/15 text-white'
+                    }`}
+                  >
+                    <FlipHorizontal2 className="w-4 h-4" />
+                    <span>Flip H</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => commitEditChange((p) => ({ ...p, flipV: !p.flipV }))}
+                    className={`py-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      editState.flipV ? 'bg-[#2463EB] text-white' : 'bg-white/8 hover:bg-white/15 text-white'
+                    }`}
+                  >
+                    <FlipVertical2 className="w-4 h-4" />
+                    <span>Flip V</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 6. TEXT */}
+            {activeTool === 'text' && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 border-b border-white/15 focus-within:border-[#2463EB] pb-1.5">
+                  <input
+                    type="text"
+                    value={selectedOverlay ? selectedOverlay.text : newOverlayText}
+                    onFocus={beginContinuousGesture}
+                    onBlur={endContinuousGesture}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (selectedOverlay) {
+                        onChangeEditState((p) => ({
+                          ...p,
+                          textOverlays: p.textOverlays.map((o) =>
+                            o.id === selectedOverlay.id ? { ...o, text: val.slice(0, 60) } : o
+                          )
+                        }));
+                      } else {
+                        setNewOverlayText(val);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !selectedOverlay) {
+                        e.preventDefault();
+                        handleAddTextOverlay();
+                      }
+                    }}
+                    placeholder={selectedOverlay ? 'Edit selected text...' : 'Type overlay text...'}
+                    maxLength={60}
+                    className="flex-1 py-1.5 bg-transparent text-xs text-white placeholder-[#A0A2AA] outline-none"
+                  />
+                  {selectedOverlay ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOverlayId(null)}
+                      className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      New
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleAddTextOverlay}
+                      disabled={!newOverlayText.trim()}
+                      className="px-3.5 py-1.5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5">
+                  {FONT_OPTIONS.map((f) => {
+                    const activeFont = (selectedOverlay?.fontFamily || newOverlayFont) === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => {
+                          if (selectedOverlay) {
+                            commitEditChange((p) => ({
+                              ...p,
+                              textOverlays: p.textOverlays.map((o) =>
+                                o.id === selectedOverlay.id ? { ...o, fontFamily: f.id } : o
+                              )
+                            }));
+                          } else {
+                            setNewOverlayFont(f.id);
+                          }
+                        }}
+                        style={{ fontFamily: OVERLAY_FONT_CSS[f.id] }}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                          activeFont ? 'bg-[#2463EB] text-white' : 'bg-white/8 text-white hover:bg-white/15'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-2">
+                    {TEXT_COLORS.map((c) => {
+                      const activeColor = (selectedOverlay ? selectedOverlay.color : newOverlayColor) === c;
                       return (
                         <button
-                          key={preset.id}
+                          key={c}
                           type="button"
-                          onClick={() =>
-                            onChangeEditState((prev) => ({
-                              ...prev,
-                              filterPreset: preset.id as StudioFilterPreset
-                            }))
-                          }
-                          className={`py-2 px-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-neutral-100 text-black hover:bg-neutral-200'
+                          onClick={() => {
+                            if (selectedOverlay) {
+                              commitEditChange((p) => ({
+                                ...p,
+                                textOverlays: p.textOverlays.map((o) =>
+                                  o.id === selectedOverlay.id ? { ...o, color: c } : o
+                                )
+                              }));
+                            } else {
+                              setNewOverlayColor(c);
+                            }
+                          }}
+                          style={{ backgroundColor: c }}
+                          className={`w-6 h-6 rounded-full border cursor-pointer ${
+                            activeColor ? 'ring-2 ring-[#2463EB] ring-offset-2 ring-offset-[#17181D] border-white' : 'border-white/30'
                           }`}
-                        >
-                          {preset.label}
-                        </button>
+                          aria-label={`Color ${c}`}
+                        />
                       );
                     })}
                   </div>
 
-                  <div className="space-y-3 pt-1">
-                    {editState.filterPreset !== 'natural' && (
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-semibold text-neutral-900">Intensity</span>
-                          <span className="font-semibold tabular-nums text-black">{editState.filterIntensity}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={editState.filterIntensity}
-                          onChange={(e) =>
-                            onChangeEditState((p) => ({ ...p, filterIntensity: Number(e.target.value) }))
-                          }
-                          className="w-full accent-blue-600 cursor-pointer"
-                        />
-                      </div>
-                    )}
-
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-xs">
-                        <span className="font-semibold text-neutral-900">Brightness</span>
-                        <span className="font-semibold tabular-nums text-black">{editState.brightness}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={60}
-                        max={145}
-                        value={editState.brightness}
-                        onChange={(e) =>
-                          onChangeEditState((p) => ({ ...p, brightness: Number(e.target.value) }))
+                  <div className="flex items-center gap-2 flex-1 max-w-[160px]">
+                    <span className="text-[11px] text-[#A0A2AA]">Size</span>
+                    <input
+                      type="range"
+                      min={18}
+                      max={44}
+                      value={selectedOverlay ? selectedOverlay.size : newOverlaySize}
+                      onPointerDown={beginContinuousGesture}
+                      onPointerUp={endContinuousGesture}
+                      onBlur={endContinuousGesture}
+                      onChange={(e) => {
+                        const sz = Number(e.target.value);
+                        if (selectedOverlay) {
+                          onChangeEditState((p) => ({
+                            ...p,
+                            textOverlays: p.textOverlays.map((o) =>
+                              o.id === selectedOverlay.id ? { ...o, size: sz } : o
+                            )
+                          }));
+                        } else {
+                          setNewOverlaySize(sz);
                         }
-                        className="w-full accent-black cursor-pointer"
-                      />
-                    </div>
+                      }}
+                      className="w-full accent-[#2463EB] cursor-pointer"
+                    />
+                  </div>
+                </div>
 
+                {selectedOverlay && isTimedMedia && (
+                  <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <div className="flex justify-between text-xs">
-                        <span className="font-semibold text-neutral-900">Contrast</span>
-                        <span className="font-semibold tabular-nums text-black">{editState.contrast}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={60}
-                        max={150}
-                        value={editState.contrast}
-                        onChange={(e) =>
-                          onChangeEditState((p) => ({ ...p, contrast: Number(e.target.value) }))
-                        }
-                        className="w-full accent-black cursor-pointer"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-xs">
-                        <span className="font-semibold text-neutral-900">Saturation</span>
-                        <span className="font-semibold tabular-nums text-black">{editState.saturation}%</span>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[#A0A2AA]">Appear From</span>
+                        <span className="font-semibold tabular-nums text-white">
+                          {(selectedOverlay.startTime ?? 0).toFixed(1)}s
+                        </span>
                       </div>
                       <input
                         type="range"
                         min={0}
-                        max={180}
-                        value={editState.saturation}
-                        onChange={(e) =>
-                          onChangeEditState((p) => ({ ...p, saturation: Number(e.target.value) }))
-                        }
-                        className="w-full accent-black cursor-pointer"
+                        max={Math.max(0.5, (selectedOverlay.endTime || mediaDuration) - 0.5)}
+                        step={0.5}
+                        value={selectedOverlay.startTime ?? 0}
+                        onPointerDown={beginContinuousGesture}
+                        onPointerUp={endContinuousGesture}
+                        onBlur={endContinuousGesture}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          onChangeEditState((p) => ({
+                            ...p,
+                            textOverlays: p.textOverlays.map((o) =>
+                              o.id === selectedOverlay.id ? { ...o, startTime: val } : o
+                            )
+                          }));
+                        }}
+                        className="w-full accent-[#2463EB] cursor-pointer"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[#A0A2AA]">Hide At</span>
+                        <span className="font-semibold tabular-nums text-white">
+                          {(selectedOverlay.endTime || mediaDuration).toFixed(1)}s
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={Math.min(mediaDuration, (selectedOverlay.startTime ?? 0) + 0.5)}
+                        max={Math.max(1, mediaDuration)}
+                        step={0.5}
+                        value={selectedOverlay.endTime || mediaDuration}
+                        onPointerDown={beginContinuousGesture}
+                        onPointerUp={endContinuousGesture}
+                        onBlur={endContinuousGesture}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          onChangeEditState((p) => ({
+                            ...p,
+                            textOverlays: p.textOverlays.map((o) =>
+                              o.id === selectedOverlay.id ? { ...o, endTime: val } : o
+                            )
+                          }));
+                        }}
+                        className="w-full accent-[#E32636] cursor-pointer"
                       />
                     </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* 5. CROP, ASPECT RATIO, ROTATE, FLIP */}
-              {activeTab === 'crop' && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-black">Aspect Ratio & Framing</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChangeEditState((p) => ({
-                          ...p,
-                          aspectRatio: '9:16',
-                          zoom: 1,
-                          panX: 0,
-                          panY: 0,
-                          rotation: 0,
-                          flipH: false,
-                          flipV: false
-                        }))
-                      }
-                      className="text-[11px] font-semibold text-blue-600 hover:underline flex items-center gap-1 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Reset</span>
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {([
-                      { id: '9:16', label: '9:16 Vertical' },
-                      { id: '1:1', label: '1:1 Square' },
-                      { id: '16:9', label: '16:9 Wide' }
-                    ] as const).map((ratio) => (
-                      <button
-                        key={ratio.id}
-                        type="button"
-                        onClick={() =>
-                          onChangeEditState((p) => ({
-                            ...p,
-                            aspectRatio: ratio.id as StudioAspectRatio
-                          }))
-                        }
-                        className={`py-2 px-2 rounded-lg text-xs font-semibold cursor-pointer ${
-                          editState.aspectRatio === ratio.id
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-neutral-100 text-black hover:bg-neutral-200'
+                {editState.textOverlays.length === 0 ? (
+                  <p className="text-xs text-[#A0A2AA]">
+                    Add text and drag it anywhere on the preview above.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-white/10 border-t border-white/10">
+                    {editState.textOverlays.map((ov) => (
+                      <div
+                        key={ov.id}
+                        onClick={() => setSelectedOverlayId(ov.id)}
+                        className={`py-2 flex items-center justify-between cursor-pointer ${
+                          selectedOverlayId === ov.id ? 'text-[#2463EB]' : 'text-white'
                         }`}
                       >
-                        {ratio.label}
-                      </button>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-3 h-3 rounded-full border border-white/30 shrink-0"
+                            style={{ backgroundColor: ov.color }}
+                          />
+                          <span className="text-xs font-semibold truncate">{ov.text}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveOverlay(ov.id);
+                          }}
+                          className="p-1 text-[#A0A2AA] hover:text-[#E32636] cursor-pointer"
+                          aria-label="Delete text overlay"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     ))}
                   </div>
+                )}
+              </div>
+            )}
 
-                  <div className="grid grid-cols-3 gap-2">
+            {/* 7. TRIM */}
+            {activeTool === 'trim' && (
+              mediaType === 'video' && !isMultiSlideshow ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold tabular-nums text-white">
+                      Clip Duration: {formatTime(effectiveTrimEnd - effectiveTrimStart)}
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
-                        onChangeEditState((p) => ({
+                        commitEditChange((p) => ({
                           ...p,
-                          rotation: (((p.rotation + 90) % 360) as 0 | 90 | 180 | 270)
+                          trimStart: 0,
+                          trimEnd: Number(mediaDuration.toFixed(1))
                         }))
                       }
-                      className="py-2 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-xs font-semibold tabular-nums text-black flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="text-[11px] font-semibold text-[#2463EB] hover:underline cursor-pointer"
                     >
-                      <RotateCw className="w-3.5 h-3.5" />
-                      <span>{editState.rotation}°</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onChangeEditState((p) => ({ ...p, flipH: !p.flipH }))}
-                      className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
-                        editState.flipH ? 'bg-black text-white' : 'bg-neutral-100 hover:bg-neutral-200 text-black'
-                      }`}
-                    >
-                      <FlipHorizontal2 className="w-3.5 h-3.5" />
-                      <span>Flip H</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onChangeEditState((p) => ({ ...p, flipV: !p.flipV }))}
-                      className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
-                        editState.flipV ? 'bg-black text-white' : 'bg-neutral-100 hover:bg-neutral-200 text-black'
-                      }`}
-                    >
-                      <FlipVertical2 className="w-3.5 h-3.5" />
-                      <span>Flip V</span>
+                      Reset Full Clip
                     </button>
                   </div>
 
                   <div className="space-y-3">
                     <div className="space-y-1">
                       <div className="flex justify-between text-xs">
-                        <span className="font-semibold text-neutral-900">Zoom</span>
-                        <span className="font-semibold tabular-nums text-black">{editState.zoom.toFixed(2)}x</span>
+                        <span className="text-[#A0A2AA]">Start Time</span>
+                        <span className="font-semibold tabular-nums text-white">{effectiveTrimStart.toFixed(1)}s</span>
                       </div>
                       <input
                         type="range"
-                        min={1}
-                        max={2.5}
-                        step={0.05}
-                        value={editState.zoom}
-                        onChange={(e) =>
-                          onChangeEditState((p) => ({ ...p, zoom: Number(e.target.value) }))
-                        }
-                        className="w-full accent-blue-600 cursor-pointer"
+                        min={0}
+                        max={Math.max(0, effectiveTrimEnd - 0.5)}
+                        step={0.1}
+                        value={effectiveTrimStart}
+                        onPointerDown={beginContinuousGesture}
+                        onPointerUp={endContinuousGesture}
+                        onBlur={endContinuousGesture}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          onChangeEditState((p) => ({ ...p, trimStart: val }));
+                          if (videoRef.current) videoRef.current.currentTime = val;
+                        }}
+                        className="w-full accent-[#2463EB] cursor-pointer"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[11px] text-neutral-900">
-                          <span>Pan X</span>
-                          <span className="font-semibold tabular-nums text-black">{Math.round(editState.panX * 100)}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-1}
-                          max={1}
-                          step={0.05}
-                          value={editState.panX}
-                          onChange={(e) =>
-                            onChangeEditState((p) => ({ ...p, panX: Number(e.target.value) }))
-                          }
-                          className="w-full accent-black cursor-pointer"
-                        />
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-[#A0A2AA]">End Time</span>
+                        <span className="font-semibold tabular-nums text-white">{effectiveTrimEnd.toFixed(1)}s</span>
                       </div>
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[11px] text-neutral-900">
-                          <span>Pan Y</span>
-                          <span className="font-semibold tabular-nums text-black">{Math.round(editState.panY * 100)}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-1}
-                          max={1}
-                          step={0.05}
-                          value={editState.panY}
-                          onChange={(e) =>
-                            onChangeEditState((p) => ({ ...p, panY: Number(e.target.value) }))
-                          }
-                          className="w-full accent-black cursor-pointer"
-                        />
-                      </div>
+                      <input
+                        type="range"
+                        min={Math.min(mediaDuration, effectiveTrimStart + 0.5)}
+                        max={Math.max(1, mediaDuration)}
+                        step={0.1}
+                        value={effectiveTrimEnd}
+                        onPointerDown={beginContinuousGesture}
+                        onPointerUp={endContinuousGesture}
+                        onBlur={endContinuousGesture}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          onChangeEditState((p) => ({ ...p, trimEnd: val }));
+                        }}
+                        className="w-full accent-[#E32636] cursor-pointer"
+                      />
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (videoRef.current) {
+                          videoRef.current.currentTime = effectiveTrimStart;
+                          videoRef.current.play().catch(() => {});
+                          setIsPlayingPreview(true);
+                        }
+                      }}
+                      className="w-full py-2.5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Preview Trimmed Clip</span>
+                    </button>
                   </div>
                 </div>
-              )}
+              ) : (
+                <div className="py-4 text-center space-y-1.5">
+                  <Scissors className="w-5 h-5 text-[#A0A2AA] mx-auto" />
+                  <p className="text-xs font-semibold text-white">Trim unavailable for photos</p>
+                  <p className="text-[11px] text-[#A0A2AA]">
+                    Trimming applies when editing video clips.
+                  </p>
+                </div>
+              )
+            )}
 
-              {/* 6. VIDEO TRIM */}
-              {activeTab === 'trim' && (
-                mediaType === 'video' && !isMultiSlideshow ? (
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold tabular-nums text-black">
-                        Clip Duration: {formatTime(effectiveTrimEnd - effectiveTrimStart)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeEditState((p) => ({
-                            ...p,
-                            trimStart: 0,
-                            trimEnd: Number(mediaDuration.toFixed(1))
-                          }))
-                        }
-                        className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
-                      >
-                        Reset Full Clip
-                      </button>
-                    </div>
-
-                    <div className="space-y-3">
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-semibold text-neutral-900">Start Time</span>
-                          <span className="font-semibold tabular-nums text-black">{effectiveTrimStart.toFixed(1)}s</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={Math.max(0, effectiveTrimEnd - 0.5)}
-                          step={0.1}
-                          value={effectiveTrimStart}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            onChangeEditState((p) => ({ ...p, trimStart: val }));
-                            if (videoRef.current) videoRef.current.currentTime = val;
-                          }}
-                          className="w-full accent-blue-600 cursor-pointer"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-semibold text-neutral-900">End Time</span>
-                          <span className="font-semibold tabular-nums text-black">{effectiveTrimEnd.toFixed(1)}s</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={Math.min(mediaDuration, effectiveTrimStart + 0.5)}
-                          max={Math.max(1, mediaDuration)}
-                          step={0.1}
-                          value={effectiveTrimEnd}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            onChangeEditState((p) => ({ ...p, trimEnd: val }));
-                          }}
-                          className="w-full accent-red-600 cursor-pointer"
-                        />
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (videoRef.current) {
-                            videoRef.current.currentTime = effectiveTrimStart;
-                            videoRef.current.play().catch(() => {});
-                            setIsPlayingPreview(true);
-                          }
-                        }}
-                        className="w-full py-2.5 rounded-lg bg-black hover:bg-neutral-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>Preview Trimmed Clip</span>
-                      </button>
-                    </div>
+            {/* 8. VOLUME & VOICEOVER */}
+            {activeTool === 'volume' && (
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-[#A0A2AA]">Original Audio</span>
+                    <span className="font-semibold tabular-nums text-white">
+                      {mediaType === 'video' && !isMultiSlideshow ? `${editState.originalVolume}%` : 'N/A'}
+                    </span>
                   </div>
-                ) : (
-                  <div className="py-4 text-center space-y-1.5">
-                    <Scissors className="w-5 h-5 text-neutral-900 mx-auto" />
-                    <p className="text-xs font-bold text-black">Trim unavailable for photos</p>
-                    <p className="text-[11px] text-neutral-900">
-                      Trimming applies when editing video clips.
-                    </p>
-                  </div>
-                )
-              )}
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    disabled={mediaType !== 'video' || isMultiSlideshow}
+                    value={editState.originalVolume}
+                    onPointerDown={beginContinuousGesture}
+                    onPointerUp={endContinuousGesture}
+                    onBlur={endContinuousGesture}
+                    onChange={(e) =>
+                      onChangeEditState((p) => ({ ...p, originalVolume: Number(e.target.value) }))
+                    }
+                    className="w-full accent-[#2463EB] cursor-pointer disabled:opacity-40"
+                  />
+                </div>
 
-              {/* 7. VOICEOVER NARRATION */}
-              {activeTab === 'voiceover' && (
-                <div className="space-y-4">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-[#A0A2AA]">
+                      Added Sound {selectedSound ? `(${selectedSound.title})` : ''}
+                    </span>
+                    <span className="font-semibold tabular-nums text-white">
+                      {selectedSound ? `${editState.musicVolume}%` : 'None'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    disabled={!selectedSound}
+                    value={editState.musicVolume}
+                    onPointerDown={beginContinuousGesture}
+                    onPointerUp={endContinuousGesture}
+                    onBlur={endContinuousGesture}
+                    onChange={(e) =>
+                      onChangeEditState((p) => ({ ...p, musicVolume: Number(e.target.value) }))
+                    }
+                    className="w-full accent-[#2463EB] cursor-pointer disabled:opacity-40"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-[#A0A2AA]">Voiceover Volume</span>
+                    <span className="font-semibold tabular-nums text-white">
+                      {editState.voiceoverUrl ? `${editState.voiceoverVolume ?? 100}%` : 'None'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    disabled={!editState.voiceoverUrl}
+                    value={editState.voiceoverVolume ?? 100}
+                    onPointerDown={beginContinuousGesture}
+                    onPointerUp={endContinuousGesture}
+                    onBlur={endContinuousGesture}
+                    onChange={(e) =>
+                      onChangeEditState((p) => ({ ...p, voiceoverVolume: Number(e.target.value) }))
+                    }
+                    className="w-full accent-[#E32636] cursor-pointer disabled:opacity-40"
+                  />
+                </div>
+
+                {/* Voiceover Mic Control */}
+                <div className="pt-2 border-t border-white/10 space-y-2.5">
                   {voiceoverError && (
-                    <div className="py-2 px-3 rounded-lg bg-red-50 text-xs text-red-700 flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                    <div className="py-2 px-3 rounded-lg bg-[#E32636]/15 text-xs text-white flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0" />
                       <span>{voiceoverError}</span>
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-bold text-black">
-                        {isRecordingVoiceover
-                          ? `Recording Voiceover (${formatTime(voiceoverSeconds)})`
-                          : editState.voiceoverUrl
-                          ? 'Voiceover Track Ready'
-                          : 'Record Narration'}
-                      </p>
-                      <p className="text-[11px] text-neutral-900">
-                        {isRecordingVoiceover
-                          ? 'Speak clearly while your media plays'
-                          : 'Tap Record to add your voice over the video or photo'}
-                      </p>
-                    </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={isRecordingVoiceover ? handleStopVoiceover : handleStartVoiceover}
+                      className={`flex-1 min-h-[40px] py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                        isRecordingVoiceover
+                          ? 'bg-[#E32636] text-white'
+                          : 'bg-white/10 hover:bg-white/15 text-white'
+                      }`}
+                    >
+                      {isRecordingVoiceover ? (
+                        <>
+                          <Square className="w-3.5 h-3.5 fill-white" />
+                          <span>Stop ({formatTime(voiceoverSeconds)})</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-3.5 h-3.5 text-[#2463EB]" />
+                          <span>{editState.voiceoverUrl ? 'Re-record Voiceover' : 'Record Voiceover'}</span>
+                        </>
+                      )}
+                    </button>
 
                     {editState.voiceoverUrl && !isRecordingVoiceover && (
                       <button
                         type="button"
                         onClick={() =>
-                          onChangeEditState((p) => ({ ...p, voiceoverUrl: undefined }))
+                          commitEditChange((p) => ({ ...p, voiceoverUrl: undefined }))
                         }
-                        className="px-2.5 py-1.5 rounded-lg bg-neutral-100 hover:bg-red-50 text-red-600 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                        className="min-h-[40px] px-3 rounded-lg bg-white/10 hover:bg-[#E32636]/20 text-[#E32636] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                        aria-label="Remove voiceover"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Remove</span>
                       </button>
                     )}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={isRecordingVoiceover ? handleStopVoiceover : handleStartVoiceover}
-                    className={`w-full min-h-[44px] py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer ${
-                      isRecordingVoiceover
-                        ? 'bg-red-600 hover:bg-red-700 text-white'
-                        : 'bg-blue-600 hover:bg-blue-700 text-white'
-                    }`}
-                  >
-                    {isRecordingVoiceover ? (
-                      <>
-                        <Square className="w-3.5 h-3.5 fill-white" />
-                        <span>Stop Recording ({formatTime(voiceoverSeconds)})</span>
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="w-4 h-4" />
-                        <span>{editState.voiceoverUrl ? 'Re-record Voiceover' : 'Start Recording'}</span>
-                      </>
-                    )}
-                  </button>
                 </div>
-              )}
-
-              {/* 8. VOLUME MIXER */}
-              {activeTab === 'volume' && (
-                <div className="space-y-4">
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="font-semibold text-neutral-900">Original Video Audio</span>
-                      <span className="font-semibold tabular-nums text-black">
-                        {mediaType === 'video' && !isMultiSlideshow ? `${editState.originalVolume}%` : 'N/A'}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      disabled={mediaType !== 'video' || isMultiSlideshow}
-                      value={editState.originalVolume}
-                      onChange={(e) =>
-                        onChangeEditState((p) => ({ ...p, originalVolume: Number(e.target.value) }))
-                      }
-                      className="w-full accent-black cursor-pointer disabled:opacity-40"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="font-semibold text-neutral-900">
-                        Added Sound {selectedSound ? `(${selectedSound.title})` : ''}
-                      </span>
-                      <span className="font-semibold tabular-nums text-black">
-                        {selectedSound ? `${editState.musicVolume}%` : 'None added'}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      disabled={!selectedSound}
-                      value={editState.musicVolume}
-                      onChange={(e) =>
-                        onChangeEditState((p) => ({ ...p, musicVolume: Number(e.target.value) }))
-                      }
-                      className="w-full accent-blue-600 cursor-pointer disabled:opacity-40"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="font-semibold text-neutral-900">Voiceover Volume</span>
-                      <span className="font-semibold tabular-nums text-black">
-                        {editState.voiceoverUrl ? `${editState.voiceoverVolume ?? 100}%` : 'None recorded'}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      disabled={!editState.voiceoverUrl}
-                      value={editState.voiceoverVolume ?? 100}
-                      onChange={(e) =>
-                        onChangeEditState((p) => ({ ...p, voiceoverVolume: Number(e.target.value) }))
-                      }
-                      className="w-full accent-red-600 cursor-pointer disabled:opacity-40"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* 9. GEMINI AI STUDIO */}
-              {activeTab === 'ai' && (
-                <AiRestylePanel
-                  sourceUrl={sourceUrl}
-                  originalBackupUrl={originalBackupUrl}
-                  mediaType={mediaType}
-                  editState={editState}
-                  onApplyLookSuggestion={(s) => {
-                    onChangeEditState((prev) => ({
-                      ...prev,
-                      filterPreset: s.filterPreset,
-                      filterIntensity: s.filterIntensity,
-                      brightness: s.brightness,
-                      contrast: s.contrast,
-                      saturation: s.saturation
-                    }));
-                    onApplyAiCaptionAndTags(s.caption, s.hashtags);
-                  }}
-                  onAcceptRestyledImage={onAcceptRestyledImage}
-                  onRevertRestyledImage={onRevertRestyledImage}
-                  hasAcceptedRestyle={hasAcceptedRestyle}
-                />
-              )}
-            </div>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Creator X Signature Export Loader */}
+      {/* BLOCK 8 BOTTOM HORIZONTALLY SCROLLABLE 8-TOOL TOOLBAR */}
+      <footer className="bg-[#090A0D] border-t border-white/10 px-2 pb-safe py-2 shrink-0 z-30">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {bottomToolbarItems.map((tool) => {
+            const isActive = activeTool === tool.id;
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => setActiveTool((prev) => (prev === tool.id ? null : tool.id))}
+                className={`relative min-w-[68px] min-h-[54px] px-2.5 py-1.5 rounded-lg flex flex-col items-center justify-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                  isActive
+                    ? 'bg-[#2463EB] text-[#FFFFFF]'
+                    : 'text-[#A0A2AA] hover:text-[#FFFFFF] hover:bg-[#17181D]'
+                }`}
+                aria-label={tool.label}
+                aria-pressed={isActive}
+              >
+                {tool.icon}
+                <span className="text-[11px] font-medium leading-none">{tool.label}</span>
+                {tool.activeDot && !isActive && (
+                  <span className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-[#2463EB]" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </footer>
+
       {isExporting && (
         <CreatorXLoader
           variant="overlay"

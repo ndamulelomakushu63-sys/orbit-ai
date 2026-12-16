@@ -35,6 +35,8 @@ import {
   getSupabaseDiagnostics
 } from './supabase';
 import { uploadMediaWithProgress } from '../utils/mediaProcessor';
+import { captureVideoThumbnail } from '../utils/mediaThumbnail';
+import { cacheDeviceMediaItems, loadCachedDeviceMediaItems } from '../utils/deviceMediaCache';
 import { fetchMusicCatalogue, recordSoundUsage } from './musicApi';
 import { CREATOR_GUIDES } from '../data/guidesData';
 
@@ -45,6 +47,8 @@ export interface PendingCreateMediaItem {
   type: 'video' | 'image';
   name: string;
   duration?: number;
+  thumbnailUrl?: string;
+  albumName?: string;
 }
 
 export interface RecentAccountHint {
@@ -87,6 +91,8 @@ interface CreatorXContextType {
   setSelectedGuideSlug: (slug: string | null) => void;
   targetCompetitionForCreate: string | null;
   setTargetCompetitionForCreate: (id: string | null) => void;
+  previousTabBeforeCreate: CreatorXTab;
+  closeCreateFlow: () => void;
   createInitialStage: 'gallery' | 'camera' | 'live';
   openGoLive: () => void;
   openCreateStudio: (options?: { initialStage?: 'gallery' | 'camera' | 'live' }) => void;
@@ -100,8 +106,13 @@ interface CreatorXContextType {
     append?: boolean;
     immediatePicker?: boolean;
     acceptMode?: 'all' | 'image' | 'video';
+    autoSelect?: boolean;
   }) => void;
-  clearPendingCreateMedia: (revokeUrls?: boolean) => void;
+  addMediaFilesToCreate: (
+    files: FileList | File[],
+    options?: { append?: boolean; albumName?: string; autoSelect?: boolean }
+  ) => Promise<{ addedItems: PendingCreateMediaItem[]; errors: string[] }>;
+  clearPendingCreateMedia: (clearLibrary?: boolean) => void;
 
   // Feed Filter: 'live' | 'following' | 'for_you' | 'community'
   feedFilter: 'live' | 'following' | 'for_you' | 'community';
@@ -602,6 +613,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Navigation
   const [currentTab, setCurrentTabInternal] = useState<CreatorXTab>(initialRoute.tab);
+  const [previousTabBeforeCreate, setPreviousTabBeforeCreate] = useState<CreatorXTab>(
+    initialRoute.tab !== 'create' && initialRoute.tab !== 'not_found' ? initialRoute.tab : 'home'
+  );
   const [viewingCreatorId, setViewingCreatorId] = useState<string | null>(null);
   const [selectedCompetitionId, setSelectedCompetitionId] = useState<string | null>(initialRoute.competitionId);
   const [selectedGuideSlug, setSelectedGuideSlug] = useState<string | null>(initialRoute.guideSlug);
@@ -613,6 +627,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [nativePickerAccept, setNativePickerAccept] = useState<string>('video/*,image/*');
   const nativeCreateInputRef = useRef<HTMLInputElement>(null);
   const nativeCreateAppendRef = useRef(false);
+  const nativeCreateAutoSelectRef = useRef(true);
 
   const readPickedVideoDuration = (url: string): Promise<number> => {
     return new Promise((resolve) => {
@@ -636,9 +651,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   };
 
-  const clearPendingCreateMedia = (revokeUrls = false) => {
+  const clearPendingCreateMedia = (clearLibrary = false) => {
     setPendingCreateMedia([]);
-    if (revokeUrls) {
+    if (clearLibrary) {
       setDeviceMediaLibrary((prev) => {
         prev.forEach((item) => {
           if (item.url.startsWith('blob:')) {
@@ -653,7 +668,14 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setCreatePickerError(null);
   };
 
+  const rememberTabBeforeCreate = () => {
+    if (currentTab !== 'create' && currentTab !== 'not_found') {
+      setPreviousTabBeforeCreate(currentTab);
+    }
+  };
+
   const openCreateStudio = (options?: { initialStage?: 'gallery' | 'camera' | 'live' }) => {
+    rememberTabBeforeCreate();
     setCreatePickerError(null);
     setEditingDraft(null);
     setCreateInitialStage(options?.initialStage || 'gallery');
@@ -664,16 +686,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     append?: boolean;
     immediatePicker?: boolean;
     acceptMode?: 'all' | 'image' | 'video';
+    autoSelect?: boolean;
   }) => {
-    if (!currentUser || currentUser.uid.startsWith('guest_')) {
-      setCreatePickerError(null);
-      setCreateInitialStage('gallery');
-      setCurrentTabInternal('create');
-      return;
-    }
-
     // Default navigation behavior (BottomNav +, Profile, Search, SoundDetail):
-    // ALWAYS open the dedicated Create Entry Screen cleanly instead of firing an OS dialog over Home/Profile.
+    // ALWAYS open the dedicated Create gallery screen directly without an intermediate screen.
     if (!options?.immediatePicker) {
       openCreateStudio({ initialStage: 'gallery' });
       return;
@@ -687,6 +703,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         : 'video/*,image/*';
     setNativePickerAccept(nextAccept);
     nativeCreateAppendRef.current = Boolean(options?.append);
+    nativeCreateAutoSelectRef.current = options?.autoSelect !== false;
     setCreatePickerError(null);
 
     const input = nativeCreateInputRef.current;
@@ -699,15 +716,13 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  const handleNativeCreateFilesPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    const isAppend = nativeCreateAppendRef.current;
-    nativeCreateAppendRef.current = false;
-    if (nativeCreateInputRef.current) {
-      nativeCreateInputRef.current.value = '';
-    }
-    if (!files || files.length === 0) {
-      return;
+  const addMediaFilesToCreate = async (
+    files: FileList | File[],
+    options?: { append?: boolean; albumName?: string; autoSelect?: boolean }
+  ): Promise<{ addedItems: PendingCreateMediaItem[]; errors: string[] }> => {
+    const fileArray = Array.from(files || []);
+    if (fileArray.length === 0) {
+      return { addedItems: [], errors: [] };
     }
 
     const ALLOWED_VIDEO_MIMES = new Set([
@@ -734,7 +749,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const pickedItems: PendingCreateMediaItem[] = [];
     const errors: string[] = [];
 
-    for (const file of Array.from(files)) {
+    for (const file of fileArray) {
       const mime = (file.type || '').toLowerCase();
       const ext = file.name.split('.').pop()?.toLowerCase() || '';
       const isVideo =
@@ -760,34 +775,85 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       const url = URL.createObjectURL(file);
-      const duration = isVideo ? await readPickedVideoDuration(url) : undefined;
+      let duration: number | undefined;
+      let thumbnailUrl: string | undefined;
+
+      if (isVideo) {
+        duration = await readPickedVideoDuration(url);
+        try {
+          thumbnailUrl = await captureVideoThumbnail(url);
+        } catch {
+          thumbnailUrl = undefined;
+        }
+      }
+
       pickedItems.push({
         id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         file,
         url,
         type: isVideo ? 'video' : 'image',
         name: file.name,
-        duration
+        duration,
+        thumbnailUrl,
+        albumName: options?.albumName || 'Recent Media'
       });
     }
 
     setCreatePickerError(errors.length > 0 ? errors[0] : null);
 
     if (pickedItems.length > 0) {
-      setDeviceMediaLibrary((prev) => [...pickedItems, ...prev].slice(0, 60));
-      setPendingCreateMedia((prev) => {
-        if (isAppend && prev.length > 0) {
-          return [...prev, ...pickedItems].slice(0, 10);
-        }
-        return pickedItems.slice(0, 10);
+      setDeviceMediaLibrary((prev) => {
+        const existingNames = new Set(prev.map((m) => `${m.name}:${m.file.size}:${m.file.lastModified}`));
+        const fresh = pickedItems.filter(
+          (m) => !existingNames.has(`${m.name}:${m.file.size}:${m.file.lastModified}`)
+        );
+        return [...fresh, ...prev].slice(0, 60);
       });
+
+      const cacheScopeUid =
+        currentUser?.uid && !currentUser.uid.startsWith('guest_') ? currentUser.uid : 'guest_local';
+      cacheDeviceMediaItems(cacheScopeUid, pickedItems).catch(() => {});
+
+      if (options?.autoSelect !== false) {
+        setPendingCreateMedia((prev) => {
+          if (options?.append && prev.length > 0) {
+            return [...prev, ...pickedItems].slice(0, 10);
+          }
+          return pickedItems.slice(0, 10);
+        });
+      }
+
+      rememberTabBeforeCreate();
       setEditingDraft(null);
       setCreateInitialStage('gallery');
       setCurrentTabInternal('create');
     } else if (errors.length > 0 && currentTab !== 'create') {
+      rememberTabBeforeCreate();
       setCreateInitialStage('gallery');
       setCurrentTabInternal('create');
     }
+
+    return { addedItems: pickedItems, errors };
+  };
+
+  const handleNativeCreateFilesPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    const isAppend = nativeCreateAppendRef.current;
+    const shouldAutoSelect = nativeCreateAutoSelectRef.current;
+    nativeCreateAppendRef.current = false;
+    nativeCreateAutoSelectRef.current = true;
+    if (nativeCreateInputRef.current) {
+      nativeCreateInputRef.current.value = '';
+    }
+    if (!files || files.length === 0) {
+      return;
+    }
+
+    await addMediaFilesToCreate(files, {
+      append: isAppend,
+      albumName: 'Recent Media',
+      autoSelect: shouldAutoSelect
+    });
   };
 
   // Feed Filter: 'live' | 'following' | 'for_you' | 'community'
@@ -1471,6 +1537,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (event === 'SIGNED_OUT') {
         setCurrentUser(null);
         setAuthSessionToken(null);
+        clearPendingCreateMedia(true);
         setMonetizationData(DEFAULT_MONETIZATION_STATE);
         setVerificationData({ status: 'not_applied' });
         setProfileVisits(0);
@@ -1675,6 +1742,16 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setDrafts([]);
       setEditingDraft(null);
       setProfileVisits(0);
+      loadCachedDeviceMediaItems('guest_local')
+        .then((cachedItems) => {
+          if (cachedItems.length === 0) return;
+          setDeviceMediaLibrary((prev) => {
+            const existingIds = new Set(prev.map((p) => p.id));
+            const extra = cachedItems.filter((c) => !existingIds.has(c.id));
+            return [...prev, ...extra].slice(0, 60);
+          });
+        })
+        .catch(() => {});
       return;
     }
 
@@ -1690,6 +1767,18 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setDrafts(mergedDrafts);
 
     fetchCreatorContentFromServer(authSessionToken).catch(() => {});
+
+    const cacheScopeUid = uid && !uid.startsWith('guest_') ? uid : 'guest_local';
+    loadCachedDeviceMediaItems(cacheScopeUid)
+      .then((cachedItems) => {
+        if (cachedItems.length === 0) return;
+        setDeviceMediaLibrary((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          const extra = cachedItems.filter((c) => !existingIds.has(c.id));
+          return [...prev, ...extra].slice(0, 60);
+        });
+      })
+      .catch(() => {});
 
     if (!uid.startsWith('guest_')) {
       (async () => {
@@ -2716,6 +2805,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const setCurrentTab = (tab: CreatorXTab) => {
     // If 'discover' was requested, map cleanly to 'community'
     const targetTab: CreatorXTab = tab === 'discover' ? 'community' : tab;
+    if (targetTab === 'create' && currentTab !== 'create' && currentTab !== 'not_found') {
+      setPreviousTabBeforeCreate(currentTab);
+    }
     setCreateInitialStage('gallery');
     setCurrentTabInternal(targetTab);
     // When changing main tabs, reset specific viewing overlay unless staying on profile
@@ -2730,7 +2822,18 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
+  const closeCreateFlow = () => {
+    const returnTab =
+      previousTabBeforeCreate &&
+      previousTabBeforeCreate !== 'create' &&
+      previousTabBeforeCreate !== 'not_found'
+        ? previousTabBeforeCreate
+        : 'home';
+    setCurrentTabInternal(returnTab);
+  };
+
   const openGoLive = () => {
+    rememberTabBeforeCreate();
     setTargetCompetitionForCreate(null);
     setEditingDraft(null);
     setCreateInitialStage('live');
@@ -3765,6 +3868,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Logout — clear session credentials and active private/draft/account state cleanly
   const logout = () => {
     setAuthSessionToken(null);
+    clearPendingCreateMedia(true);
     setPrivateVideos([]);
     setDrafts([]);
     setEditingDraft(null);
@@ -3801,6 +3905,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setSelectedGuideSlug,
         targetCompetitionForCreate,
         setTargetCompetitionForCreate,
+        previousTabBeforeCreate,
+        closeCreateFlow,
         createInitialStage,
         openGoLive,
         openCreateStudio,
@@ -3811,6 +3917,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         createPickerError,
         setCreatePickerError,
         openCreatePicker,
+        addMediaFilesToCreate,
         clearPendingCreateMedia,
 
         // Feed Filter

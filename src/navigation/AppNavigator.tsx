@@ -74,8 +74,8 @@ export const AppNavigator: React.FC = () => {
         {renderActiveScreen()}
       </main>
 
-      {/* Global Bottom Navigation on Core App Views */}
-      {!isPublicInfoPage && <CreatorXBottomNav />}
+      {/* Global Bottom Navigation on Core App Views (hidden in full-screen Create workflow) */}
+      {!isPublicInfoPage && currentTab !== 'create' && <CreatorXBottomNav />}
 
       {/* Global Modals & Action Drawers */}
       <CookieConsentBanner />
