@@ -1618,6 +1618,99 @@ export const CreateVideoScreen: React.FC = () => {
     }
   };
 
+  const handlePublishToStory = async (result: MediaExportResult) => {
+    if (isPublishing) return;
+    setExportedResult(result);
+    if (!customCoverUrl && result.thumbnailDataUrl) {
+      setCustomCoverUrl(result.thumbnailDataUrl);
+      setCoverCandidatePreview(result.thumbnailDataUrl);
+    }
+
+    const activeMediaUrl = result.mediaUrl || rawMediaUrl;
+    const activeType = result.mediaType || mediaType;
+    const activeDuration = result.durationSeconds || mediaDurationHint;
+
+    if (!activeMediaUrl) {
+      setErrorMessage('Please capture or select media before sharing Your Story.');
+      return;
+    }
+
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      openAuthModal('login');
+      setErrorMessage(
+        'Sign in or create a free Creator X account to share Your Story. Your edits remain ready.'
+      );
+      return;
+    }
+
+    setIsPublishing(true);
+    setUploadProgress(5);
+    setStatusMessage('Sharing Your Story...');
+    setErrorMessage(null);
+
+    try {
+      const thumbnailUrl =
+        customCoverUrl ||
+        result.thumbnailDataUrl ||
+        (activeType === 'image' ? activeMediaUrl : await captureVideoThumbnail(activeMediaUrl));
+
+      const storyHashtags = Array.from(new Set([...hashtags.filter(Boolean), 'Story']));
+
+      const publishResult = await publishVideo({
+        videoUrl: activeMediaUrl,
+        thumbnailUrl,
+        mediaType: activeType,
+        caption: caption.trim() || 'My Story',
+        hashtags: storyHashtags,
+        category,
+        competitionId: null,
+        arenaCategory: null,
+        durationSeconds: activeDuration,
+        aspectRatio: editState.aspectRatio,
+        soundId: selectedSound?.id,
+        soundTitle: selectedSound?.title,
+        soundArtist: selectedSound?.artist,
+        soundCoverUrl: selectedSound?.coverUrl,
+        soundAudioUrl: selectedSound?.audioUrl,
+        soundTrimStart: editState.musicTrimStart,
+        originalAudioVolume: editState.originalVolume,
+        musicVolume: editState.musicVolume,
+        editorPreset: editState.filterPreset,
+        editorBakedAudio: Boolean(result.editorBakedAudio),
+        visibility: 'public',
+        allowComments,
+        onUploadProgress: (pct: number) => setUploadProgress(pct)
+      });
+
+      if (!publishResult?.success) {
+        setErrorMessage(
+          publishResult?.message || 'Could not share Your Story right now. Please sign in and retry.'
+        );
+        setIsPublishing(false);
+        return;
+      }
+
+      setUploadProgress(100);
+      setStatusMessage('Shared to Your Story!');
+
+      if (editingDraft) {
+        deleteDraft(editingDraft.id);
+        setEditingDraft(null);
+      }
+
+      setTimeout(() => {
+        setIsPublishing(false);
+        clearPendingCreateMedia(false);
+        setTargetCompetitionForCreate(null);
+        setSelectedSoundForCreate(null);
+        setCurrentTab('home');
+      }, 450);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Story upload failed. Check your connection and retry.');
+      setIsPublishing(false);
+    }
+  };
+
   const handleCloseCreate = () => {
     stopCameraStream();
     clearPendingCreateMedia(false);
@@ -2799,6 +2892,7 @@ export const CreateVideoScreen: React.FC = () => {
             }
             setStage('publish');
           }}
+          onPublishToStory={handlePublishToStory}
           initialDurationHint={mediaDurationHint}
           clipItems={previewItems}
           activeClipIndex={activeSelectedClipIdx}
@@ -2815,6 +2909,33 @@ export const CreateVideoScreen: React.FC = () => {
           userAvatarUrl={currentUser?.avatarUrl || currentUser?.avatar_url}
           autoCutNotice={autoCutNotice}
           onDismissAutoCutNotice={() => setAutoCutNotice(null)}
+        />
+      )}
+
+      {stage === 'edit' && errorMessage && (
+        <div className="fixed top-16 inset-x-4 z-70 mx-auto max-w-md py-2.5 px-3.5 rounded-xl bg-[#17181D] border border-[#E32636]/60 text-xs text-white flex items-center gap-2 shadow-2xl">
+          <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0" />
+          <span className="flex-1">{errorMessage}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="min-w-[28px] min-h-[28px] flex items-center justify-center text-[#A0A2AA] hover:text-white cursor-pointer"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {stage === 'edit' && isPublishing && (
+        <CreatorXLoader
+          variant="overlay"
+          theme="dark"
+          showWordmark
+          label={`${statusMessage || 'Sharing Your Story...'} (${uploadProgress}%)`}
+          timeoutMs={45000}
+          onSkip={() => setIsPublishing(false)}
+          skipLabel="Cancel"
         />
       )}
 
