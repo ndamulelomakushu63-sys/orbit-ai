@@ -709,6 +709,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const input = nativeCreateInputRef.current;
     if (input) {
       input.accept = nextAccept;
+      input.multiple = true;
       input.value = '';
       input.click();
     } else {
@@ -775,26 +776,14 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       const url = URL.createObjectURL(file);
-      let duration: number | undefined;
-      let thumbnailUrl: string | undefined;
-
-      if (isVideo) {
-        duration = await readPickedVideoDuration(url);
-        try {
-          thumbnailUrl = await captureVideoThumbnail(url);
-        } catch {
-          thumbnailUrl = undefined;
-        }
-      }
-
       pickedItems.push({
         id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         file,
         url,
         type: isVideo ? 'video' : 'image',
         name: file.name,
-        duration,
-        thumbnailUrl,
+        duration: isVideo ? undefined : undefined,
+        thumbnailUrl: isVideo ? undefined : url,
         albumName: options?.albumName || 'Recent Media'
       });
     }
@@ -802,24 +791,43 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setCreatePickerError(errors.length > 0 ? errors[0] : null);
 
     if (pickedItems.length > 0) {
+      let resolvedItems: PendingCreateMediaItem[] = pickedItems;
+
       setDeviceMediaLibrary((prev) => {
-        const existingNames = new Set(prev.map((m) => `${m.name}:${m.file.size}:${m.file.lastModified}`));
-        const fresh = pickedItems.filter(
-          (m) => !existingNames.has(`${m.name}:${m.file.size}:${m.file.lastModified}`)
-        );
+        const bySig = new Map<string, PendingCreateMediaItem>();
+        prev.forEach((m) => {
+          bySig.set(`${m.name}:${m.file?.size || 0}:${m.file?.lastModified || 0}`, m);
+        });
+        const fresh: PendingCreateMediaItem[] = [];
+        resolvedItems = pickedItems.map((item) => {
+          const sig = `${item.name}:${item.file.size}:${item.file.lastModified}`;
+          const existing = bySig.get(sig);
+          if (existing && existing.url) {
+            // Re-use existing ID so grid selection & preview stay 1:1 synced, revoke duplicate blob
+            if (item.url.startsWith('blob:') && item.url !== existing.url) {
+              try {
+                URL.revokeObjectURL(item.url);
+              } catch {}
+            }
+            return existing;
+          }
+          fresh.push(item);
+          return item;
+        });
         return [...fresh, ...prev].slice(0, 60);
       });
 
       const cacheScopeUid =
         currentUser?.uid && !currentUser.uid.startsWith('guest_') ? currentUser.uid : 'guest_local';
-      cacheDeviceMediaItems(cacheScopeUid, pickedItems).catch(() => {});
 
       if (options?.autoSelect !== false) {
         setPendingCreateMedia((prev) => {
           if (options?.append && prev.length > 0) {
-            return [...prev, ...pickedItems].slice(0, 10);
+            const seenIds = new Set(prev.map((p) => p.id));
+            const uniqueNew = resolvedItems.filter((item) => !seenIds.has(item.id));
+            return [...prev, ...uniqueNew].slice(0, 10);
           }
-          return pickedItems.slice(0, 10);
+          return resolvedItems.slice(0, 10);
         });
       }
 
@@ -827,6 +835,56 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setEditingDraft(null);
       setCreateInitialStage('gallery');
       setCurrentTabInternal('create');
+
+      // Enrich video duration & thumbnail in the background so UI transfer is instantaneous
+      const videoItems = resolvedItems.filter((item) => item.type === 'video');
+      if (videoItems.length > 0) {
+        Promise.all(
+          videoItems.map(async (vItem) => {
+            const duration = vItem.duration ?? (await readPickedVideoDuration(vItem.url));
+            let thumbnailUrl = vItem.thumbnailUrl;
+            if (!thumbnailUrl) {
+              try {
+                thumbnailUrl = await captureVideoThumbnail(vItem.url);
+              } catch {
+                thumbnailUrl = undefined;
+              }
+            }
+            return { id: vItem.id, duration, thumbnailUrl };
+          })
+        )
+          .then((metaList) => {
+            const metaById = new Map(metaList.map((m) => [m.id, m]));
+            const patchList = (list: PendingCreateMediaItem[]) =>
+              list.map((entry) => {
+                const patch = metaById.get(entry.id);
+                if (!patch) return entry;
+                return {
+                  ...entry,
+                  duration: patch.duration ?? entry.duration,
+                  thumbnailUrl: patch.thumbnailUrl ?? entry.thumbnailUrl
+                };
+              });
+            setDeviceMediaLibrary(patchList);
+            setPendingCreateMedia(patchList);
+            const enrichedForCache = resolvedItems.map((entry) => {
+              const patch = metaById.get(entry.id);
+              return patch
+                ? {
+                    ...entry,
+                    duration: patch.duration ?? entry.duration,
+                    thumbnailUrl: patch.thumbnailUrl ?? entry.thumbnailUrl
+                  }
+                : entry;
+            });
+            cacheDeviceMediaItems(cacheScopeUid, enrichedForCache).catch(() => {});
+          })
+          .catch(() => {
+            cacheDeviceMediaItems(cacheScopeUid, resolvedItems).catch(() => {});
+          });
+      } else {
+        cacheDeviceMediaItems(cacheScopeUid, resolvedItems).catch(() => {});
+      }
     } else if (errors.length > 0 && currentTab !== 'create') {
       rememberTabBeforeCreate();
       setCreateInitialStage('gallery');
@@ -837,19 +895,21 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const handleNativeCreateFilesPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
+    // Copy live FileList BEFORE resetting input.value (resetting clears e.target.files in Chrome/Android)
+    const pickedFiles = e.target.files ? Array.from(e.target.files) : [];
     const isAppend = nativeCreateAppendRef.current;
     const shouldAutoSelect = nativeCreateAutoSelectRef.current;
     nativeCreateAppendRef.current = false;
     nativeCreateAutoSelectRef.current = true;
+    e.target.value = '';
     if (nativeCreateInputRef.current) {
       nativeCreateInputRef.current.value = '';
     }
-    if (!files || files.length === 0) {
+    if (pickedFiles.length === 0) {
       return;
     }
 
-    await addMediaFilesToCreate(files, {
+    await addMediaFilesToCreate(pickedFiles, {
       append: isAppend,
       albumName: 'Recent Media',
       autoSelect: shouldAutoSelect
@@ -4067,7 +4127,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         accept={nativePickerAccept}
         multiple
         onChange={handleNativeCreateFilesPicked}
-        className="hidden"
+        className="sr-only"
+        tabIndex={-1}
         aria-hidden="true"
       />
       {children}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   X,
+  ChevronLeft,
   Undo2,
   Redo2,
   Music,
@@ -24,7 +25,10 @@ import {
   Square,
   ChevronDown,
   Sparkles,
-  RefreshCw
+  RefreshCw,
+  Layers,
+  LayoutGrid,
+  BookmarkCheck
 } from 'lucide-react';
 import { CreatorSound } from '../../../types';
 import {
@@ -91,6 +95,8 @@ interface MediaEditorProps {
   onRemoveClipItem?: (id: string) => void;
   onAddMoreMedia?: () => void;
   onReplaceMedia?: () => void;
+  onSaveDraft?: () => void;
+  userAvatarUrl?: string;
   autoCutNotice?: string | null;
   onDismissAutoCutNotice?: () => void;
 }
@@ -152,6 +158,8 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   onRemoveClipItem,
   onAddMoreMedia,
   onReplaceMedia,
+  onSaveDraft,
+  userAvatarUrl,
   autoCutNotice,
   onDismissAutoCutNotice
 }) => {
@@ -162,6 +170,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   const [effectsSubTab, setEffectsSubTab] = useState<'stamps' | 'ai'>('stamps');
   const [isPlayingPreview, setIsPlayingPreview] = useState(true);
   const [isPreviewMuted, setIsPreviewMuted] = useState(false);
+  const [isClipTrayCollapsed, setIsClipTrayCollapsed] = useState(false);
 
   // Undo / Redo History Stack
   const [pastHistory, setPastHistory] = useState<MediaEditState[]>([]);
@@ -249,6 +258,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   const [exportError, setExportError] = useState<string | null>(null);
 
   const stageFrameRef = useRef<HTMLDivElement>(null);
+  const textInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const musicAudioRef = useRef<HTMLAudioElement>(null);
   const voiceoverAudioRef = useRef<HTMLAudioElement>(null);
@@ -779,50 +789,148 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
     : 0;
   const activeVisualUrl = isMultiSlideshow ? multiImageUrls![currentSlideIdx] : sourceUrl;
 
-  // Horizontal bottom studio toolbar (Music, Filters, AI Edit, Crop, Effects, Rotate, Text, Trim, Volume)
-  const bottomToolbarItems: {
+  // Vertical right-edge studio tools matching reference layout + tool labels
+  const rightRailTools: {
     id: EditorTool;
     label: string;
     icon: React.ReactNode;
     activeDot?: boolean;
   }[] = [
-    { id: 'music', label: 'Music', icon: <Music className="w-[19px] h-[19px]" />, activeDot: Boolean(selectedSound) },
-    { id: 'filters', label: 'Filters', icon: <SlidersHorizontal className="w-[19px] h-[19px]" />, activeDot: editState.filterPreset !== 'natural' },
-    { id: 'ai', label: 'AI Edit', icon: <Sparkles className="w-[19px] h-[19px]" />, activeDot: hasAcceptedRestyle },
-    { id: 'crop', label: 'Crop', icon: <Crop className="w-[19px] h-[19px]" />, activeDot: editState.aspectRatio !== '9:16' || editState.zoom > 1 },
-    { id: 'effects', label: 'Effects', icon: <WandSparkles className="w-[19px] h-[19px]" />, activeDot: (editState.stickerOverlays?.length || 0) > 0 },
-    { id: 'rotate', label: 'Rotate', icon: <RotateCw className="w-[19px] h-[19px]" />, activeDot: editState.rotation !== 0 || editState.flipH || editState.flipV },
-    { id: 'text', label: 'Text', icon: <TypeIcon className="w-[19px] h-[19px]" />, activeDot: editState.textOverlays.length > 0 },
-    { id: 'trim', label: 'Trim', icon: <Scissors className="w-[19px] h-[19px]" />, activeDot: mediaType === 'video' && (editState.trimStart > 0 || (editState.trimEnd > 0 && editState.trimEnd < mediaDuration)) },
-    { id: 'volume', label: 'Volume', icon: <Volume2 className="w-[19px] h-[19px]" />, activeDot: Boolean(editState.voiceoverUrl) || editState.originalVolume !== 100 }
+    {
+      id: 'ai',
+      label: 'AI Edit',
+      icon: <Sparkles className="w-[20px] h-[20px]" />,
+      activeDot: hasAcceptedRestyle
+    },
+    {
+      id: 'effects',
+      label: 'Effects',
+      icon: <Layers className="w-[20px] h-[20px]" />,
+      activeDot: (editState.stickerOverlays?.length || 0) > 0
+    },
+    {
+      id: 'text',
+      label: 'Text',
+      icon: <span className="text-[17px] font-bold leading-none tracking-tight">Aa</span>,
+      activeDot: editState.textOverlays.length > 0
+    },
+    {
+      id: 'filters',
+      label: 'Filters',
+      icon: (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="w-[20px] h-[20px]">
+          <circle cx="12" cy="8.5" r="4.2" />
+          <circle cx="8.5" cy="14.8" r="4.2" />
+          <circle cx="15.5" cy="14.8" r="4.2" />
+        </svg>
+      ),
+      activeDot: editState.filterPreset !== 'natural'
+    },
+    {
+      id: 'crop',
+      label: 'Crop',
+      icon: <Crop className="w-[20px] h-[20px]" />,
+      activeDot: editState.aspectRatio !== '9:16' || editState.zoom > 1
+    },
+    {
+      id: 'rotate',
+      label: 'Rotate',
+      icon: <RotateCw className="w-[20px] h-[20px]" />,
+      activeDot: editState.rotation !== 0 || editState.flipH || editState.flipV
+    },
+    ...(mediaType === 'video' && !isMultiSlideshow
+      ? [
+          {
+            id: 'trim' as EditorTool,
+            label: 'Trim',
+            icon: <Scissors className="w-[20px] h-[20px]" />,
+            activeDot:
+              editState.trimStart > 0 || (editState.trimEnd > 0 && editState.trimEnd < mediaDuration)
+          }
+        ]
+      : []),
+    {
+      id: 'volume',
+      label: 'Audio',
+      icon: <Volume2 className="w-[20px] h-[20px]" />,
+      activeDot: Boolean(editState.voiceoverUrl) || editState.originalVolume !== 100
+    }
   ];
+
+  const allToolLabels: Record<EditorTool, string> = {
+    music: 'Add sound',
+    filters: 'Filters',
+    ai: 'AI Edit',
+    effects: 'Effects & Stamps',
+    crop: 'Crop & Framing',
+    rotate: 'Rotate & Flip',
+    text: 'Text Overlay',
+    trim: 'Trim Clip',
+    volume: 'Audio & Voiceover'
+  };
 
   const selectedOverlay = editState.textOverlays.find((o) => o.id === selectedOverlayId) || null;
   const selectedSticker = (editState.stickerOverlays || []).find((s) => s.id === selectedStickerId) || null;
+
+  const openTextComposerFromCanvas = () => {
+    setActiveTool('text');
+    setTimeout(() => textInputRef.current?.focus(), 60);
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-[#090A0D] text-[#FFFFFF] flex flex-col overflow-hidden select-none">
       <audio ref={musicAudioRef} crossOrigin="anonymous" className="hidden" />
       <audio ref={voiceoverAudioRef} className="hidden" />
 
-      {/* BLOCK 8 TOP BAR: Close | Undo | Redo | Next */}
-      <header className="px-3.5 pt-safe py-2.5 bg-[#090A0D] border-b border-white/10 flex items-center justify-between shrink-0 z-30">
+      {/* TOP BAR (Exact Screenshot 3 Structure): Back (<) | [♪ Add sound] pill | Undo/Redo */}
+      <header className="px-3 pt-safe py-2 bg-[#090A0D] flex items-center justify-between gap-2 shrink-0 z-30">
         <button
           type="button"
           onClick={onBack}
           disabled={isExporting}
           className="min-w-[44px] min-h-[44px] -ml-1.5 rounded-full hover:bg-[#17181D] flex items-center justify-center text-[#FFFFFF] cursor-pointer disabled:opacity-40"
-          aria-label="Close editor"
+          aria-label="Back to gallery"
         >
-          <X className="w-6 h-6 stroke-[1.75]" />
+          <ChevronLeft className="w-7 h-7 stroke-[2]" />
         </button>
 
-        <div className="flex items-center gap-2">
+        {/* Centered Add sound pill */}
+        <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedSound) {
+                setActiveTool((prev) => (prev === 'music' ? null : 'music'));
+              } else {
+                onOpenMusicLibrary();
+              }
+            }}
+            className="min-h-[38px] px-4 rounded-full bg-[#1F2026] hover:bg-[#2A2C34] text-[#FFFFFF] text-[13px] font-semibold flex items-center gap-2 max-w-[205px] cursor-pointer transition-colors"
+            aria-label={selectedSound ? `Sound: ${selectedSound.title}` : 'Add sound'}
+          >
+            <Music className={`w-4 h-4 shrink-0 ${selectedSound ? 'text-[#2463EB]' : 'text-[#FFFFFF]'}`} />
+            <span className="truncate">
+              {selectedSound ? selectedSound.title : 'Add sound'}
+            </span>
+          </button>
+          {selectedSound && (
+            <button
+              type="button"
+              onClick={onClearSound}
+              className="w-8 h-8 rounded-full bg-[#1F2026] hover:bg-[#E32636] text-[#FFFFFF] flex items-center justify-center cursor-pointer shrink-0"
+              aria-label="Remove sound"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={handleUndo}
             disabled={isExporting || pastHistory.length === 0}
-            className="min-w-[40px] min-h-[40px] rounded-full bg-[#17181D] hover:bg-white/15 flex items-center justify-center text-[#FFFFFF] disabled:text-[#A0A2AA] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            className="min-w-[36px] min-h-[36px] rounded-full hover:bg-[#17181D] flex items-center justify-center text-[#FFFFFF] disabled:text-[#A0A2AA] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
             aria-label="Undo"
             title="Undo"
           >
@@ -832,26 +940,17 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             type="button"
             onClick={handleRedo}
             disabled={isExporting || futureHistory.length === 0}
-            className="min-w-[40px] min-h-[40px] rounded-full bg-[#17181D] hover:bg-white/15 flex items-center justify-center text-[#FFFFFF] disabled:text-[#A0A2AA] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            className="min-w-[36px] min-h-[36px] rounded-full hover:bg-[#17181D] flex items-center justify-center text-[#FFFFFF] disabled:text-[#A0A2AA] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
             aria-label="Redo"
             title="Redo"
           >
             <Redo2 className="w-[18px] h-[18px]" />
           </button>
         </div>
-
-        <button
-          type="button"
-          onClick={handleNext}
-          disabled={isExporting}
-          className="min-h-[38px] px-5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-[#FFFFFF] text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
-        >
-          Next
-        </button>
       </header>
 
-      {/* CENTER: Large Full-Height Aspect-Ratio Preview Canvas */}
-      <div className="relative flex-1 min-h-0 flex flex-col items-center justify-center p-2.5 sm:p-4 bg-[#090A0D] overflow-hidden">
+      {/* CENTER: Edge-to-Edge Vertical Canvas + Right-Side Floating Tool Rail */}
+      <div className="relative flex-1 min-h-0 flex flex-col items-center justify-center px-1 sm:px-4 bg-[#090A0D] overflow-hidden">
         {exportError && !activeTool && (
           <div className="absolute top-3 inset-x-4 z-30 mx-auto max-w-md py-2 px-3 rounded-lg bg-[#17181D] border border-[#E32636]/60 text-xs text-white flex items-center gap-2 shadow-xl">
             <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0" />
@@ -868,7 +967,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         )}
 
         {autoCutNotice && !exportError && !activeTool && (
-          <div className="absolute top-14 inset-x-4 z-20 mx-auto max-w-sm py-1.5 px-3 rounded-full bg-[#17181D]/95 border border-[#2463EB]/60 text-[11px] font-medium text-white flex items-center justify-between gap-2 shadow-lg">
+          <div className="absolute top-2 inset-x-14 z-20 mx-auto max-w-xs py-1 px-3 rounded-full bg-[#17181D]/90 border border-[#2463EB]/60 text-[11px] font-medium text-white flex items-center justify-between gap-2 shadow-lg">
             <div className="flex items-center gap-1.5 min-w-0">
               <Sparkles className="w-3.5 h-3.5 text-[#2463EB] shrink-0" />
               <span className="truncate">{autoCutNotice}</span>
@@ -886,13 +985,13 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
           </div>
         )}
 
-        {/* Playback & Mute Overlay Controls */}
+        {/* Playback & Mute Overlay Controls (top-left of canvas) */}
         {(isTimedMedia || Boolean(selectedSound?.audioUrl) || Boolean(editState.voiceoverUrl)) && (
-          <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
+          <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setIsPlayingPreview((p) => !p)}
-              className="w-9 h-9 rounded-full bg-[#17181D]/90 border border-white/15 text-white flex items-center justify-center hover:bg-[#17181D] cursor-pointer"
+              className="w-9 h-9 rounded-full bg-[#090A0D]/70 backdrop-blur-sm border border-white/15 text-white flex items-center justify-center hover:bg-[#17181D] cursor-pointer"
               aria-label={isPlayingPreview ? 'Pause preview' : 'Play preview'}
             >
               {isPlayingPreview ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
@@ -900,30 +999,48 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             <button
               type="button"
               onClick={() => setIsPreviewMuted((m) => !m)}
-              className="w-9 h-9 rounded-full bg-[#17181D]/90 border border-white/15 text-white flex items-center justify-center hover:bg-[#17181D] cursor-pointer"
+              className="w-9 h-9 rounded-full bg-[#090A0D]/70 backdrop-blur-sm border border-white/15 text-white flex items-center justify-center hover:bg-[#17181D] cursor-pointer"
               aria-label={isPreviewMuted ? 'Unmute preview' : 'Mute preview'}
             >
               {isPreviewMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
             {isMultiSlideshow && (
-              <span className="px-2.5 py-1 rounded-md bg-[#17181D]/90 border border-white/15 text-[11px] font-semibold tabular-nums text-white">
-                {currentSlideIdx + 1} / {multiImageUrls!.length}
+              <span className="px-2 py-1 rounded-md bg-[#090A0D]/75 border border-white/15 text-[11px] font-semibold tabular-nums text-white">
+                {currentSlideIdx + 1}/{multiImageUrls!.length}
               </span>
             )}
           </div>
         )}
 
-        {/* Selected Music Pill if chosen */}
-        {selectedSound && (
-          <button
-            type="button"
-            onClick={() => setActiveTool('music')}
-            className="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-full bg-[#17181D]/90 border border-white/15 text-white text-[11px] font-medium flex items-center gap-1.5 max-w-[170px] cursor-pointer hover:bg-[#17181D]"
-          >
-            <Music className="w-3 h-3 text-[#2463EB] shrink-0" />
-            <span className="truncate">{selectedSound.title}</span>
-          </button>
-        )}
+        {/* RIGHT-EDGE VERTICAL TOOL RAIL (Screenshot 3 Layout) */}
+        <aside
+          className="absolute right-2 top-1/2 -translate-y-1/2 z-25 flex flex-col items-center gap-2 py-1"
+          aria-label="Editing tools"
+        >
+          {rightRailTools.map((tool) => {
+            const isActive = activeTool === tool.id;
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => setActiveTool((prev) => (prev === tool.id ? null : tool.id))}
+                className={`relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-all drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] ${
+                  isActive
+                    ? 'bg-[#2463EB] text-[#FFFFFF] scale-105'
+                    : 'bg-[#090A0D]/45 hover:bg-[#17181D]/85 text-[#FFFFFF]'
+                }`}
+                aria-label={tool.label}
+                aria-pressed={isActive}
+                title={tool.label}
+              >
+                {tool.icon}
+                {tool.activeDot && !isActive && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#2463EB] ring-1 ring-[#090A0D]" />
+                )}
+              </button>
+            );
+          })}
+        </aside>
 
         <div
           ref={stageFrameRef}
@@ -931,7 +1048,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
           onPointerMove={handleStagePointerMove}
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
-          className={`relative overflow-hidden rounded-xl bg-black border border-white/12 shadow-2xl flex items-center justify-center touch-none ${aspectClass}`}
+          className={`relative overflow-hidden rounded-xl bg-black shadow-2xl flex items-center justify-center touch-none ${aspectClass}`}
         >
           {mediaType === 'video' && !isMultiSlideshow ? (
             <video
@@ -965,6 +1082,23 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             />
           )}
 
+          {/* Centered "Tap to add text" Prompt matching Screenshot 3 */}
+          {editState.textOverlays.length === 0 && !activeTool && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openTextComposerFromCanvas();
+              }}
+              className="absolute inset-0 z-10 flex items-center justify-center bg-transparent cursor-pointer focus:outline-none"
+              aria-label="Tap to add text"
+            >
+              <span className="px-4 py-2 text-[17px] font-medium text-[#FFFFFF]/90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+                Tap to add text
+              </span>
+            </button>
+          )}
+
           {/* Sticker / Visual Stamp Overlays */}
           {(editState.stickerOverlays || []).map((st) => {
             if (!isOverlayActiveAtTime(st, currentTime, isTimedMedia)) return null;
@@ -982,7 +1116,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                   color: preset.textColor,
                   transform: `translate(-50%, -50%) scale(${st.size || 1}) rotate(${st.rotation || 0}deg)`
                 }}
-                className={`absolute px-3 py-1.5 rounded-lg font-bold text-[11px] tracking-wider uppercase shadow-lg flex items-center gap-1.5 whitespace-nowrap cursor-grab active:cursor-grabbing touch-none ${
+                className={`absolute z-15 px-3 py-1.5 rounded-lg font-bold text-[11px] tracking-wider uppercase shadow-lg flex items-center gap-1.5 whitespace-nowrap cursor-grab active:cursor-grabbing touch-none ${
                   isSelected ? 'ring-2 ring-[#2463EB] ring-offset-2 ring-offset-[#090A0D]' : ''
                 }`}
               >
@@ -1014,7 +1148,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       ? '0 1px 4px rgba(255,255,255,0.85)'
                       : '0 2px 6px rgba(0,0,0,0.8)'
                 }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 font-bold whitespace-nowrap cursor-grab active:cursor-grabbing px-2 py-0.5 rounded-md touch-none ${
+                className={`absolute z-15 -translate-x-1/2 -translate-y-1/2 font-bold whitespace-nowrap cursor-grab active:cursor-grabbing px-2 py-0.5 rounded-md touch-none ${
                   isSelected ? 'ring-2 ring-[#2463EB] bg-black/30' : ''
                 }`}
               >
@@ -1032,93 +1166,20 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
           )}
         </div>
 
-        {/* Multi-Clip Switcher, Remove, Replace & Add More */}
-        {!activeTool && (onAddMoreMedia || onReplaceMedia || (clipItems && clipItems.length > 0)) && (
-          <div className="mt-2.5 flex items-center gap-1.5 max-w-full overflow-x-auto no-scrollbar z-20">
-            {(clipItems || []).map((clip, idx) => {
-              const active = idx === activeClipIndex;
-              return (
-                <div key={clip.id} className="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onSelectClipItem?.(idx)}
-                    className={`w-10 h-10 rounded-md overflow-hidden border transition-all cursor-pointer block ${
-                      active ? 'border-[#2463EB] ring-1 ring-[#2463EB]' : 'border-white/20 opacity-80 hover:opacity-100'
-                    }`}
-                  >
-                    {clip.type === 'video' && !clip.thumbnailUrl ? (
-                      <video
-                        src={clip.url}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <img
-                        src={clip.thumbnailUrl || clip.url}
-                        alt={clip.name}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                  </button>
-                  {onRemoveClipItem && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveClipItem(clip.id);
-                      }}
-                      className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#090A0D] border border-white/30 text-white flex items-center justify-center cursor-pointer hover:bg-[#E32636]"
-                      aria-label="Remove clip"
-                    >
-                      <X className="w-2.5 h-2.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-
-            {onReplaceMedia && (
-              <button
-                type="button"
-                onClick={onReplaceMedia}
-                className="h-10 px-2.5 rounded-md bg-[#17181D] hover:bg-white/15 border border-white/12 text-[#FFFFFF] text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
-                aria-label="Replace media"
-              >
-                <RefreshCw className="w-3.5 h-3.5 text-[#A0A2AA]" />
-                <span>Replace</span>
-              </button>
-            )}
-
-            {onAddMoreMedia && (
-              <button
-                type="button"
-                onClick={onAddMoreMedia}
-                className="h-10 px-2.5 rounded-md bg-[#17181D] hover:bg-white/15 border border-white/12 text-[#A0A2AA] hover:text-white text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
-                aria-label="Add more media"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#2463EB]" />
-                <span>Add</span>
-              </button>
-            )}
-          </div>
-        )}
-
         {isTimedMedia && !activeTool && (
-          <div className="mt-1.5 text-[11px] font-medium tabular-nums text-[#A0A2AA]">
+          <div className="absolute bottom-2 left-3 z-20 px-2 py-0.5 rounded bg-black/55 text-[11px] font-medium tabular-nums text-white/90">
             {formatTime(currentTime)} /{' '}
             {formatTime(isMultiSlideshow ? mediaDuration : effectiveTrimEnd - effectiveTrimStart)}
           </div>
         )}
       </div>
 
-      {/* ACTIVE TOOL DRAWER (Opens cleanly above the horizontal bottom toolbar) */}
+      {/* ACTIVE TOOL DRAWER (Opens cleanly above bottom bar) */}
       {activeTool && (
-        <div className="bg-[#17181D] text-[#FFFFFF] border-t border-white/10 w-full max-h-[42vh] flex flex-col shrink-0 z-30">
+        <div className="bg-[#17181D] text-[#FFFFFF] border-t border-white/10 rounded-t-2xl w-full max-h-[42vh] flex flex-col shrink-0 z-30">
           <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between shrink-0">
             <span className="text-xs font-semibold text-white">
-              {bottomToolbarItems.find((t) => t.id === activeTool)?.label}
+              {allToolLabels[activeTool]}
             </span>
             <button
               type="button"
@@ -1708,6 +1769,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
               <div className="space-y-4">
                 <div className="flex items-center gap-2 border-b border-white/15 focus-within:border-[#2463EB] pb-1.5">
                   <input
+                    ref={textInputRef}
                     type="text"
                     value={selectedOverlay ? selectedOverlay.text : newOverlayText}
                     onFocus={beginContinuousGesture}
@@ -2167,32 +2229,133 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         </div>
       )}
 
-      {/* BLOCK 8 BOTTOM HORIZONTALLY SCROLLABLE 8-TOOL TOOLBAR */}
-      <footer className="bg-[#090A0D] border-t border-white/10 px-2 pb-safe py-2 shrink-0 z-30">
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-          {bottomToolbarItems.map((tool) => {
-            const isActive = activeTool === tool.id;
-            return (
-              <button
-                key={tool.id}
-                type="button"
-                onClick={() => setActiveTool((prev) => (prev === tool.id ? null : tool.id))}
-                className={`relative min-w-[68px] min-h-[54px] px-2.5 py-1.5 rounded-lg flex flex-col items-center justify-center gap-1 shrink-0 cursor-pointer transition-colors ${
-                  isActive
-                    ? 'bg-[#2463EB] text-[#FFFFFF]'
-                    : 'text-[#A0A2AA] hover:text-[#FFFFFF] hover:bg-[#17181D]'
-                }`}
-                aria-label={tool.label}
-                aria-pressed={isActive}
-              >
-                {tool.icon}
-                <span className="text-[11px] font-medium leading-none">{tool.label}</span>
-                {tool.activeDot && !isActive && (
-                  <span className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-[#2463EB]" />
+      {/* BOTTOM AREA (Exact Screenshot 3 Composition): Collapse Chevron + Collage/Clips/+ + Dual CTA Row */}
+      <footer className="bg-[#090A0D] px-3.5 pt-1.5 pb-safe pb-3.5 shrink-0 z-30 space-y-2.5">
+        {!activeTool && (
+          <div className="flex flex-col items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsClipTrayCollapsed((c) => !c)}
+              className="w-8 h-5 flex items-center justify-center text-[#A0A2AA] hover:text-[#FFFFFF] cursor-pointer"
+              aria-label={isClipTrayCollapsed ? 'Show clips strip' : 'Collapse clips strip'}
+            >
+              <ChevronDown
+                className={`w-4 h-4 transition-transform ${isClipTrayCollapsed ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {!isClipTrayCollapsed && (
+              <div className="w-full flex items-center justify-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTool('crop')}
+                  className="h-11 px-3 rounded-lg bg-[#17181D] hover:bg-[#232429] border border-white/10 text-[#FFFFFF] text-xs font-medium flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  aria-label="Collage and framing"
+                >
+                  <LayoutGrid className="w-4 h-4 text-[#A0A2AA]" />
+                  <span>Collage</span>
+                </button>
+
+                {(clipItems || []).map((clip, idx) => {
+                  const active = idx === activeClipIndex;
+                  return (
+                    <div key={clip.id} className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onSelectClipItem?.(idx)}
+                        className={`w-11 h-11 rounded-lg overflow-hidden border-2 transition-all cursor-pointer block ${
+                          active
+                            ? 'border-[#FFFFFF] ring-1 ring-[#2463EB]'
+                            : 'border-white/20 opacity-80 hover:opacity-100'
+                        }`}
+                      >
+                        {clip.type === 'video' && !clip.thumbnailUrl ? (
+                          <video
+                            src={clip.url}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <img
+                            src={clip.thumbnailUrl || clip.url}
+                            alt={clip.name}
+                            className="w-full h-full object-cover"
+                          />
+                        )}
+                      </button>
+                      {onRemoveClipItem && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveClipItem(clip.id);
+                          }}
+                          className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#090A0D] border border-white/30 text-white flex items-center justify-center cursor-pointer hover:bg-[#E32636]"
+                          aria-label="Remove clip"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {onAddMoreMedia && (
+                  <button
+                    type="button"
+                    onClick={onAddMoreMedia}
+                    className="w-11 h-11 rounded-lg bg-[#232429] hover:bg-[#2E3038] text-[#FFFFFF] flex items-center justify-center shrink-0 cursor-pointer"
+                    aria-label="Add more media"
+                  >
+                    <Plus className="w-5 h-5" />
+                  </button>
                 )}
-              </button>
-            );
-          })}
+
+                {onReplaceMedia && (
+                  <button
+                    type="button"
+                    onClick={onReplaceMedia}
+                    className="h-11 px-2.5 rounded-lg bg-[#17181D] hover:bg-[#232429] border border-white/10 text-[#A0A2AA] hover:text-[#FFFFFF] text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                    aria-label="Replace media"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Replace</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={onSaveDraft || onBack}
+            disabled={isExporting}
+            className="min-h-[46px] px-4 rounded-full bg-[#FFFFFF] hover:bg-neutral-100 text-[#090A0D] text-[14px] font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
+          >
+            {userAvatarUrl ? (
+              <img
+                src={userAvatarUrl}
+                alt=""
+                className="w-6 h-6 rounded-full object-cover border border-[#2463EB]/30 shrink-0"
+              />
+            ) : (
+              <BookmarkCheck className="w-4 h-4 text-[#2463EB] shrink-0" />
+            )}
+            <span>Save draft</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleNext}
+            disabled={isExporting}
+            className="min-h-[46px] px-4 rounded-full bg-[#2463EB] hover:bg-[#1d54d4] text-[#FFFFFF] text-[14px] font-semibold flex items-center justify-center cursor-pointer disabled:opacity-50 transition-colors"
+          >
+            Next
+          </button>
         </div>
       </footer>
 
