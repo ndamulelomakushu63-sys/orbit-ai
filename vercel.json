@@ -1,6 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "cleanUrls": true,
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
   "trailingSlash": false,
   "headers": [
     {
@@ -54,6 +56,9 @@
     { "source": "/api/creator/content", "destination": "/api/creator?route=content" },
     { "source": "/api/debug-openai", "destination": "/api/chat?action=debug" },
     { "source": "/api/debug-openai/(.*)", "destination": "/api/chat?action=debug" },
-    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
+    {
+      "source": "/((?!api/|assets/|favicon\\.svg$|og-creatorx\\.svg$|avatar-default\\.svg$|robots\\.txt$|sitemap\\.xml$|google[a-z0-9]+\\.html$|.*\\.js$|.*\\.mjs$|.*\\.cjs$|.*\\.css$|.*\\.map$|.*\\.json$|.*\\.png$|.*\\.jpg$|.*\\.jpeg$|.*\\.webp$|.*\\.gif$|.*\\.ico$|.*\\.svg$|.*\\.woff$|.*\\.woff2$|.*\\.ttf$|.*\\.eot$|.*\\.mp4$|.*\\.webm$|.*\\.mov$|.*\\.mp3$|.*\\.wav$|.*\\.ogg$|.*\\.m4a$).*)",
+      "destination": "/index.html"
+    }
   ]
 }

@@ -96,6 +96,10 @@ interface CreatorXContextType {
   createInitialStage: 'gallery' | 'camera' | 'live';
   openGoLive: () => void;
   openCreateStudio: (options?: { initialStage?: 'gallery' | 'camera' | 'live' }) => void;
+  requestedInboxSection: 'messages' | 'activity' | 'requests' | null;
+  setRequestedInboxSection: (section: 'messages' | 'activity' | 'requests' | null) => void;
+  requestedProfileModal: 'privacy' | 'earnings' | 'analytics' | null;
+  setRequestedProfileModal: (modal: 'privacy' | 'earnings' | 'analytics' | null) => void;
   deviceMediaLibrary: PendingCreateMediaItem[];
   setDeviceMediaLibrary: React.Dispatch<React.SetStateAction<PendingCreateMediaItem[]>>;
   pendingCreateMedia: PendingCreateMediaItem[];
@@ -361,74 +365,150 @@ function resolveRouteFromPath(pathname: string): {
   tab: CreatorXTab;
   competitionId: string | null;
   guideSlug: string | null;
+  creatorHandle: string | null;
+  videoId: string | null;
+  inboxSection: 'messages' | 'activity' | 'requests' | null;
+  profileSection: 'privacy' | 'earnings' | 'analytics' | null;
 } {
-  const normalized = pathname.replace(/\/+$/, '') || '/';
+  const baseResult = {
+    competitionId: null,
+    guideSlug: null,
+    creatorHandle: null,
+    videoId: null,
+    inboxSection: null,
+    profileSection: null
+  };
+
+  const cleanRaw = (pathname || '/').split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+  const lower = cleanRaw.toLowerCase();
+  const normalized = lower === '/index.html' ? '/' : lower;
+
   switch (normalized) {
     case '/':
     case '/home':
     case '/feed':
-      return { tab: 'home', competitionId: null, guideSlug: null };
+    case '/for-you':
+    case '/foryou':
+    case '/following':
+    case '/live':
+      return { ...baseResult, tab: 'home' };
     case '/search':
-      return { tab: 'search', competitionId: null, guideSlug: null };
+    case '/explore':
+      return { ...baseResult, tab: 'search' };
     case '/community':
     case '/discover':
-      return { tab: 'community', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'community' };
     case '/arena':
-      return { tab: 'arena', competitionId: null, guideSlug: null };
+    case '/competitions':
+    case '/tournaments':
+      return { ...baseResult, tab: 'arena' };
     case '/arena/epic-fail-arena':
-      return { tab: 'arena', competitionId: 'arena-epic-fail-2026', guideSlug: null };
+      return { ...baseResult, tab: 'arena', competitionId: 'arena-epic-fail-2026' };
     case '/arena/creator-x-star-search':
-      return { tab: 'arena', competitionId: 'arena-star-search-2026', guideSlug: null };
+      return { ...baseResult, tab: 'arena', competitionId: 'arena-star-search-2026' };
     case '/create':
-      return { tab: 'create', competitionId: null, guideSlug: null };
+    case '/upload':
+    case '/camera':
+      return { ...baseResult, tab: 'create' };
     case '/inbox':
-      return { tab: 'inbox', competitionId: null, guideSlug: null };
+    case '/messages':
+    case '/chats':
+    case '/direct':
+    case '/dm':
+      return { ...baseResult, tab: 'inbox', inboxSection: 'messages' };
+    case '/notifications':
+    case '/activity':
+      return { ...baseResult, tab: 'inbox', inboxSection: 'activity' };
     case '/profile':
+    case '/me':
     case '/login':
     case '/signin':
     case '/signup':
     case '/register':
     case '/forgot-password':
     case '/reset-password':
-      return { tab: 'profile', competitionId: null, guideSlug: null };
+    case '/payment-success':
+    case '/payment-failed':
+      return { ...baseResult, tab: 'profile' };
+    case '/settings':
+    case '/settings/privacy':
+    case '/account':
+    case '/privacy-settings':
+      return { ...baseResult, tab: 'profile', profileSection: 'privacy' };
+    case '/wallet':
+    case '/earnings':
+    case '/monetization':
+    case '/rewards':
+    case '/payouts':
+      return { ...baseResult, tab: 'profile', profileSection: 'earnings' };
+    case '/analytics':
+    case '/studio':
+    case '/creator-studio':
+    case '/dashboard':
+      return { ...baseResult, tab: 'profile', profileSection: 'analytics' };
     case '/about':
-      return { tab: 'about', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'about' };
     case '/contact':
-      return { tab: 'contact', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'contact' };
     case '/privacy':
-      return { tab: 'privacy', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'privacy' };
     case '/terms':
-      return { tab: 'terms', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'terms' };
     case '/guidelines':
     case '/community-guidelines':
-      return { tab: 'guidelines', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'guidelines' };
     case '/copyright':
-      return { tab: 'copyright', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'copyright' };
     case '/reporting':
     case '/content-removal':
-      return { tab: 'reporting', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'reporting' };
     case '/cookies':
-      return { tab: 'cookies', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'cookies' };
     case '/guides':
-      return { tab: 'guides', competitionId: null, guideSlug: null };
+      return { ...baseResult, tab: 'guides' };
     case '/auth':
     case '/auth/callback':
     case '/auth/confirm':
-      return { tab: 'profile', competitionId: null, guideSlug: null };
+    case '/auth/verify':
+      return { ...baseResult, tab: 'profile' };
     default: {
       if (normalized.startsWith('/guides/')) {
         const slug = decodeURIComponent(normalized.slice('/guides/'.length));
-        const matched = CREATOR_GUIDES.find((g) => g.slug === slug);
+        const matched = CREATOR_GUIDES.find((g) => g.slug.toLowerCase() === slug);
         if (matched) {
-          return { tab: 'guides', competitionId: null, guideSlug: matched.slug };
+          return { ...baseResult, tab: 'guides', guideSlug: matched.slug };
         }
-        return { tab: 'not_found', competitionId: null, guideSlug: null };
+        return { ...baseResult, tab: 'not_found' };
       }
       if (normalized.startsWith('/arena/')) {
-        const slug = normalized.slice('/arena/'.length);
-        return { tab: 'arena', competitionId: slug || null, guideSlug: null };
+        const slug = decodeURIComponent(cleanRaw.slice('/arena/'.length));
+        return { ...baseResult, tab: 'arena', competitionId: slug || null };
       }
-      return { tab: 'not_found', competitionId: null, guideSlug: null };
+      if (normalized.startsWith('/@') && cleanRaw.length > 2) {
+        const handle = decodeURIComponent(cleanRaw.slice(2).split('/')[0]).trim();
+        if (handle) {
+          return { ...baseResult, tab: 'profile', creatorHandle: handle };
+        }
+      }
+      const creatorPrefixes = ['/u/', '/user/', '/creator/', '/creators/', '/profile/'];
+      for (const prefix of creatorPrefixes) {
+        if (normalized.startsWith(prefix) && cleanRaw.length > prefix.length) {
+          const idOrHandle = decodeURIComponent(cleanRaw.slice(prefix.length).split('/')[0]).trim();
+          if (idOrHandle) {
+            return { ...baseResult, tab: 'profile', creatorHandle: idOrHandle };
+          }
+        }
+      }
+      const videoPrefixes = ['/video/', '/watch/', '/v/', '/post/'];
+      for (const prefix of videoPrefixes) {
+        if (normalized.startsWith(prefix) && cleanRaw.length > prefix.length) {
+          const vidId = decodeURIComponent(cleanRaw.slice(prefix.length).split('/')[0]).trim();
+          if (vidId) {
+            return { ...baseResult, tab: 'home', videoId: vidId };
+          }
+        }
+      }
+      return { ...baseResult, tab: 'not_found' };
     }
   }
 }
@@ -446,8 +526,8 @@ function getAuthCallbackStateFromWindow() {
       errorMsg: ''
     };
   }
-  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
-  const isCallbackPath = pathname === '/auth/callback' || pathname === '/auth/confirm';
+  const pathname = window.location.pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  const isCallbackPath = pathname === '/auth/callback' || pathname === '/auth/confirm' || pathname === '/auth/verify';
   const searchParams = new URLSearchParams(window.location.search || '');
   const rawHash = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
   const hashParams = new URLSearchParams(rawHash.includes('=') ? rawHash : '');
@@ -481,7 +561,12 @@ function getAuthCallbackStateFromWindow() {
   return { isCallbackPath, hasParams, type, code, tokenHash, accessToken, refreshToken, errorMsg };
 }
 
-function getPathForState(tab: CreatorXTab, competitionId: string | null, guideSlug: string | null): string {
+function getPathForState(
+  tab: CreatorXTab,
+  competitionId: string | null,
+  guideSlug: string | null,
+  viewingCreatorId: string | null = null
+): string {
   switch (tab) {
     case 'home':
       return '/';
@@ -507,7 +592,7 @@ function getPathForState(tab: CreatorXTab, competitionId: string | null, guideSl
     case 'inbox':
       return '/inbox';
     case 'profile':
-      return '/profile';
+      return viewingCreatorId ? `/@${encodeURIComponent(viewingCreatorId)}` : '/profile';
     case 'about':
       return '/about';
     case 'contact':
@@ -609,16 +694,30 @@ const ROUTE_SEO_META: Record<string, { title: string; description: string }> = {
 export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialRoute = typeof window !== 'undefined'
     ? resolveRouteFromPath(window.location.pathname)
-    : { tab: 'home' as CreatorXTab, competitionId: null, guideSlug: null };
+    : {
+        tab: 'home' as CreatorXTab,
+        competitionId: null,
+        guideSlug: null,
+        creatorHandle: null,
+        videoId: null,
+        inboxSection: null,
+        profileSection: null
+      };
 
   // Navigation
   const [currentTab, setCurrentTabInternal] = useState<CreatorXTab>(initialRoute.tab);
   const [previousTabBeforeCreate, setPreviousTabBeforeCreate] = useState<CreatorXTab>(
     initialRoute.tab !== 'create' && initialRoute.tab !== 'not_found' ? initialRoute.tab : 'home'
   );
-  const [viewingCreatorId, setViewingCreatorId] = useState<string | null>(null);
+  const [viewingCreatorId, setViewingCreatorId] = useState<string | null>(initialRoute.creatorHandle);
   const [selectedCompetitionId, setSelectedCompetitionId] = useState<string | null>(initialRoute.competitionId);
   const [selectedGuideSlug, setSelectedGuideSlug] = useState<string | null>(initialRoute.guideSlug);
+  const [requestedInboxSection, setRequestedInboxSection] = useState<'messages' | 'activity' | 'requests' | null>(
+    initialRoute.inboxSection
+  );
+  const [requestedProfileModal, setRequestedProfileModal] = useState<'privacy' | 'earnings' | 'analytics' | null>(
+    initialRoute.profileSection
+  );
   const [targetCompetitionForCreate, setTargetCompetitionForCreate] = useState<string | null>(null);
   const [createInitialStage, setCreateInitialStage] = useState<'gallery' | 'camera' | 'live'>('gallery');
   const [deviceMediaLibrary, setDeviceMediaLibrary] = useState<PendingCreateMediaItem[]>([]);
@@ -1897,13 +1996,19 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!authCallbackSettledRef.current && getAuthCallbackStateFromWindow().hasParams) {
       return;
     }
-    const targetPath = getPathForState(currentTab, selectedCompetitionId, selectedGuideSlug);
+    const targetPath = getPathForState(currentTab, selectedCompetitionId, selectedGuideSlug, viewingCreatorId);
     const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
     if (currentPath !== targetPath) {
+      const searchSuffix = targetPath === '/' && window.location.search ? window.location.search : '';
       window.history.pushState(
-        { tab: currentTab, competitionId: selectedCompetitionId, guideSlug: selectedGuideSlug },
+        {
+          tab: currentTab,
+          competitionId: selectedCompetitionId,
+          guideSlug: selectedGuideSlug,
+          viewingCreatorId
+        },
         '',
-        targetPath
+        `${targetPath}${searchSuffix}`
       );
     }
 
@@ -1928,6 +2033,12 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           description: matchedGuide.description
         };
       }
+    } else if (currentTab === 'profile' && viewingCreatorId) {
+      const cleanHandle = viewingCreatorId.replace(/^@+/, '');
+      meta = {
+        title: `@${cleanHandle} | Creator X`,
+        description: `Watch videos and explore @${cleanHandle}'s creator profile on Creator X.`
+      };
     }
 
     const currentOrigin =
@@ -1975,20 +2086,20 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setCurrentTabInternal(resolved.tab);
       setSelectedCompetitionId(resolved.competitionId);
       setSelectedGuideSlug(resolved.guideSlug);
-      if (resolved.tab !== 'profile') {
-        setViewingCreatorId(null);
-      }
+      setViewingCreatorId(resolved.tab === 'profile' ? resolved.creatorHandle : null);
+      setRequestedInboxSection(resolved.inboxSection);
+      setRequestedProfileModal(resolved.profileSection);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Handle incoming ?video= shared link deep-linking (runs once when target video becomes available)
+  // Handle incoming ?video= shared link or /video/:id deep-linking (runs once when target video becomes available)
   const deepLinkAppliedRef = useRef<boolean>(false);
   useEffect(() => {
     if (typeof window === 'undefined' || deepLinkAppliedRef.current) return;
     try {
-      const vid = new URLSearchParams(window.location.search).get('video');
+      const vid = new URLSearchParams(window.location.search).get('video') || initialRoute.videoId;
       if (!vid) {
         deepLinkAppliedRef.current = true;
         return;
@@ -3745,7 +3856,13 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Get Creator by ID or Username
   const getCreatorById = (id: string): CreatorProfileData | null => {
-    if (currentUser && (currentUser.uid === id || currentUser.username === id)) {
+    const cleanLookup = (id || '').replace(/^@+/, '');
+    const lowerLookup = cleanLookup.toLowerCase();
+    if (
+      currentUser &&
+      (currentUser.uid === id ||
+        (currentUser.username && currentUser.username.toLowerCase() === lowerLookup))
+    ) {
       const ownVideos = videos.filter(
         v => v.creatorId === currentUser.uid || (currentUser.username && v.creatorUsername === currentUser.username)
       );
@@ -3764,7 +3881,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         achievements: []
       };
     }
-    const found = creators.find(c => c.id === id || c.username === id);
+    const found = creators.find(
+      c => c.id === id || c.username.toLowerCase() === lowerLookup
+    );
     if (found) {
       return {
         ...found,
@@ -3970,6 +4089,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         createInitialStage,
         openGoLive,
         openCreateStudio,
+        requestedInboxSection,
+        setRequestedInboxSection,
+        requestedProfileModal,
+        setRequestedProfileModal,
         deviceMediaLibrary,
         setDeviceMediaLibrary,
         pendingCreateMedia,

@@ -112,7 +112,9 @@ export const ProfileScreen: React.FC = () => {
     unblockUser,
     setActiveReportTarget,
     recordProfileVisit,
-    openCreatePicker
+    openCreatePicker,
+    requestedProfileModal,
+    setRequestedProfileModal
   } = useCreatorX();
 
   const [activeTab, setActiveTab] = useState<'videos' | 'private' | 'saved' | 'liked' | 'drafts'>('videos');
@@ -169,9 +171,26 @@ export const ProfileScreen: React.FC = () => {
 
   // Determine if viewing own profile or another creator's
   const isAuthenticated = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
-  const isViewingSelf = !viewingCreatorId || (currentUser !== null && (viewingCreatorId === currentUser.uid || viewingCreatorId === currentUser.username));
+  const isViewingSelf =
+    !viewingCreatorId ||
+    (currentUser !== null &&
+      (viewingCreatorId === currentUser.uid ||
+        (Boolean(currentUser.username) &&
+          viewingCreatorId.replace(/^@+/, '').toLowerCase() === currentUser.username.toLowerCase())));
   const targetCreator = !isViewingSelf ? getCreatorById(viewingCreatorId!) : null;
   const selfProfileData = isViewingSelf && isAuthenticated && currentUser ? getCreatorById(currentUser.uid) : null;
+
+  useEffect(() => {
+    if (isViewingSelf && isAuthenticated && requestedProfileModal) {
+      if (requestedProfileModal === 'privacy') {
+        setAccountSettingsSection('index');
+        setActiveMenuModal('privacy');
+      } else {
+        setActiveMenuModal(requestedProfileModal);
+      }
+      setRequestedProfileModal(null);
+    }
+  }, [isViewingSelf, isAuthenticated, requestedProfileModal, setRequestedProfileModal]);
 
   useEffect(() => {
     if (!isViewingSelf && targetCreator?.id) {

@@ -31,7 +31,9 @@ export const InboxScreen: React.FC = () => {
     recentAccounts,
     removeRecentAccount,
     blockedUsers,
-    setActiveReportTarget
+    setActiveReportTarget,
+    requestedInboxSection,
+    setRequestedInboxSection
   } = useCreatorX();
 
   const isAuthenticated = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
@@ -43,7 +45,16 @@ export const InboxScreen: React.FC = () => {
   }, [activeDirectChatId, markDirectMessagesRead]);
 
   // Top Section: 'messages' | 'activity' | 'requests'
-  const [section, setSection] = useState<'messages' | 'activity' | 'requests'>('messages');
+  const [section, setSection] = useState<'messages' | 'activity' | 'requests'>(
+    requestedInboxSection || 'messages'
+  );
+
+  useEffect(() => {
+    if (requestedInboxSection) {
+      setSection(requestedInboxSection);
+      setRequestedInboxSection(null);
+    }
+  }, [requestedInboxSection, setRequestedInboxSection]);
   
   // Search state
   const [searchQuery, setSearchQuery] = useState('');

@@ -4043,8 +4043,38 @@ async function setupVite() {
   };
 
   const AUTH_AND_ALIAS_SPA_ROUTES = new Set([
+    "/index.html",
     "/home",
     "/feed",
+    "/for-you",
+    "/foryou",
+    "/following",
+    "/live",
+    "/explore",
+    "/upload",
+    "/camera",
+    "/competitions",
+    "/tournaments",
+    "/messages",
+    "/chats",
+    "/direct",
+    "/dm",
+    "/notifications",
+    "/activity",
+    "/me",
+    "/settings",
+    "/settings/privacy",
+    "/account",
+    "/privacy-settings",
+    "/wallet",
+    "/earnings",
+    "/monetization",
+    "/rewards",
+    "/payouts",
+    "/analytics",
+    "/studio",
+    "/creator-studio",
+    "/dashboard",
     "/login",
     "/signin",
     "/signup",
@@ -4053,19 +4083,84 @@ async function setupVite() {
     "/reset-password",
     "/auth",
     "/auth/callback",
-    "/auth/confirm"
+    "/auth/confirm",
+    "/auth/verify",
+    "/payment-success",
+    "/payment-failed"
   ]);
 
+  const PRIVATE_ACCOUNT_SPA_ROUTES = new Set([
+    "/inbox",
+    "/messages",
+    "/chats",
+    "/direct",
+    "/dm",
+    "/notifications",
+    "/activity",
+    "/create",
+    "/upload",
+    "/camera",
+    "/profile",
+    "/me",
+    "/settings",
+    "/settings/privacy",
+    "/account",
+    "/privacy-settings",
+    "/wallet",
+    "/earnings",
+    "/monetization",
+    "/rewards",
+    "/payouts",
+    "/analytics",
+    "/studio",
+    "/creator-studio",
+    "/dashboard",
+    "/login",
+    "/signin",
+    "/signup",
+    "/register",
+    "/forgot-password",
+    "/reset-password",
+    "/payment-success",
+    "/payment-failed"
+  ]);
+
+  const STATIC_ASSET_EXT_RE = /\.(?:js|mjs|cjs|css|map|svg|png|jpg|jpeg|webp|gif|ico|json|xml|txt|html?|woff2?|ttf|eot|mp4|webm|mov|mp3|wav|ogg|m4a|pdf|zip|gz|tar)$/i;
+
+  function normalizeSpaPath(reqPath: string): string {
+    const clean = (reqPath || "/").split("?")[0].split("#")[0].replace(/\/+$/, "").toLowerCase() || "/";
+    return clean === "/index.html" ? "/" : clean;
+  }
+
   function isKnownSpaRoute(reqPath: string): boolean {
-    const cleanPath = reqPath.split("?")[0].replace(/\/+$/, "") || "/";
+    const cleanPath = normalizeSpaPath(reqPath);
     if (ROUTE_META_MAP[cleanPath]) return true;
     if (AUTH_AND_ALIAS_SPA_ROUTES.has(cleanPath)) return true;
     if (cleanPath.startsWith("/arena/") && cleanPath.length > "/arena/".length) return true;
+    if (cleanPath.startsWith("/@") && cleanPath.length > 2) return true;
+    if (
+      cleanPath.startsWith("/u/") ||
+      cleanPath.startsWith("/user/") ||
+      cleanPath.startsWith("/creator/") ||
+      cleanPath.startsWith("/creators/") ||
+      cleanPath.startsWith("/profile/")
+    ) {
+      return cleanPath.split("/").filter(Boolean).length >= 2;
+    }
+    if (
+      cleanPath.startsWith("/video/") ||
+      cleanPath.startsWith("/watch/") ||
+      cleanPath.startsWith("/v/") ||
+      cleanPath.startsWith("/post/")
+    ) {
+      return cleanPath.split("/").filter(Boolean).length >= 2;
+    }
     return false;
   }
 
   function injectRouteSeoHtml(html: string, reqPath: string, origin: string, isNotFound = false): string {
-    const cleanPath = reqPath.split("?")[0].replace(/\/+$/, "") || "/";
+    const rawClean = (reqPath || "/").split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
+    const cleanPath = normalizeSpaPath(reqPath);
     const meta = isNotFound
       ? {
           title: "Page Not Found (404) | Creator X",
@@ -4076,14 +4171,29 @@ async function setupVite() {
           ? ROUTE_META_MAP["/arena"]
           : cleanPath.startsWith("/guides/")
           ? ROUTE_META_MAP["/guides"]
+          : cleanPath.startsWith("/@") && rawClean.length > 2
+          ? {
+              title: `@${decodeURIComponent(rawClean.slice(2).split("/")[0])} | Creator X`,
+              description: `Watch videos and explore @${decodeURIComponent(rawClean.slice(2).split("/")[0])}'s creator profile on Creator X.`
+            }
+          : cleanPath.startsWith("/inbox") ||
+            cleanPath === "/messages" ||
+            cleanPath === "/chats" ||
+            cleanPath === "/direct" ||
+            cleanPath === "/dm" ||
+            cleanPath === "/notifications" ||
+            cleanPath === "/activity"
+          ? ROUTE_META_MAP["/inbox"]
           : cleanPath.startsWith("/auth") ||
-            cleanPath === "/login" ||
-            cleanPath === "/signin" ||
-            cleanPath === "/signup" ||
-            cleanPath === "/register" ||
-            cleanPath === "/forgot-password" ||
-            cleanPath === "/reset-password"
+            PRIVATE_ACCOUNT_SPA_ROUTES.has(cleanPath) ||
+            cleanPath.startsWith("/u/") ||
+            cleanPath.startsWith("/user/") ||
+            cleanPath.startsWith("/creator/") ||
+            cleanPath.startsWith("/creators/") ||
+            cleanPath.startsWith("/profile/")
           ? ROUTE_META_MAP["/profile"]
+          : cleanPath === "/explore"
+          ? ROUTE_META_MAP["/search"]
           : ROUTE_META_MAP["/"]);
     const canonicalUrl = `${origin}${cleanPath}`;
     const escapeAttr = (val: string) =>
@@ -4100,16 +4210,8 @@ async function setupVite() {
 
     const shouldNoIndex =
       isNotFound ||
-      cleanPath === "/inbox" ||
-      cleanPath === "/create" ||
-      cleanPath === "/profile" ||
       cleanPath.startsWith("/auth") ||
-      cleanPath === "/login" ||
-      cleanPath === "/signin" ||
-      cleanPath === "/signup" ||
-      cleanPath === "/register" ||
-      cleanPath === "/forgot-password" ||
-      cleanPath === "/reset-password";
+      PRIVATE_ACCOUNT_SPA_ROUTES.has(cleanPath);
     if (shouldNoIndex) {
       if (/<meta name="robots"/i.test(out)) {
         out = out.replace(/<meta name="robots" content="[^"]*"\s*\/?>/i, `<meta name="robots" content="noindex, nofollow" />`);
@@ -4154,11 +4256,14 @@ async function setupVite() {
       const cleanPath = rawUrl.split("?")[0].replace(/\/+$/, "") || "/";
       if (
         cleanPath.startsWith("/api/") ||
-        cleanPath.startsWith("/@") ||
+        cleanPath.startsWith("/@vite") ||
+        cleanPath.startsWith("/@react-refresh") ||
+        cleanPath.startsWith("/@fs/") ||
+        cleanPath.startsWith("/@id/") ||
         cleanPath.startsWith("/src/") ||
         cleanPath.startsWith("/node_modules/") ||
         cleanPath.startsWith("/admin") ||
-        cleanPath.includes(".")
+        (STATIC_ASSET_EXT_RE.test(cleanPath) && cleanPath.toLowerCase() !== "/index.html")
       ) {
         return next();
       }
@@ -4179,10 +4284,17 @@ async function setupVite() {
 
     // Dynamic SPA client-side fallback for any remaining non-asset routes in Vite dev mode
     app.use("*", async (req, res, next) => {
-      if (req.originalUrl.startsWith("/api/") || req.originalUrl.startsWith("/@") || req.originalUrl.includes(".")) {
+      const cleanPath = (req.originalUrl || "/").split("?")[0].replace(/\/+$/, "") || "/";
+      if (
+        cleanPath.startsWith("/api/") ||
+        cleanPath.startsWith("/@vite") ||
+        cleanPath.startsWith("/@react-refresh") ||
+        cleanPath.startsWith("/@fs/") ||
+        cleanPath.startsWith("/@id/") ||
+        (STATIC_ASSET_EXT_RE.test(cleanPath) && cleanPath.toLowerCase() !== "/index.html")
+      ) {
         return next();
       }
-      const cleanPath = (req.originalUrl || "/").split("?")[0].replace(/\/+$/, "") || "/";
       const known = isKnownSpaRoute(cleanPath);
       try {
         const rawIndex = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf-8");
@@ -4212,7 +4324,10 @@ async function setupVite() {
     app.use(express.static(distPath, { index: false }));
     app.get('*', (req, res) => {
       const cleanPath = (req.originalUrl || "/").split("?")[0].replace(/\/+$/, "") || "/";
-      if (cleanPath.startsWith("/api/") || cleanPath.includes(".")) {
+      if (
+        cleanPath.startsWith("/api/") ||
+        (STATIC_ASSET_EXT_RE.test(cleanPath) && cleanPath.toLowerCase() !== "/index.html")
+      ) {
         return res.status(404).json({ success: false, error: "Not found" });
       }
       const known = isKnownSpaRoute(cleanPath);
