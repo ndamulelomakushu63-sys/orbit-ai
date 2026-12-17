@@ -8,7 +8,10 @@ import {
   createAdminMusicTrack,
   updateAdminMusicTrack,
   deleteAdminMusicTrack,
-  uploadMusicBinaryAsset
+  uploadMusicBinaryAsset,
+  isEpidemicSoundConfigured,
+  searchEpidemicSoundTracks,
+  proxyEpidemicAudioStream
 } from "../src/services/music-backend.js";
 
 export const config = {
@@ -65,6 +68,62 @@ export default async function handler(req: any, res: any) {
       const body = await readJsonBody(req);
       const result = await incrementTrackUsage(body?.soundId);
       return res.status(200).json(result);
+    }
+
+    // 2b. Epidemic Sound API integration routes (Server-side EPIDEMIC_SOUND_API_KEY)
+    if (req.method === "GET" && route === "epidemic/status") {
+      return res.status(200).json({
+        success: true,
+        configured: isEpidemicSoundConfigured()
+      });
+    }
+
+    if (req.method === "GET" && route === "epidemic/search") {
+      const auth = await resolveMusicAuth(req).catch(() => ({
+        authenticated: false,
+        isAdmin: false,
+        uid: undefined
+      }));
+      const q =
+        typeof req.query?.q === "string"
+          ? req.query.q
+          : typeof req.query?.term === "string"
+          ? req.query.term
+          : "";
+      const genre = typeof req.query?.genre === "string" ? req.query.genre : "";
+      const mood = typeof req.query?.mood === "string" ? req.query.mood : "";
+      const sort = typeof req.query?.sort === "string" ? req.query.sort : "";
+      const limit = typeof req.query?.limit === "string" ? Number(req.query.limit) : 24;
+      const offset = typeof req.query?.offset === "string" ? Number(req.query.offset) : 0;
+      const guestId =
+        typeof req.headers?.["x-guest-id"] === "string" ? req.headers["x-guest-id"] : undefined;
+
+      const result = await searchEpidemicSoundTracks({
+        q,
+        genre,
+        mood,
+        sort,
+        limit,
+        offset,
+        auth,
+        guestId
+      });
+      return res.status(result.status).json(result);
+    }
+
+    if (req.method === "GET" && route.startsWith("epidemic/audio/")) {
+      const trackId = decodeURIComponent(route.slice("epidemic/audio/".length).split("/")[0] || "");
+      const auth = await resolveMusicAuth(req).catch(() => ({
+        authenticated: false,
+        isAdmin: false,
+        uid: undefined
+      }));
+      return await proxyEpidemicAudioStream({
+        req,
+        res,
+        trackId,
+        auth
+      });
     }
 
     // 3. Binary Upload Fallback (audio/cover)

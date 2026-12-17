@@ -13,7 +13,10 @@ import {
   createAdminMusicTrack,
   updateAdminMusicTrack,
   deleteAdminMusicTrack,
-  uploadMusicBinaryAsset
+  uploadMusicBinaryAsset,
+  isEpidemicSoundConfigured,
+  searchEpidemicSoundTracks,
+  proxyEpidemicAudioStream
 } from "./music-backend";
 import { supabase } from "./supabase";
 
@@ -343,6 +346,72 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
       return res.json(result);
     } catch {
       return res.status(500).json({ success: false });
+    }
+  });
+
+  // Epidemic Sound Partner API (Server-authenticated via EPIDEMIC_SOUND_API_KEY)
+  app.get("/api/music/epidemic/status", (_req, res) => {
+    return res.json({
+      success: true,
+      configured: isEpidemicSoundConfigured()
+    });
+  });
+
+  app.get("/api/music/epidemic/search", async (req, res) => {
+    try {
+      const auth = await resolveMusicAuth(req, musicAuthDeps).catch(() => ({
+        authenticated: false,
+        isAdmin: false,
+        uid: undefined
+      }));
+      const q = typeof req.query.q === "string" ? req.query.q : typeof req.query.term === "string" ? req.query.term : "";
+      const genre = typeof req.query.genre === "string" ? req.query.genre : "";
+      const mood = typeof req.query.mood === "string" ? req.query.mood : "";
+      const sort = typeof req.query.sort === "string" ? req.query.sort : "";
+      const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 24;
+      const offset = typeof req.query.offset === "string" ? Number(req.query.offset) : 0;
+      const guestId =
+        typeof req.headers["x-guest-id"] === "string" ? req.headers["x-guest-id"] : undefined;
+
+      const result = await searchEpidemicSoundTracks({
+        q,
+        genre,
+        mood,
+        sort,
+        limit,
+        offset,
+        auth,
+        guestId
+      });
+      return res.status(result.status).json(result);
+    } catch {
+      return res.status(500).json({
+        success: false,
+        code: "EPIDEMIC_SERVER_ERROR",
+        error: "Could not query Epidemic Sound catalog."
+      });
+    }
+  });
+
+  app.get("/api/music/epidemic/audio/:trackId", async (req, res) => {
+    try {
+      const auth = await resolveMusicAuth(req, musicAuthDeps).catch(() => ({
+        authenticated: false,
+        isAdmin: false,
+        uid: undefined
+      }));
+      return await proxyEpidemicAudioStream({
+        req,
+        res,
+        trackId: req.params.trackId,
+        auth
+      });
+    } catch {
+      return res.status(500).json({
+        success: false,
+        code: "EPIDEMIC_STREAM_ERROR",
+        error: "Could not stream Epidemic Sound track."
+      });
     }
   });
 

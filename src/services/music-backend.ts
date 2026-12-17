@@ -18,7 +18,7 @@ export const MUSIC_GENRES = [
   "Other"
 ] as const;
 
-export type MusicSourceType = "admin_catalogue" | "creator_submission" | "original_audio";
+export type MusicSourceType = "admin_catalogue" | "creator_submission" | "original_audio" | "epidemic_sound";
 export type MusicModerationStatus = "pending" | "approved" | "unpublished" | "rejected";
 
 export interface MusicTrackRecord {
@@ -26,6 +26,14 @@ export interface MusicTrackRecord {
   title: string;
   artist: string;
   genre: string;
+  genres?: string[];
+  moods?: string[];
+  bpm?: number;
+  hasVocals?: boolean;
+  isPreviewOnly?: boolean;
+  provider?: "creatorx" | "epidemic_sound";
+  providerTrackId?: string;
+  attributionText?: string;
   description: string;
   durationSeconds: number;
   audioUrl: string;
@@ -530,6 +538,7 @@ export function validateAudioOrCoverUrl(url: string, kind: "audio" | "cover"): b
   const trimmed = url.trim();
   if (!trimmed) return false;
   if (trimmed.startsWith("/api/media/file/")) return true;
+  if (kind === "audio" && trimmed.startsWith("/api/music/epidemic/audio/")) return true;
   if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
     const lower = trimmed.toLowerCase();
     if (lower.includes("itunes.apple.com") || lower.includes("mzstatic.com")) return false;
@@ -1095,3 +1104,653 @@ export async function deleteAdminMusicTrack(
 
   return { success: true, status: 200 };
 }
+
+// =====================================================================
+// EPIDEMIC SOUND PARTNER API INTEGRATION (api.epidemicsound.com/v0)
+// Server-only: EPIDEMIC_SOUND_API_KEY is never exposed to clients.
+// =====================================================================
+
+const EPIDEMIC_API_BASE = "https://api.epidemicsound.com/v0";
+const EPIDEMIC_TRACK_ID_RE = /^[a-zA-Z0-9_-]{3,80}$/;
+
+const epidemicSignedAudioCache = new Map<
+  string,
+  { url: string; contentType?: string; expiresAt: number }
+>();
+
+let epidemicParametersCache: {
+  genres: { genre: string; slug: string; count: number }[];
+  moods: { mood: string; slug: string; count: number }[];
+  expiresAt: number;
+} | null = null;
+
+export function getEpidemicApiKey(): string | null {
+  const raw = (process.env.EPIDEMIC_SOUND_API_KEY || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+  if (
+    !raw ||
+    raw.length < 12 ||
+    raw.toLowerCase().includes("your_epidemic") ||
+    raw.toLowerCase().includes("your-api-key") ||
+    raw.toLowerCase().includes("placeholder")
+  ) {
+    return null;
+  }
+  return raw;
+}
+
+export function isEpidemicSoundConfigured(): boolean {
+  return Boolean(getEpidemicApiKey());
+}
+
+export function anonymizeEpidemicPartnerUserId(auth?: MusicAuthIdentity, fallbackGuest?: string): string {
+  const rawSeed = auth?.authenticated && auth.uid ? `u:${auth.uid}` : `g:${fallbackGuest || "creatorx"}`;
+  const digest = crypto.createHash("sha256").update(rawSeed).digest("hex").slice(0, 24);
+  return auth?.authenticated && auth.uid ? `cx_u_${digest}` : `cx_g_${digest}`;
+}
+
+function buildEpidemicHeaders(apiKey: string, partnerUserId: string): Record<string, string> {
+  return {
+    Accept: "application/json",
+    Authorization: `Bearer ${apiKey}`,
+    "x-partner-user-id": partnerUserId
+  };
+}
+
+function isAllowedEpidemicCdnUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("169.254.") ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      return false;
+    }
+    return (
+      host === "api.epidemicsound.com" ||
+      host.endsWith(".epidemicsound.com") ||
+      host.endsWith(".cloudfront.net") ||
+      host.endsWith(".fastly.net") ||
+      host.endsWith(".fastlylb.net") ||
+      host.endsWith(".akamaized.net") ||
+      host.endsWith(".akamaihd.net")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function classifyEpidemicApiError(
+  status: number,
+  bodyText = ""
+): { status: number; code: string; error: string } {
+  let upstreamMsg = "";
+  try {
+    const parsed = JSON.parse(bodyText);
+    upstreamMsg = String(parsed?.message || parsed?.error?.message || parsed?.error || parsed?.detail || "").trim();
+  } catch {
+    upstreamMsg = bodyText.replace(/<[^>]+>/g, " ").trim().slice(0, 180);
+  }
+
+  if (status === 401) {
+    return {
+      status: 401,
+      code: "EPIDEMIC_AUTH_FAILED",
+      error: "Epidemic Sound authentication failed (401). Please verify that EPIDEMIC_SOUND_API_KEY is valid."
+    };
+  }
+  if (status === 403) {
+    return {
+      status: 403,
+      code: "EPIDEMIC_PERMISSION_DENIED",
+      error: upstreamMsg
+        ? `Epidemic Sound access denied (403): ${upstreamMsg}`
+        : "Epidemic Sound API permission denied (403). Your current API plan or key scopes may restrict this operation."
+    };
+  }
+  if (status === 402 || status === 429) {
+    return {
+      status: 429,
+      code: "EPIDEMIC_QUOTA_EXCEEDED",
+      error: upstreamMsg
+        ? `Epidemic Sound API quota or rate limit reached: ${upstreamMsg}`
+        : "Epidemic Sound API credit quota or rate limit exceeded. Please try again later."
+    };
+  }
+  if (status === 404) {
+    return {
+      status: 404,
+      code: "EPIDEMIC_TRACK_NOT_FOUND",
+      error: "The requested Epidemic Sound track was not found or is no longer available."
+    };
+  }
+  return {
+    status: status >= 400 && status < 600 ? status : 502,
+    code: "EPIDEMIC_API_ERROR",
+    error: upstreamMsg
+      ? `Epidemic Sound API error (${status}): ${upstreamMsg}`
+      : `Epidemic Sound API returned status ${status}.`
+  };
+}
+
+function formatTagLabel(raw: any): string {
+  const s =
+    typeof raw === "string"
+      ? raw
+      : raw?.displayName || raw?.name || raw?.label || raw?.tag || raw?.slug || raw?.id || "";
+  return String(s)
+    .trim()
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function extractTagSlug(raw: any): string {
+  const s =
+    typeof raw === "string"
+      ? raw
+      : raw?.slug || raw?.id || raw?.tag || raw?.name || raw?.displayName || "";
+  return String(s).trim().toLowerCase().replace(/\s+/g, "-");
+}
+
+function normalizeEpidemicTrack(raw: any): MusicTrackRecord {
+  const rawId = String(raw?.id || raw?.trackId || "").trim();
+
+  // Extract artists from standard v0 shapes (`artists[]`, `creatives.mainArtists[]`, `mainArtist`)
+  const artistNames: string[] = [];
+  if (Array.isArray(raw?.artists)) {
+    for (const a of raw.artists) {
+      const n = typeof a === "string" ? a : a?.name || a?.displayName;
+      if (n && !artistNames.includes(String(n).trim())) artistNames.push(String(n).trim());
+    }
+  }
+  if (artistNames.length === 0 && Array.isArray(raw?.creatives?.mainArtists)) {
+    for (const a of raw.creatives.mainArtists) {
+      const n = typeof a === "string" ? a : a?.name || a?.displayName;
+      if (n && !artistNames.includes(String(n).trim())) artistNames.push(String(n).trim());
+    }
+  }
+  if (artistNames.length === 0 && raw?.mainArtist) {
+    const n = typeof raw.mainArtist === "string" ? raw.mainArtist : raw.mainArtist?.name;
+    if (n) artistNames.push(String(n).trim());
+  }
+  const artist = artistNames.length > 0 ? artistNames.join(", ") : "Epidemic Sound";
+
+  // Extract genres and moods
+  const rawGenres = Array.isArray(raw?.genres) ? raw.genres : raw?.mainGenre ? [raw.mainGenre] : [];
+  const genres = rawGenres.map(formatTagLabel).filter(Boolean);
+  const rawMoods = Array.isArray(raw?.moods) ? raw.moods : [];
+  const moods = rawMoods.map(formatTagLabel).filter(Boolean);
+  const primaryGenre = genres[0] || moods[0] || "Music";
+
+  // Normalize duration to seconds (handle seconds vs ms safely)
+  const rawDur = Number(raw?.duration ?? raw?.length ?? 30);
+  const durationSec = Number.isFinite(rawDur) && rawDur > 0
+    ? rawDur > 1800
+      ? Math.round(rawDur / 1000)
+      : Math.round(rawDur)
+    : 30;
+
+  const images = raw?.images && typeof raw.images === "object" ? raw.images : {};
+  const coverUrlCandidate =
+    images.M ||
+    images.S ||
+    images.L ||
+    images.XS ||
+    images.default ||
+    raw?.coverUrl ||
+    raw?.imageUrl ||
+    undefined;
+
+  const bpmNum = Number(raw?.bpm);
+  const now = new Date().toISOString();
+  const moodDesc = moods.length > 0 ? `Mood: ${moods.slice(0, 3).join(", ")}` : "";
+  const bpmDesc = Number.isFinite(bpmNum) && bpmNum > 0 ? `${Math.round(bpmNum)} BPM` : "";
+  const desc = [moodDesc, bpmDesc].filter(Boolean).join(" · ");
+
+  return {
+    id: `es_${rawId}`,
+    provider: "epidemic_sound",
+    providerTrackId: rawId,
+    title: String(raw?.title || "Untitled Track").trim(),
+    artist,
+    genre: primaryGenre,
+    genres,
+    moods,
+    bpm: Number.isFinite(bpmNum) && bpmNum > 0 ? Math.round(bpmNum) : undefined,
+    hasVocals: typeof raw?.hasVocals === "boolean" ? raw.hasVocals : undefined,
+    isPreviewOnly: Boolean(raw?.isPreviewOnly),
+    attributionText: "Epidemic Sound",
+    description: desc,
+    durationSeconds: Math.max(1, Math.min(1800, durationSec)),
+    audioUrl: `/api/music/epidemic/audio/${encodeURIComponent(rawId)}`,
+    coverUrl: typeof coverUrlCandidate === "string" && coverUrlCandidate.startsWith("https://") ? coverUrlCandidate : undefined,
+    mimeType: "audio/mpeg",
+    sourceType: "epidemic_sound",
+    status: "approved",
+    isRecommended: false,
+    usageCount: 0,
+    rightsConfirmed: true,
+    isOriginalAudio: false,
+    category: primaryGenre.toLowerCase(),
+    createdAt: raw?.releaseDate || raw?.createdAt || now,
+    updatedAt: now
+  };
+}
+
+export async function getEpidemicParameters(partnerUserId: string): Promise<{
+  genres: { genre: string; slug: string; count: number }[];
+  moods: { mood: string; slug: string; count: number }[];
+}> {
+  if (epidemicParametersCache && Date.now() < epidemicParametersCache.expiresAt) {
+    return {
+      genres: epidemicParametersCache.genres,
+      moods: epidemicParametersCache.moods
+    };
+  }
+
+  const apiKey = getEpidemicApiKey();
+  if (!apiKey) return { genres: [], moods: [] };
+
+  try {
+    const resp = await fetch(`${EPIDEMIC_API_BASE}/tracks/parameters`, {
+      method: "GET",
+      headers: buildEpidemicHeaders(apiKey, partnerUserId),
+      signal: AbortSignal.timeout(6000)
+    });
+    if (!resp.ok) return { genres: [], moods: [] };
+    const json: any = await resp.json();
+    const rawGenres = Array.isArray(json?.genres) ? json.genres : [];
+    const rawMoods = Array.isArray(json?.moods) ? json.moods : [];
+    const genres = rawGenres
+      .map((g: any) => ({
+        genre: formatTagLabel(g),
+        slug: extractTagSlug(g),
+        count: Number(g?.count || 0)
+      }))
+      .filter((g: any) => g.genre && g.slug)
+      .slice(0, 30);
+    const moods = rawMoods
+      .map((m: any) => ({
+        mood: formatTagLabel(m),
+        slug: extractTagSlug(m),
+        count: Number(m?.count || 0)
+      }))
+      .filter((m: any) => m.mood && m.slug)
+      .slice(0, 30);
+
+    epidemicParametersCache = {
+      genres,
+      moods,
+      expiresAt: Date.now() + 30 * 60 * 1000
+    };
+    return { genres, moods };
+  } catch {
+    return { genres: [], moods: [] };
+  }
+}
+
+export async function searchEpidemicSoundTracks(params: {
+  q?: string;
+  genre?: string;
+  mood?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+  auth?: MusicAuthIdentity;
+  guestId?: string;
+}): Promise<{
+  success: boolean;
+  status: number;
+  code?: string;
+  error?: string;
+  tracks: MusicTrackRecord[];
+  genres: { genre: string; slug: string; count: number }[];
+  moods: { mood: string; slug: string; count: number }[];
+  total: number;
+  nextOffset: number | null;
+}> {
+  const apiKey = getEpidemicApiKey();
+  if (!apiKey) {
+    return {
+      success: false,
+      status: 503,
+      code: "EPIDEMIC_API_KEY_MISSING",
+      error: "Epidemic Sound is not configured on the server yet. Add EPIDEMIC_SOUND_API_KEY in your server environment.",
+      tracks: [],
+      genres: [],
+      moods: [],
+      total: 0,
+      nextOffset: null
+    };
+  }
+
+  const partnerUserId = anonymizeEpidemicPartnerUserId(params.auth, params.guestId);
+  const term = String(params.q || "").trim().slice(0, 500);
+  const limit = Math.max(1, Math.min(60, Math.round(Number(params.limit || 24))));
+  const offset = Math.max(0, Math.min(term ? 500 : 2000, Math.round(Number(params.offset || 0))));
+
+  const qs = new URLSearchParams();
+  if (term) qs.set("term", term);
+  qs.set("limit", String(limit));
+  qs.set("offset", String(offset));
+
+  const cleanGenre = String(params.genre || "").trim();
+  if (cleanGenre && cleanGenre.toLowerCase() !== "all") {
+    qs.append("genre", cleanGenre.toLowerCase().replace(/\s+/g, "-"));
+  }
+  const cleanMood = String(params.mood || "").trim();
+  if (cleanMood && cleanMood.toLowerCase() !== "all") {
+    qs.append("mood", cleanMood.toLowerCase().replace(/\s+/g, "-"));
+  }
+
+  const allowedSorts = new Set(["relevance", "popularity", "date", "title", "bpm", "duration"]);
+  const sort = params.sort && allowedSorts.has(params.sort) ? params.sort : term ? "relevance" : "popularity";
+  qs.set("sort", sort);
+  if (sort === "popularity" || sort === "date") {
+    qs.set("order", "desc");
+  }
+
+  const headers = buildEpidemicHeaders(apiKey, partnerUserId);
+
+  try {
+    let resp = await fetch(`${EPIDEMIC_API_BASE}/tracks/search?${qs.toString()}`, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(10000)
+    });
+
+    // If an account/query without `term` prefers the browse endpoint `/v0/tracks`
+    if (!resp.ok && resp.status === 400 && !term) {
+      const browseQs = new URLSearchParams(qs);
+      browseQs.delete("sort");
+      browseQs.delete("order");
+      resp = await fetch(`${EPIDEMIC_API_BASE}/tracks?${browseQs.toString()}`, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(10000)
+      });
+    }
+
+    if (!resp.ok) {
+      const bodyText = await resp.text().catch(() => "");
+      const classified = classifyEpidemicApiError(resp.status, bodyText);
+      return {
+        success: false,
+        ...classified,
+        tracks: [],
+        genres: [],
+        moods: [],
+        total: 0,
+        nextOffset: null
+      };
+    }
+
+    const payload: any = await resp.json();
+    const rawTracks: any[] = Array.isArray(payload?.tracks)
+      ? payload.tracks
+      : Array.isArray(payload?.data)
+      ? payload.data
+      : Array.isArray(payload?.items)
+      ? payload.items
+      : [];
+
+    const tracks = rawTracks
+      .filter((t) => t && (t.id || t.trackId))
+      .map(normalizeEpidemicTrack);
+
+    // Build genres & moods from response facets, tracks, or cached parameters
+    const genreMap = new Map<string, { genre: string; slug: string; count: number }>();
+    const moodMap = new Map<string, { mood: string; slug: string; count: number }>();
+
+    const facetGenres = payload?.facets?.genres || payload?.meta?.facets?.genres;
+    if (Array.isArray(facetGenres)) {
+      for (const fg of facetGenres) {
+        const label = formatTagLabel(fg);
+        const slug = extractTagSlug(fg);
+        if (label && slug) {
+          genreMap.set(slug, { genre: label, slug, count: Number(fg?.count || 0) });
+        }
+      }
+    }
+    for (const tr of tracks) {
+      for (const g of tr.genres || []) {
+        const slug = extractTagSlug(g);
+        const cur = genreMap.get(slug);
+        genreMap.set(slug, { genre: g, slug, count: (cur?.count || 0) + 1 });
+      }
+      for (const m of tr.moods || []) {
+        const slug = extractTagSlug(m);
+        const cur = moodMap.get(slug);
+        moodMap.set(slug, { mood: m, slug, count: (cur?.count || 0) + 1 });
+      }
+    }
+
+    if (genreMap.size === 0) {
+      const paramLists = await getEpidemicParameters(partnerUserId);
+      for (const pg of paramLists.genres) genreMap.set(pg.slug, pg);
+      for (const pm of paramLists.moods) moodMap.set(pm.slug, pm);
+    }
+
+    const genres = Array.from(genreMap.values()).sort((a, b) => b.count - a.count).slice(0, 20);
+    const moods = Array.from(moodMap.values()).sort((a, b) => b.count - a.count).slice(0, 20);
+
+    const total = Number(payload?.pagination?.count ?? payload?.total ?? tracks.length);
+    const hasNext = Boolean(payload?.links?.next) || tracks.length >= limit;
+
+    return {
+      success: true,
+      status: 200,
+      tracks,
+      genres,
+      moods,
+      total,
+      nextOffset: hasNext ? offset + tracks.length : null
+    };
+  } catch (err: any) {
+    const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
+    return {
+      success: false,
+      status: isTimeout ? 504 : 502,
+      code: "EPIDEMIC_UNREACHABLE",
+      error: isTimeout
+        ? "Epidemic Sound API request timed out. Please retry."
+        : "Unable to connect to Epidemic Sound API. Check network connectivity and try again.",
+      tracks: [],
+      genres: [],
+      moods: [],
+      total: 0,
+      nextOffset: null
+    };
+  }
+}
+
+async function resolveEpidemicAudioTarget(
+  trackId: string,
+  partnerUserId: string
+): Promise<
+  | { success: true; url: string; contentType?: string }
+  | { success: false; status: number; code: string; error: string }
+> {
+  if (!EPIDEMIC_TRACK_ID_RE.test(trackId)) {
+    return { success: false, status: 400, code: "INVALID_TRACK_ID", error: "Invalid Epidemic Sound track ID." };
+  }
+
+  const cached = epidemicSignedAudioCache.get(trackId);
+  if (cached && Date.now() < cached.expiresAt - 60_000 && isAllowedEpidemicCdnUrl(cached.url)) {
+    return { success: true, url: cached.url, contentType: cached.contentType };
+  }
+
+  const apiKey = getEpidemicApiKey();
+  if (!apiKey) {
+    return {
+      success: false,
+      status: 503,
+      code: "EPIDEMIC_API_KEY_MISSING",
+      error: "EPIDEMIC_SOUND_API_KEY is not configured on the server."
+    };
+  }
+
+  const headers = buildEpidemicHeaders(apiKey, partnerUserId);
+  const safeId = encodeURIComponent(trackId);
+
+  const extractUrlFromResponse = async (
+    resp: Response
+  ): Promise<{ url?: string; expiresAt?: number; contentType?: string }> => {
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get("location");
+      if (loc) {
+        return { url: loc, expiresAt: Date.now() + 20 * 60 * 1000 };
+      }
+    }
+    const ct = (resp.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("application/json")) {
+      const data: any = await resp.json().catch(() => ({}));
+      const u = data?.url || data?.downloadUrl || data?.stream_url || data?.streamUrl || data?.hlsUrl;
+      const expStr = data?.expiration || data?.expires_at || data?.expiresAt;
+      const parsedExp = expStr ? Date.parse(expStr) : NaN;
+      const expiresAt = Number.isFinite(parsedExp) ? parsedExp : Date.now() + 20 * 60 * 1000;
+      return { url: typeof u === "string" ? u : undefined, expiresAt };
+    }
+    return {};
+  };
+
+  try {
+    // 1. Prefer MP3 download endpoint (supports HTTP Range + universal <audio crossOrigin> + WebAudio video mixing)
+    const dlResp = await fetch(`${EPIDEMIC_API_BASE}/tracks/${safeId}/download?format=mp3&quality=normal`, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000)
+    });
+
+    if (dlResp.ok || (dlResp.status >= 300 && dlResp.status < 400)) {
+      const extracted = await extractUrlFromResponse(dlResp);
+      if (extracted.url && isAllowedEpidemicCdnUrl(extracted.url)) {
+        epidemicSignedAudioCache.set(trackId, {
+          url: extracted.url,
+          contentType: "audio/mpeg",
+          expiresAt: extracted.expiresAt || Date.now() + 20 * 60 * 1000
+        });
+        return { success: true, url: extracted.url, contentType: "audio/mpeg" };
+      }
+    }
+
+    // 2. Fallback to `/v0/tracks/{trackId}/stream` if `/download` is restricted by plan or preview-only track
+    const streamResp = await fetch(`${EPIDEMIC_API_BASE}/tracks/${safeId}/stream`, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000)
+    });
+
+    if (streamResp.ok || (streamResp.status >= 300 && streamResp.status < 400)) {
+      const extracted = await extractUrlFromResponse(streamResp);
+      if (extracted.url && isAllowedEpidemicCdnUrl(extracted.url)) {
+        const lower = extracted.url.toLowerCase();
+        const isHls = lower.includes(".m3u8") || lower.includes("/hls/");
+        epidemicSignedAudioCache.set(trackId, {
+          url: extracted.url,
+          contentType: isHls ? "application/vnd.apple.mpegurl" : "audio/mpeg",
+          expiresAt: extracted.expiresAt || Date.now() + 10 * 60 * 1000
+        });
+        return {
+          success: true,
+          url: extracted.url,
+          contentType: isHls ? "application/vnd.apple.mpegurl" : "audio/mpeg"
+        };
+      }
+    }
+
+    const failStatus = streamResp.ok ? dlResp.status : streamResp.status;
+    const failBody = await (streamResp.ok ? dlResp : streamResp).text().catch(() => "");
+    return {
+      success: false,
+      ...classifyEpidemicApiError(failStatus || 403, failBody)
+    };
+  } catch {
+    return {
+      success: false,
+      status: 502,
+      code: "EPIDEMIC_STREAM_UNREACHABLE",
+      error: "Unable to resolve Epidemic Sound audio stream right now."
+    };
+  }
+}
+
+export async function proxyEpidemicAudioStream(params: {
+  req: any;
+  res: any;
+  trackId: string;
+  auth?: MusicAuthIdentity;
+}) {
+  const { req, res, trackId, auth } = params;
+  const guestHeader =
+    typeof req?.headers?.["x-guest-id"] === "string" ? req.headers["x-guest-id"] : undefined;
+  const partnerUserId = anonymizeEpidemicPartnerUserId(auth, guestHeader);
+
+  const resolved = await resolveEpidemicAudioTarget(trackId, partnerUserId);
+  if (!("url" in resolved)) {
+    return res.status(resolved.status).json({
+      success: false,
+      code: resolved.code,
+      error: resolved.error
+    });
+  }
+
+  try {
+    const forwardHeaders: Record<string, string> = {};
+    if (typeof req?.headers?.range === "string" && req.headers.range.trim()) {
+      forwardHeaders["Range"] = req.headers.range.trim();
+    }
+
+    const upstream = await fetch(resolved.url, {
+      method: "GET",
+      headers: forwardHeaders,
+      signal: AbortSignal.timeout(15000)
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      // Signed URL may have expired early; clear cache once
+      epidemicSignedAudioCache.delete(trackId);
+      return res.status(upstream.status === 403 ? 403 : 502).json({
+        success: false,
+        code: "EPIDEMIC_CDN_ERROR",
+        error: "Epidemic Sound audio stream could not be fetched. Please try playing again."
+      });
+    }
+
+    const ct = upstream.headers.get("content-type") || resolved.contentType || "audio/mpeg";
+    const cl = upstream.headers.get("content-length");
+    const cr = upstream.headers.get("content-range");
+    const ar = upstream.headers.get("accept-ranges") || "bytes";
+
+    res.status(upstream.status === 206 ? 206 : 200);
+    res.setHeader("Content-Type", ct);
+    res.setHeader("Accept-Ranges", ar);
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Cache-Control", "private, max-age=1800");
+    if (cl) res.setHeader("Content-Length", cl);
+    if (cr) res.setHeader("Content-Range", cr);
+
+    const arrayBuf = await upstream.arrayBuffer();
+    return res.send(Buffer.from(arrayBuf));
+  } catch {
+    return res.status(502).json({
+      success: false,
+      code: "EPIDEMIC_STREAM_ERROR",
+      error: "Failed to stream Epidemic Sound audio."
+    });
+  }
+}
+

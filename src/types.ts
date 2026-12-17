@@ -500,7 +500,7 @@ export interface OpportunityMessage {
 export type VideoCategory = 'comedy' | 'music' | 'dance' | 'talent' | 'challenges' | 'general';
 export type ArenaCompetitionCategory = 'epic-fail' | 'star-search' | 'general';
 
-export type MusicSourceType = 'admin_catalogue' | 'creator_submission' | 'original_audio';
+export type MusicSourceType = 'admin_catalogue' | 'creator_submission' | 'original_audio' | 'epidemic_sound';
 export type MusicModerationStatus = 'pending' | 'approved' | 'unpublished' | 'rejected';
 
 export interface CreatorSound {
@@ -508,6 +508,14 @@ export interface CreatorSound {
   title: string;
   artist: string;
   genre?: string;
+  genres?: string[];
+  moods?: string[];
+  bpm?: number;
+  hasVocals?: boolean;
+  isPreviewOnly?: boolean;
+  provider?: 'creatorx' | 'epidemic_sound';
+  providerTrackId?: string;
+  attributionText?: string;
   description?: string;
   creatorId?: string;
   creatorUsername?: string;

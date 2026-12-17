@@ -180,13 +180,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [showShareSheet, setShowShareSheet] = useState(false);
   const [mediaNaturalAspect, setMediaNaturalAspect] = useState<number | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [isPlayingPreview, setIsPlayingPreview] = useState(true);
   const [isPreviewMuted, setIsPreviewMuted] = useState(false);
   const [isClipTrayCollapsed, setIsClipTrayCollapsed] = useState(false);
-
-  useEffect(() => {
-    setMediaNaturalAspect(null);
-  }, [sourceUrl]);
 
   // Undo / Redo History Stack
   const [pastHistory, setPastHistory] = useState<MediaEditState[]>([]);
@@ -405,6 +402,13 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
     const audio = musicAudioRef.current;
     const vo = voiceoverAudioRef.current;
     if (isPlayingPreview && !isRecordingVoiceover) {
+      if (video && selectedSound?.audioUrl && audio) {
+        const offsetInClip = Math.max(0, (video.currentTime || effectiveTrimStart) - effectiveTrimStart);
+        const targetMusicTime = Math.max(0, (editState.musicTrimStart || 0) + offsetInClip);
+        if (Math.abs(audio.currentTime - targetMusicTime) > 0.35) {
+          audio.currentTime = targetMusicTime;
+        }
+      }
       video?.play().catch(() => {});
       if (selectedSound?.audioUrl) audio?.play().catch(() => {});
       if (editState.voiceoverUrl) vo?.play().catch(() => {});
@@ -431,9 +435,56 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
     };
   }, []);
 
+  const syncVideoMetadata = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) return;
+    const dur = el.duration;
+    if (dur && isFinite(dur) && dur > 0) {
+      setMediaDuration(Number(dur.toFixed(1)));
+    }
+    const vw = el.videoWidth;
+    const vh = el.videoHeight;
+    if (vw > 0 && vh > 0) {
+      setMediaNaturalAspect(vw / vh);
+    }
+  }, []);
+
+  useEffect(() => {
+    setMediaNaturalAspect(null);
+    const el = videoRef.current;
+    if (el && mediaType === 'video' && !isMultiSlideshow) {
+      if (el.readyState >= 1 || el.videoWidth > 0) {
+        syncVideoMetadata(el);
+      }
+    }
+  }, [sourceUrl, mediaType, isMultiSlideshow, syncVideoMetadata]);
+
+  useEffect(() => {
+    const el = stageFrameRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize((prev) =>
+          Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+            ? prev
+            : { width: rect.width, height: rect.height }
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+  }, [activeTool, editState.aspectRatio, isClipTrayCollapsed]);
+
   const handleVideoTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
+    if (mediaNaturalAspect === null && video.videoWidth > 0 && video.videoHeight > 0) {
+      syncVideoMetadata(video);
+    }
     const t = video.currentTime;
     setCurrentTime(t);
     if (t < effectiveTrimStart) {
@@ -890,14 +941,34 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
     editState.aspectRatio === '1:1'
       ? 'aspect-square w-full md:max-w-[460px] max-h-full'
       : editState.aspectRatio === '16:9'
-      ? 'aspect-video w-full md:max-w-[540px] max-h-full'
-      : 'w-full h-full md:max-w-[460px]';
+      ? 'aspect-video w-full md:max-w-[560px] max-h-full'
+      : 'w-full h-full md:max-w-[480px]';
 
-  // Preserve original media proportions on square/landscape/3:4 media while filling screen width
-  const mediaObjectFitClass =
-    !isDefaultFraming || (mediaNaturalAspect !== null && mediaNaturalAspect < 0.68)
-      ? 'object-cover'
-      : 'object-contain';
+  const stageAspect =
+    stageSize.width > 0 && stageSize.height > 0
+      ? stageSize.width / stageSize.height
+      : editState.aspectRatio === '1:1'
+      ? 1
+      : editState.aspectRatio === '16:9'
+      ? 16 / 9
+      : 0.62;
+
+  const isQuarterTurn = editState.rotation === 90 || editState.rotation === 270;
+  const effectiveMediaAspect =
+    mediaNaturalAspect !== null && mediaNaturalAspect > 0
+      ? isQuarterTurn
+        ? 1 / mediaNaturalAspect
+        : mediaNaturalAspect
+      : null;
+
+  // Guarantee full preview width (zero horizontal letterboxing) across portrait & landscape videos without stretching
+  const shouldCoverStage =
+    !isDefaultFraming ||
+    (effectiveMediaAspect !== null
+      ? effectiveMediaAspect <= stageAspect + 0.02
+      : mediaType === 'video' && !isMultiSlideshow);
+
+  const mediaObjectFitClass = shouldCoverStage ? 'object-cover' : 'object-contain';
 
   const currentSlideIdx = isMultiSlideshow
     ? Math.min(multiImageUrls!.length - 1, Math.floor(currentTime / 3))
@@ -1064,7 +1135,22 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-[#000000] text-[#FFFFFF] flex flex-col overflow-hidden select-none">
-      <audio ref={musicAudioRef} crossOrigin="anonymous" className="hidden" />
+      <audio
+        ref={musicAudioRef}
+        crossOrigin="anonymous"
+        preload="auto"
+        onLoadedMetadata={(e) => {
+          const trimStart = Math.max(0, editState.musicTrimStart || 0);
+          if (trimStart > 0 && Math.abs(e.currentTarget.currentTime - trimStart) > 0.4) {
+            try {
+              e.currentTarget.currentTime = trimStart;
+            } catch {
+              // ignore unseekable state
+            }
+          }
+        }}
+        className="hidden"
+      />
       <audio ref={voiceoverAudioRef} className="hidden" />
 
       {/* TOP NAVIGATION: Back (<) | Large Rounded Add sound | Settings gear */}
@@ -1220,7 +1306,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
           onPointerMove={handleStagePointerMove}
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
-          className={`relative overflow-hidden rounded-2xl bg-black flex items-center justify-center touch-none ${aspectClass}`}
+          className={`relative overflow-hidden rounded-xl md:rounded-2xl bg-black flex items-center justify-center touch-none ${aspectClass}`}
         >
           {mediaType === 'video' && !isMultiSlideshow ? (
             <video
@@ -1229,17 +1315,11 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
               playsInline
               autoPlay
               loop={false}
-              onLoadedMetadata={(e) => {
-                const dur = e.currentTarget.duration;
-                if (dur && isFinite(dur)) {
-                  setMediaDuration(Number(dur.toFixed(1)));
-                }
-                const vw = e.currentTarget.videoWidth;
-                const vh = e.currentTarget.videoHeight;
-                if (vw > 0 && vh > 0) {
-                  setMediaNaturalAspect(vw / vh);
-                }
-              }}
+              preload="auto"
+              onLoadedMetadata={(e) => syncVideoMetadata(e.currentTarget)}
+              onLoadedData={(e) => syncVideoMetadata(e.currentTarget)}
+              onCanPlay={(e) => syncVideoMetadata(e.currentTarget)}
+              onResize={(e) => syncVideoMetadata(e.currentTarget)}
               onTimeUpdate={handleVideoTimeUpdate}
               style={{
                 filter: previewCssFilter,
@@ -1426,7 +1506,9 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       </p>
                       <p className="text-[11px] text-[#A0A2AA] truncate">
                         {selectedSound
-                          ? `${selectedSound.artist} · ${formatTime(selectedSound.durationSeconds)}`
+                          ? `${selectedSound.artist} · ${formatTime(selectedSound.durationSeconds || 30)}${
+                              selectedSound.sourceType === 'epidemic_sound' ? ' · Epidemic Sound' : ''
+                            }`
                           : 'Choose music or original audio'}
                       </p>
                     </div>

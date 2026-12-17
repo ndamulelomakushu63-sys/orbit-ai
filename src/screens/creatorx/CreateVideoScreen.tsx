@@ -60,7 +60,7 @@ import {
   requestMicrophoneAudioOnlyStream,
   stopMediaStreamTracks
 } from '../../utils/cameraPermissions';
-import { fetchMusicCatalogue } from '../../services/musicApi';
+import { fetchMusicCatalogue, searchEpidemicMusic } from '../../services/musicApi';
 import { MediaEditor, MediaExportResult } from '../../components/creatorx/studio/MediaEditor';
 import { MusicLibraryDrawer } from '../../components/creatorx/studio/MusicLibraryDrawer';
 import { CreatorXLoader } from '../../components/creatorx/CreatorXLoader';
@@ -829,14 +829,35 @@ export const CreateVideoScreen: React.FC = () => {
       (exportedResult?.mediaType === 'video' && exportedResult?.editorBakedAudio)
     ) {
       audio.pause();
+      if (!selectedSound?.audioUrl) {
+        audio.removeAttribute('src');
+        audio.load();
+      }
       return;
     }
+    audio.crossOrigin = 'anonymous';
     audio.src = selectedSound.audioUrl;
-    audio.currentTime = Math.max(0, editState.musicTrimStart || 0);
     audio.volume = Math.max(0, Math.min(1, editState.musicVolume / 100));
     audio.loop = true;
+    const seekStart = Math.max(0, editState.musicTrimStart || 0);
+    if (seekStart > 0) {
+      try {
+        audio.currentTime = seekStart;
+      } catch {
+        // will be handled on loadedmetadata if not yet ready
+      }
+    }
+    const handleLoaded = () => {
+      if (seekStart > 0 && Math.abs(audio.currentTime - seekStart) > 0.4) {
+        try {
+          audio.currentTime = seekStart;
+        } catch {}
+      }
+    };
+    audio.addEventListener('loadedmetadata', handleLoaded, { once: true });
     audio.play().catch(() => {});
     return () => {
+      audio.removeEventListener('loadedmetadata', handleLoaded);
       audio.pause();
     };
   }, [stage, selectedSound?.audioUrl, exportedResult?.mediaType, exportedResult?.editorBakedAudio]);
@@ -1271,7 +1292,17 @@ export const CreateVideoScreen: React.FC = () => {
           }
         }
       } catch {
-        // Proceed without soundtrack when catalogue is empty or unreachable
+        // Proceed to Epidemic Sound fallback if configured
+      }
+      if (!autoTrack) {
+        try {
+          const epRes = await searchEpidemicMusic({ sort: 'popularity', limit: 1 });
+          if (epRes.tracks.length > 0) {
+            autoTrack = epRes.tracks[0];
+          }
+        } catch {
+          // Proceed without soundtrack when neither catalogue nor Epidemic Sound is available
+        }
       }
     }
 
@@ -2555,7 +2586,7 @@ export const CreateVideoScreen: React.FC = () => {
                 <div className="w-11" />
               </div>
 
-              <div className="flex-1 min-h-0 flex items-center justify-center p-2">
+              <div className="flex-1 min-h-0 flex items-center justify-center px-0 sm:p-4 overflow-hidden">
                 {capturedReviewItem.type === 'video' ? (
                   <video
                     src={capturedReviewItem.url}
@@ -2563,13 +2594,13 @@ export const CreateVideoScreen: React.FC = () => {
                     autoPlay
                     loop
                     playsInline
-                    className="max-h-full max-w-full rounded-xl object-contain"
+                    className="w-full h-full max-h-full md:max-w-[540px] sm:rounded-xl object-contain"
                   />
                 ) : (
                   <img
                     src={capturedReviewItem.url}
                     alt="Captured photo review"
-                    className="max-h-full max-w-full rounded-xl object-contain"
+                    className="w-full h-full max-h-full md:max-w-[540px] sm:rounded-xl object-contain"
                   />
                 )}
               </div>
@@ -3260,7 +3291,7 @@ export const CreateVideoScreen: React.FC = () => {
                   <X className="w-5 h-5" />
                 </button>
               </header>
-              <div className="flex-1 min-h-0 flex items-center justify-center p-4">
+              <div className="flex-1 min-h-0 flex items-center justify-center px-0 sm:p-4 overflow-hidden">
                 {finalPublishMediaType === 'video' ? (
                   <video
                     src={finalPublishMediaUrl}
@@ -3268,13 +3299,13 @@ export const CreateVideoScreen: React.FC = () => {
                     autoPlay
                     loop
                     playsInline
-                    className="max-h-full max-w-full rounded-xl object-contain"
+                    className="w-full h-full max-h-full md:max-w-[540px] sm:rounded-xl object-contain"
                   />
                 ) : (
                   <img
                     src={finalPublishMediaUrl}
                     alt="Full preview"
-                    className="max-h-full max-w-full rounded-xl object-contain"
+                    className="w-full h-full max-h-full md:max-w-[540px] sm:rounded-xl object-contain"
                   />
                 )}
               </div>

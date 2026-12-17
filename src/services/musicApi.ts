@@ -236,6 +236,93 @@ export async function uploadMusicAssetFile(
   });
 }
 
+export interface EpidemicSearchResult {
+  tracks: CreatorSound[];
+  genres: { genre: string; slug: string; count: number }[];
+  moods: { mood: string; slug: string; count: number }[];
+  total: number;
+  nextOffset: number | null;
+}
+
+export class EpidemicApiClientError extends Error {
+  code?: string;
+  status: number;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'EpidemicApiClientError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function getAnonymousGuestKey(): string {
+  try {
+    const key = 'cx_guest_sound_key';
+    let existing = window.localStorage.getItem(key);
+    if (!existing) {
+      existing = `g_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+      window.localStorage.setItem(key, existing);
+    }
+    return existing;
+  } catch {
+    return 'creatorx_guest';
+  }
+}
+
+export async function fetchEpidemicStatus(): Promise<{ configured: boolean; provider: string }> {
+  const res = await fetch('/api/music/epidemic/status', {
+    credentials: 'same-origin'
+  });
+  const data = await res.json().catch(() => ({}));
+  return {
+    configured: Boolean(data?.configured),
+    provider: data?.provider || 'epidemic_sound'
+  };
+}
+
+export async function searchEpidemicMusic(params?: {
+  q?: string;
+  genre?: string;
+  mood?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+  authToken?: string | null;
+}): Promise<EpidemicSearchResult> {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set('q', params.q.trim());
+  if (params?.genre?.trim() && params.genre !== 'all') qs.set('genre', params.genre.trim());
+  if (params?.mood?.trim() && params.mood !== 'all') qs.set('mood', params.mood.trim());
+  if (params?.sort?.trim()) qs.set('sort', params.sort.trim());
+  if (typeof params?.limit === 'number') qs.set('limit', String(params.limit));
+  if (typeof params?.offset === 'number' && params.offset > 0) qs.set('offset', String(params.offset));
+
+  const headers = await getRequestHeaders({
+    authToken: params?.authToken,
+    extra: { 'x-guest-id': getAnonymousGuestKey() }
+  });
+
+  const res = await fetch(`/api/music/epidemic/search?${qs.toString()}`, {
+    credentials: 'same-origin',
+    headers
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    throw new EpidemicApiClientError(
+      data?.error || `Epidemic Sound request failed (${res.status}).`,
+      res.status,
+      data?.code
+    );
+  }
+  return {
+    tracks: Array.isArray(data.tracks) ? data.tracks : [],
+    genres: Array.isArray(data.genres) ? data.genres : [],
+    moods: Array.isArray(data.moods) ? data.moods : [],
+    total: Number(data.total || 0),
+    nextOffset: typeof data.nextOffset === 'number' ? data.nextOffset : null
+  };
+}
+
 export async function fetchMusicCatalogue(params?: {
   q?: string;
   tab?: string;

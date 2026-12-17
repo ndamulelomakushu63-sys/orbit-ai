@@ -16,7 +16,8 @@ import {
   Image as ImageIcon,
   Clock,
   CheckCircle2,
-  XCircle
+  XCircle,
+  RefreshCw
 } from 'lucide-react';
 import { useCreatorX } from '../../../services/creatorxState';
 import { CreatorSound } from '../../../types';
@@ -25,6 +26,7 @@ import {
   fetchMusicCatalogue,
   fetchMyMusicSubmissions,
   readAudioDurationSeconds,
+  searchEpidemicMusic,
   submitCreatorTrack,
   uploadMusicAssetFile,
   validateAudioFileClient,
@@ -45,7 +47,7 @@ interface MusicLibraryDrawerProps {
   showVolumeMixer?: boolean;
 }
 
-type LibraryTab = 'popular' | 'recent' | 'recommended' | 'genres' | 'saved' | 'submit';
+type LibraryTab = 'popular' | 'recent' | 'recommended' | 'epidemic' | 'genres' | 'saved' | 'submit';
 
 function formatDuration(sec: number): string {
   const safe = Math.max(0, Math.round(sec || 0));
@@ -79,8 +81,9 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
 
   const [tab, setTab] = useState<LibraryTab>('popular');
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
-  const [sourceScope, setSourceScope] = useState<'all' | 'catalogue' | 'original'>('all');
+  const [sourceScope, setSourceScope] = useState<'all' | 'epidemic' | 'catalogue' | 'original'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   // Catalogue tracks from backend DB / local store
   const [isLoadingCatalogue, setIsLoadingCatalogue] = useState(false);
@@ -88,13 +91,21 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
   const [availableGenres, setAvailableGenres] = useState<{ genre: string; count: number }[]>([]);
   const [catalogueError, setCatalogueError] = useState<string | null>(null);
 
+  // Official Epidemic Sound tracks & pagination
+  const [isLoadingEpidemic, setIsLoadingEpidemic] = useState(false);
+  const [isLoadingMoreEpidemic, setIsLoadingMoreEpidemic] = useState(false);
+  const [epidemicTracks, setEpidemicTracks] = useState<CreatorSound[]>([]);
+  const [epidemicGenres, setEpidemicGenres] = useState<{ genre: string; slug: string; count: number }[]>([]);
+  const [epidemicNextOffset, setEpidemicNextOffset] = useState<number | null>(null);
+  const [epidemicError, setEpidemicError] = useState<string | null>(null);
+
   // Playback preview state
   const [playingSoundId, setPlayingSoundId] = useState<string | null>(null);
   const [previewProgress, setPreviewProgress] = useState(0);
   const [previewDuration, setPreviewDuration] = useState(0);
   const [audioError, setAudioError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const searchDebounceTimer = useRef<NodeJS.Timeout | null>(null);
+  const searchDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Creator Original Submission State
   const [subTitle, setSubTitle] = useState('');
@@ -152,7 +163,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     };
   }, [subAudioPreviewUrl, subCoverPreviewUrl]);
 
-  // Query approved real music catalogue on open / search / filter change
+  // Query Creator X music catalogue + official Epidemic Sound API on open / search / filter change
   useEffect(() => {
     if (!isOpen || tab === 'submit') return;
 
@@ -160,28 +171,113 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
       clearTimeout(searchDebounceTimer.current);
     }
 
+    let cancelled = false;
     searchDebounceTimer.current = setTimeout(async () => {
-      setIsLoadingCatalogue(true);
-      setCatalogueError(null);
-      try {
-        const res = await fetchMusicCatalogue({
-          q: searchQuery.trim() || undefined,
-          tab: tab === 'saved' ? 'all' : tab,
-          genre: selectedGenre !== 'all' ? selectedGenre : undefined
-        });
-        setCatalogueTracks(res.tracks);
-        setAvailableGenres(res.genres);
-      } catch (err: any) {
-        setCatalogueError(err?.message || 'Could not load music catalogue.');
-      } finally {
-        setIsLoadingCatalogue(false);
+      const qVal = searchQuery.trim() || undefined;
+      const genreVal = selectedGenre !== 'all' ? selectedGenre : undefined;
+
+      const shouldFetchCatalogue = tab !== 'epidemic' && sourceScope !== 'epidemic' && sourceScope !== 'original';
+      const shouldFetchEpidemic =
+        tab !== 'saved' && sourceScope !== 'catalogue' && sourceScope !== 'original';
+
+      if (shouldFetchCatalogue) {
+        setIsLoadingCatalogue(true);
+        setCatalogueError(null);
       }
-    }, searchQuery ? 250 : 0);
+      if (shouldFetchEpidemic) {
+        setIsLoadingEpidemic(true);
+        setEpidemicError(null);
+      } else {
+        setEpidemicError(null);
+      }
+
+      await Promise.all([
+        shouldFetchCatalogue
+          ? fetchMusicCatalogue({
+              q: qVal,
+              tab: tab === 'saved' ? 'all' : tab,
+              genre: genreVal
+            })
+              .then((res) => {
+                if (cancelled) return;
+                setCatalogueTracks(res.tracks);
+                setAvailableGenres(res.genres);
+              })
+              .catch((err: any) => {
+                if (cancelled) return;
+                setCatalogueError(err?.message || 'Could not load Creator X music catalogue.');
+              })
+              .finally(() => {
+                if (!cancelled) setIsLoadingCatalogue(false);
+              })
+          : Promise.resolve(),
+
+        shouldFetchEpidemic
+          ? searchEpidemicMusic({
+              q: qVal,
+              genre: genreVal,
+              sort: tab === 'recent' ? 'date' : qVal ? 'relevance' : 'popularity',
+              limit: 24,
+              offset: 0,
+              authToken: authSessionToken
+            })
+              .then((res) => {
+                if (cancelled) return;
+                setEpidemicTracks(res.tracks);
+                if (res.genres.length > 0) setEpidemicGenres(res.genres);
+                setEpidemicNextOffset(res.nextOffset);
+              })
+              .catch((err: any) => {
+                if (cancelled) return;
+                setEpidemicTracks([]);
+                setEpidemicNextOffset(null);
+                setEpidemicError(
+                  err?.message || 'Unable to fetch Epidemic Sound tracks. Please check API access.'
+                );
+              })
+              .finally(() => {
+                if (!cancelled) setIsLoadingEpidemic(false);
+              })
+          : Promise.resolve()
+      ]);
+    }, searchQuery ? 280 : 0);
 
     return () => {
+      cancelled = true;
       if (searchDebounceTimer.current) clearTimeout(searchDebounceTimer.current);
     };
-  }, [isOpen, tab, selectedGenre, searchQuery]);
+  }, [isOpen, tab, selectedGenre, searchQuery, sourceScope, reloadNonce, authSessionToken]);
+
+  const handleLoadMoreEpidemic = async () => {
+    if (epidemicNextOffset === null || isLoadingMoreEpidemic) return;
+    setIsLoadingMoreEpidemic(true);
+    setEpidemicError(null);
+    try {
+      const qVal = searchQuery.trim() || undefined;
+      const genreVal = selectedGenre !== 'all' ? selectedGenre : undefined;
+      const res = await searchEpidemicMusic({
+        q: qVal,
+        genre: genreVal,
+        sort: tab === 'recent' ? 'date' : qVal ? 'relevance' : 'popularity',
+        limit: 24,
+        offset: epidemicNextOffset,
+        authToken: authSessionToken
+      });
+      setEpidemicTracks((prev) => {
+        const seen = new Set(prev.map((t) => t.id));
+        const next = [...prev];
+        for (const t of res.tracks) {
+          if (!seen.has(t.id)) next.push(t);
+        }
+        return next;
+      });
+      setEpidemicNextOffset(res.nextOffset);
+    } catch (err: any) {
+      setEpidemicError(err?.message || 'Failed to load additional Epidemic Sound tracks.');
+    } finally {
+      setIsLoadingMoreEpidemic(false);
+    }
+  };
 
   // Load creator's own music submissions when viewing Submit tab
   const loadMySubmissions = async () => {
@@ -234,12 +330,25 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     const q = searchQuery.trim().toLowerCase();
     const map = new Map<string, CreatorSound>();
 
-    if (sourceScope === 'all' || sourceScope === 'catalogue') {
+    const includeEpidemic =
+      tab !== 'recommended' &&
+      (tab === 'epidemic' || sourceScope === 'all' || sourceScope === 'epidemic');
+    const includeCatalogue =
+      tab !== 'epidemic' && (sourceScope === 'all' || sourceScope === 'catalogue');
+    const includeOriginal =
+      tab !== 'epidemic' && (sourceScope === 'all' || sourceScope === 'original');
+
+    if (includeCatalogue) {
       for (const t of catalogueTracks) {
         if (t?.id) map.set(t.id, t);
       }
     }
-    if (sourceScope === 'all' || sourceScope === 'original') {
+    if (includeEpidemic) {
+      for (const t of epidemicTracks) {
+        if (t?.id && !map.has(t.id)) map.set(t.id, t);
+      }
+    }
+    if (includeOriginal) {
       for (const orig of creatorOriginalTracks) {
         if (!map.has(orig.id)) map.set(orig.id, orig);
       }
@@ -251,6 +360,8 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
       list = list.filter((s) => savedSoundIds.includes(s.id));
     } else if (tab === 'recommended') {
       list = list.filter((s) => s.isRecommended || s.sourceType === 'admin_catalogue');
+    } else if (tab === 'epidemic') {
+      list = list.filter((s) => s.sourceType === 'epidemic_sound');
     }
 
     if (selectedGenre !== 'all') {
@@ -258,7 +369,9 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
       list = list.filter(
         (s) =>
           (s.genre || '').toLowerCase() === gLow ||
-          (s.category || '').toLowerCase() === gLow
+          (s.category || '').toLowerCase() === gLow ||
+          (s.genres || []).some((g) => g.toLowerCase() === gLow) ||
+          (s.moods || []).some((m) => m.toLowerCase() === gLow)
       );
     }
 
@@ -268,12 +381,19 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
           (s.title || '').toLowerCase().includes(q) ||
           (s.artist || '').toLowerCase().includes(q) ||
           (s.genre || '').toLowerCase().includes(q) ||
-          (s.description || '').toLowerCase().includes(q)
+          (s.description || '').toLowerCase().includes(q) ||
+          (s.genres || []).some((g) => g.toLowerCase().includes(q)) ||
+          (s.moods || []).some((m) => m.toLowerCase().includes(q))
       );
     }
 
     if (tab === 'popular') {
-      list.sort((a, b) => (b.usageCount || 0) - (a.usageCount || 0) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+      list.sort((a, b) => {
+        // Keep Epidemic Sound tracks mixed in naturally while surfacing higher usage items first
+        const usageDiff = (b.usageCount || 0) - (a.usageCount || 0);
+        if (usageDiff !== 0) return usageDiff;
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      });
     } else if (tab === 'recent') {
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     } else if (tab === 'recommended') {
@@ -284,7 +404,16 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     }
 
     return list;
-  }, [catalogueTracks, creatorOriginalTracks, sourceScope, tab, selectedGenre, searchQuery, savedSoundIds]);
+  }, [
+    catalogueTracks,
+    epidemicTracks,
+    creatorOriginalTracks,
+    sourceScope,
+    tab,
+    selectedGenre,
+    searchQuery,
+    savedSoundIds
+  ]);
 
   const handleTogglePreview = async (sound: CreatorSound, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -306,6 +435,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
       }
       const el = audioRef.current;
       el.pause();
+      el.crossOrigin = 'anonymous';
       el.src = sound.audioUrl;
       el.currentTime =
         sound.id === selectedSound?.id
@@ -323,8 +453,24 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
         setPlayingSoundId(null);
         setPreviewProgress(0);
       };
-      el.onerror = () => {
+      el.onerror = async () => {
         setPlayingSoundId(null);
+        if (sound.audioUrl?.startsWith('/api/music/epidemic/audio/')) {
+          try {
+            const probe = await fetch(sound.audioUrl, {
+              headers: { Range: 'bytes=0-1' },
+              credentials: 'same-origin'
+            });
+            const ct = (probe.headers.get('content-type') || '').toLowerCase();
+            if (!probe.ok || ct.includes('application/json')) {
+              const errData = await probe.json().catch(() => ({}));
+              setAudioError(errData?.error || `Epidemic Sound playback failed (${probe.status}).`);
+              return;
+            }
+          } catch {
+            // fallback to generic message below
+          }
+        }
         setAudioError(`Unable to stream "${sound.title}".`);
       };
       setPlayingSoundId(sound.id);
@@ -460,10 +606,20 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
   if (!isOpen) return null;
 
   const maxTrimStart = selectedSound ? Math.max(0, Math.floor((selectedSound.durationSeconds || 15) - 3)) : 0;
+  const mergedGenresMap = new Map<string, string>();
+  for (const g of availableGenres) {
+    if (g.genre) mergedGenresMap.set(g.genre.toLowerCase(), g.genre);
+  }
+  for (const g of epidemicGenres) {
+    if (g.genre && !mergedGenresMap.has(g.genre.toLowerCase())) {
+      mergedGenresMap.set(g.genre.toLowerCase(), g.genre);
+    }
+  }
   const genreChips =
-    availableGenres.length > 0
-      ? availableGenres.map((g) => g.genre)
+    mergedGenresMap.size > 0
+      ? Array.from(mergedGenresMap.values())
       : [...MUSIC_GENRE_OPTIONS];
+  const isBusySearching = isLoadingCatalogue || isLoadingEpidemic;
 
   return (
     <div
@@ -518,7 +674,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                 placeholder="Search songs, artists, or genres..."
                 className="w-full pl-6 pr-8 py-2 bg-transparent text-xs text-black placeholder:text-neutral-900 outline-none"
               />
-              {isLoadingCatalogue ? (
+              {isBusySearching ? (
                 <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin absolute right-2 top-1/2 -translate-y-1/2" />
               ) : searchQuery ? (
                 <button
@@ -537,6 +693,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
           <div className="flex items-center gap-4 text-xs overflow-x-auto no-scrollbar pt-0.5">
             {([
               { id: 'popular', label: 'Popular' },
+              { id: 'epidemic', label: 'Epidemic Sound' },
               { id: 'recent', label: 'Recently Added' },
               { id: 'recommended', label: 'Recommended' },
               { id: 'genres', label: 'Genres' },
@@ -548,7 +705,14 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setTab(t.id)}
+                  onClick={() => {
+                    setTab(t.id);
+                    if (t.id === 'epidemic') {
+                      setSourceScope('epidemic');
+                    } else if (sourceScope === 'epidemic') {
+                      setSourceScope('all');
+                    }
+                  }}
                   className={`pb-2 border-b-2 transition-colors cursor-pointer whitespace-nowrap text-xs ${
                     active ? 'border-blue-600 text-blue-600 font-semibold' : 'border-transparent text-neutral-900 hover:text-black font-medium'
                   }`}
@@ -566,6 +730,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                 type="button"
                 onClick={() => {
                   setSelectedGenre('all');
+                  if (tab === 'epidemic') setTab('popular');
                   setSourceScope('all');
                 }}
                 className={`px-3 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
@@ -576,17 +741,19 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
               >
                 All
               </button>
-              <button
-                type="button"
-                onClick={() => setSourceScope(sourceScope === 'original' ? 'all' : 'original')}
-                className={`px-3 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                  sourceScope === 'original'
-                    ? 'bg-black text-white'
-                    : 'bg-neutral-100 text-neutral-900 hover:bg-neutral-200'
-                }`}
-              >
-                Creator Original
-              </button>
+              {tab !== 'epidemic' && (
+                <button
+                  type="button"
+                  onClick={() => setSourceScope(sourceScope === 'original' ? 'all' : 'original')}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    sourceScope === 'original'
+                      ? 'bg-black text-white'
+                      : 'bg-neutral-100 text-neutral-900 hover:bg-neutral-200'
+                  }`}
+                >
+                  Creator Original
+                </button>
+              )}
               {genreChips.map((g) => {
                 const active = selectedGenre.toLowerCase() === g.toLowerCase();
                 return (
@@ -594,7 +761,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                     key={g}
                     type="button"
                     onClick={() => {
-                      setSourceScope('all');
+                      if (sourceScope === 'original') setSourceScope('all');
                       setSelectedGenre(active ? 'all' : g);
                     }}
                     className={`px-3 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
@@ -609,13 +776,29 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
           )}
         </div>
 
-        {/* Inline Error Banner */}
-        {(audioError || catalogueError) && tab !== 'submit' && (
-          <div className="px-5 pt-2 shrink-0">
-            <div className="p-2.5 rounded-xl bg-red-50 text-[11px] text-red-700 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-              <span className="flex-1">{audioError || catalogueError}</span>
-            </div>
+        {/* Inline Error Banners (Playback / Catalogue / Epidemic Sound API) */}
+        {(audioError || catalogueError || epidemicError) && tab !== 'submit' && (
+          <div className="px-5 pt-2 space-y-1.5 shrink-0">
+            {(audioError || catalogueError) && (
+              <div className="p-2.5 rounded-xl bg-red-50 text-[11px] text-red-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span className="flex-1">{audioError || catalogueError}</span>
+              </div>
+            )}
+            {epidemicError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-100 text-[11px] text-red-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span className="flex-1">{epidemicError}</span>
+                <button
+                  type="button"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="px-2 py-1 rounded-md bg-white border border-red-200 text-red-700 hover:bg-red-100 text-[10px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -885,147 +1068,184 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
 
             {displayedTracks.length === 0 ? (
               <div className="py-12 text-center space-y-2.5">
-                <Music className="w-8 h-8 stroke-[1.75] text-neutral-300 mx-auto" />
-                <p className="text-xs font-semibold text-neutral-900">
-                  {tab === 'saved'
-                    ? 'No saved sounds yet'
-                    : searchQuery.trim()
-                    ? 'No matching approved tracks found'
-                    : 'No published tracks in this section yet'}
-                </p>
-                <p className="text-[11px] text-neutral-900 max-w-xs mx-auto leading-relaxed">
-                  {tab === 'saved'
-                    ? 'Bookmark tracks while browsing to access them quickly here.'
-                    : 'Only real, approved tracks appear in Music Discovery. You can submit original audio for review or record with your video sound.'}
-                </p>
-                {tab !== 'saved' && (
-                  <button
-                    type="button"
-                    onClick={() => setTab('submit')}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl cursor-pointer"
-                  >
-                    Submit Original Music
-                  </button>
+                {isBusySearching ? (
+                  <>
+                    <Loader2 className="w-7 h-7 animate-spin text-blue-600 mx-auto" />
+                    <p className="text-xs font-semibold text-neutral-900">
+                      Searching licensed music...
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <Music className="w-8 h-8 stroke-[1.75] text-neutral-300 mx-auto" />
+                    <p className="text-xs font-semibold text-neutral-900">
+                      {tab === 'saved'
+                        ? 'No saved sounds yet'
+                        : searchQuery.trim()
+                        ? 'No matching tracks found'
+                        : tab === 'epidemic'
+                        ? 'No Epidemic Sound tracks available'
+                        : 'No published tracks in this section yet'}
+                    </p>
+                    <p className="text-[11px] text-neutral-900 max-w-xs mx-auto leading-relaxed">
+                      {tab === 'saved'
+                        ? 'Bookmark tracks while browsing to access them quickly here.'
+                        : epidemicError
+                        ? epidemicError
+                        : 'Only real, licensed tracks appear in Music Discovery. You can submit original audio for review or record with your video sound.'}
+                    </p>
+                    {tab !== 'saved' && tab !== 'epidemic' && (
+                      <button
+                        type="button"
+                        onClick={() => setTab('submit')}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl cursor-pointer"
+                      >
+                        Submit Original Music
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             ) : (
-              displayedTracks.map((sound) => {
-                const isSelected = selectedSound?.id === sound.id;
-                const isPlaying = playingSoundId === sound.id;
-                const isSaved = savedSoundIds.includes(sound.id);
+              <>
+                {displayedTracks.map((sound) => {
+                  const isSelected = selectedSound?.id === sound.id;
+                  const isPlaying = playingSoundId === sound.id;
+                  const isSaved = savedSoundIds.includes(sound.id);
 
-                return (
-                  <div
-                    key={sound.id}
-                    onClick={() => {
-                      rememberSound(sound);
-                      onSelectSound(sound);
-                      onChangeMusicTrimStart(0);
-                    }}
-                    className="py-3 space-y-2 cursor-pointer group"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={(e) => handleTogglePreview(sound, e)}
-                          className={`w-10 h-10 rounded-xl relative overflow-hidden flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
-                            isPlaying ? 'bg-blue-600 text-white' : 'bg-neutral-100 text-neutral-900'
-                          }`}
-                          aria-label={isPlaying ? `Pause ${sound.title}` : `Preview ${sound.title}`}
-                        >
-                          {sound.coverUrl && !isPlaying ? (
-                            <>
-                              <img
-                                src={sound.coverUrl}
-                                alt={sound.title}
-                                className="absolute inset-0 w-full h-full object-cover"
-                              />
-                              <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
-                                <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
-                              </div>
-                            </>
-                          ) : isPlaying ? (
-                            <Pause className="w-3.5 h-3.5 fill-white text-white" />
-                          ) : (
-                            <Disc3 className="w-5 h-5 text-neutral-900" />
-                          )}
-                        </button>
+                  return (
+                    <div
+                      key={sound.id}
+                      onClick={() => {
+                        rememberSound(sound);
+                        onSelectSound(sound);
+                        onChangeMusicTrimStart(0);
+                      }}
+                      className="py-3 space-y-2 cursor-pointer group"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={(e) => handleTogglePreview(sound, e)}
+                            className={`w-10 h-10 rounded-xl relative overflow-hidden flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
+                              isPlaying ? 'bg-blue-600 text-white' : 'bg-neutral-100 text-neutral-900'
+                            }`}
+                            aria-label={isPlaying ? `Pause ${sound.title}` : `Preview ${sound.title}`}
+                          >
+                            {sound.coverUrl && !isPlaying ? (
+                              <>
+                                <img
+                                  src={sound.coverUrl}
+                                  alt={sound.title}
+                                  className="absolute inset-0 w-full h-full object-cover"
+                                />
+                                <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                                  <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
+                                </div>
+                              </>
+                            ) : isPlaying ? (
+                              <Pause className="w-3.5 h-3.5 fill-white text-white" />
+                            ) : (
+                              <Disc3 className="w-5 h-5 text-neutral-900" />
+                            )}
+                          </button>
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <p className={`text-xs font-semibold truncate ${isSelected ? 'text-blue-600' : 'text-black'}`}>
-                              {sound.title}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <p className={`text-xs font-semibold truncate ${isSelected ? 'text-blue-600' : 'text-black'}`}>
+                                {sound.title}
+                              </p>
+                              {sound.isRecommended && (
+                                <span className="text-[11px] font-semibold text-blue-600 shrink-0">Recommended</span>
+                              )}
+                              {sound.sourceType === 'original_audio' && (
+                                <span className="text-[11px] font-semibold text-neutral-900 shrink-0">Original</span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-neutral-900 truncate mt-0.5 tabular-nums">
+                              {sound.artist} · {sound.genre || 'Music'} · {formatDuration(sound.durationSeconds || 30)}
+                              {sound.bpm ? ` · ${sound.bpm} BPM` : ''}
+                              {sound.sourceType === 'epidemic_sound' ? ' · Epidemic Sound' : ''}
+                              {sound.usageCount > 0 ? ` · ${sound.usageCount.toLocaleString()} uses` : ''}
                             </p>
-                            {sound.isRecommended && (
-                              <span className="text-[11px] font-semibold text-blue-600 shrink-0">Recommended</span>
-                            )}
-                            {sound.sourceType === 'original_audio' && (
-                              <span className="text-[11px] font-semibold text-neutral-900 shrink-0">Original</span>
-                            )}
                           </div>
-                          <p className="text-[11px] text-neutral-900 truncate mt-0.5 tabular-nums">
-                            {sound.artist} · {sound.genre || 'Music'} · {formatDuration(sound.durationSeconds || 30)}
-                            {sound.usageCount > 0 ? ` · ${sound.usageCount.toLocaleString()} uses` : ''}
-                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleSaveSound(sound.id, sound);
+                            }}
+                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                              isSaved ? 'text-blue-600' : 'text-neutral-300 hover:text-black'
+                            }`}
+                            aria-label={isSaved ? 'Remove from saved sounds' : 'Save sound'}
+                          >
+                            <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-blue-600' : ''}`} />
+                          </button>
+
+                          <span
+                            className={`px-3 py-1 rounded-lg text-[11px] font-semibold ${
+                              isSelected ? 'bg-blue-600 text-white' : 'bg-neutral-100 text-black hover:bg-neutral-200'
+                            }`}
+                          >
+                            {isSelected ? 'Selected' : 'Use'}
+                          </span>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleSaveSound(sound.id, sound);
-                          }}
-                          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                            isSaved ? 'text-blue-600' : 'text-neutral-300 hover:text-black'
-                          }`}
-                          aria-label={isSaved ? 'Remove from saved sounds' : 'Save sound'}
+                      {/* Live Preview Scrub Progress Bar */}
+                      {isPlaying && (
+                        <div
+                          className="pl-13 pr-1 flex items-center gap-2"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-blue-600' : ''}`} />
-                        </button>
-
-                        <span
-                          className={`px-3 py-1 rounded-lg text-[11px] font-semibold ${
-                            isSelected ? 'bg-blue-600 text-white' : 'bg-neutral-100 text-black hover:bg-neutral-200'
-                          }`}
-                        >
-                          {isSelected ? 'Selected' : 'Use'}
-                        </span>
-                      </div>
+                          <span className="text-[11px] tabular-nums text-neutral-900 w-7">
+                            {formatDuration(previewProgress)}
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={Math.max(1, previewDuration || sound.durationSeconds || 30)}
+                            step={0.5}
+                            value={previewProgress}
+                            onChange={(e) => {
+                              const next = Number(e.target.value);
+                              setPreviewProgress(next);
+                              if (audioRef.current) audioRef.current.currentTime = next;
+                            }}
+                            className="flex-1 accent-blue-600 h-1 cursor-pointer"
+                          />
+                          <span className="text-[11px] tabular-nums text-neutral-900 w-7 text-right">
+                            {formatDuration(previewDuration || sound.durationSeconds || 30)}
+                          </span>
+                        </div>
+                      )}
                     </div>
+                  );
+                })}
 
-                    {/* Live Preview Scrub Progress Bar */}
-                    {isPlaying && (
-                      <div
-                        className="pl-13 pr-1 flex items-center gap-2"
-                        onClick={(e) => e.stopPropagation()}
+                {epidemicNextOffset !== null &&
+                  tab !== 'saved' &&
+                  tab !== 'recommended' &&
+                  sourceScope !== 'catalogue' &&
+                  sourceScope !== 'original' && (
+                    <div className="py-3 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={handleLoadMoreEpidemic}
+                        disabled={isLoadingMoreEpidemic}
+                        className="px-4 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 disabled:opacity-50 text-xs font-semibold text-black flex items-center gap-2 cursor-pointer"
                       >
-                        <span className="text-[11px] tabular-nums text-neutral-900 w-7">
-                          {formatDuration(previewProgress)}
-                        </span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={Math.max(1, previewDuration || sound.durationSeconds || 30)}
-                          step={0.5}
-                          value={previewProgress}
-                          onChange={(e) => {
-                            const next = Number(e.target.value);
-                            setPreviewProgress(next);
-                            if (audioRef.current) audioRef.current.currentTime = next;
-                          }}
-                          className="flex-1 accent-blue-600 h-1 cursor-pointer"
-                        />
-                        <span className="text-[11px] tabular-nums text-neutral-900 w-7 text-right">
-                          {formatDuration(previewDuration || sound.durationSeconds || 30)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+                        {isLoadingMoreEpidemic && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />}
+                        <span>{isLoadingMoreEpidemic ? 'Loading more tracks...' : 'Load more Epidemic Sound tracks'}</span>
+                      </button>
+                    </div>
+                  )}
+              </>
             )}
           </div>
         )}
