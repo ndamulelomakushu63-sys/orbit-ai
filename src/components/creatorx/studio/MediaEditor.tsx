@@ -1011,7 +1011,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         setShowShareSheet((prev) => !prev);
       },
       icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className="w-[26px] h-[26px]">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-[22px] h-[22px]">
           <path d="M14 5l7 7-7 7" />
           <path d="M21 12H10.5C6.36 12 3 15.1 3 19c.6-4.5 3.6-7.2 7.8-7.2H14V5z" />
         </svg>
@@ -1033,7 +1033,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         }
       },
       icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-[26px] h-[26px]">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-[22px] h-[22px]">
           <rect x="6.5" y="4" width="13.5" height="13.5" rx="2.8" />
           <path d="M4 8.5v9.2A2.3 2.3 0 0 0 6.3 20h9.2" />
           <path d="M11.6 8.3l4.2 2.45-4.2 2.45V8.3z" fill="currentColor" stroke="none" />
@@ -1050,7 +1050,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         setShowSettingsSheet(false);
         setActiveTool((prev) => (prev === 'text' ? null : 'text'));
       },
-      icon: <span className="text-[23px] font-bold leading-none tracking-tight">Aa</span>
+      icon: <span className="text-[19px] font-semibold leading-none tracking-tight">Aa</span>
     },
     {
       id: 'effects',
@@ -1064,7 +1064,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         setActiveTool((prev) => (prev === 'effects' ? null : 'effects'));
       },
       icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-[25px] h-[25px]">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-[22px] h-[22px]">
           <path d="M14.5 20H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v7.5L14.5 20z" />
           <path d="M14.5 20v-4.5a1 1 0 0 1 1-1H20" />
           <circle cx="9.5" cy="10" r="1" fill="currentColor" stroke="none" />
@@ -1084,7 +1084,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         setActiveTool((prev) => (prev === 'filters' ? null : 'filters'));
       },
       icon: (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-[26px] h-[26px]">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="w-[22px] h-[22px]">
           <circle cx="12" cy="8.2" r="4.4" />
           <circle cx="8.2" cy="14.9" r="4.4" />
           <circle cx="15.8" cy="14.9" r="4.4" />
@@ -1101,7 +1101,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         setShowSettingsSheet(false);
         setActiveTool((prev) => (prev === 'crop' ? null : 'crop'));
       },
-      icon: <Crop className="w-[25px] h-[25px] stroke-[2]" />
+      icon: <Crop className="w-[21px] h-[21px] stroke-[1.75]" />
     }
   ];
 
@@ -1153,19 +1153,19 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
       />
       <audio ref={voiceoverAudioRef} className="hidden" />
 
-      {/* TOP NAVIGATION: Back (<) | Large Rounded Add sound | Settings gear */}
+      {/* TOP NAVIGATION: Minimal Back | Refined Add Sound | Settings */}
       <header className="px-3 pt-safe py-2 bg-[#000000] flex items-center justify-between gap-2 shrink-0 z-30">
         <button
           type="button"
           onClick={onBack}
           disabled={isExporting}
-          className="min-w-[44px] min-h-[44px] -ml-1.5 rounded-full hover:bg-white/10 flex items-center justify-center text-[#FFFFFF] cursor-pointer disabled:opacity-40 transition-colors"
+          className="min-w-[44px] min-h-[44px] -ml-1.5 rounded-full hover:bg-white/[0.08] flex items-center justify-center text-white/90 hover:text-white cursor-pointer disabled:opacity-40 transition-colors"
           aria-label="Back to gallery"
         >
-          <ChevronLeft className="w-7 h-7 stroke-[2.2]" />
+          <ChevronLeft className="w-6 h-6 stroke-[1.75]" />
         </button>
 
-        {/* Centered Large Rounded Add sound pill */}
+        {/* Centered Refined Add sound trigger */}
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -1176,10 +1176,14 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                 onOpenMusicLibrary();
               }
             }}
-            className="min-h-[42px] px-5 rounded-full bg-[#222328] hover:bg-[#2C2E35] text-[#FFFFFF] text-[15px] font-bold flex items-center gap-2 max-w-[240px] cursor-pointer transition-colors"
+            className={`min-h-[38px] px-4 rounded-full border text-[13.5px] font-medium tracking-[-0.01em] flex items-center gap-2 max-w-[230px] cursor-pointer transition-colors ${
+              selectedSound
+                ? 'bg-white/[0.11] border-[#2463EB]/60 text-white hover:bg-white/[0.16]'
+                : 'bg-white/[0.07] border-white/[0.09] text-white/95 hover:bg-white/[0.13]'
+            }`}
             aria-label={selectedSound ? `Sound: ${selectedSound.title}` : 'Add sound'}
           >
-            <Music className={`w-4 h-4 shrink-0 ${selectedSound ? 'text-[#2463EB]' : 'text-[#FFFFFF]'}`} />
+            <Music className={`w-3.5 h-3.5 shrink-0 ${selectedSound ? 'text-[#2463EB]' : 'text-white/85'}`} />
             <span className="truncate">
               {selectedSound ? selectedSound.title : 'Add sound'}
             </span>
@@ -1188,7 +1192,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             <button
               type="button"
               onClick={onClearSound}
-              className="w-8 h-8 rounded-full bg-[#222328] hover:bg-[#E32636] text-[#FFFFFF] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+              className="w-8 h-8 rounded-full bg-white/[0.07] border border-white/[0.08] hover:bg-white/[0.15] text-white/80 hover:text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors"
               aria-label="Remove sound"
             >
               <X className="w-3.5 h-3.5" />
@@ -1203,23 +1207,23 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             setShowSettingsSheet((prev) => !prev);
           }}
           disabled={isExporting}
-          className="min-w-[44px] min-h-[44px] -mr-1.5 rounded-full hover:bg-white/10 flex items-center justify-center text-[#FFFFFF] cursor-pointer disabled:opacity-40 transition-colors"
+          className="min-w-[44px] min-h-[44px] -mr-1.5 rounded-full hover:bg-white/[0.08] flex items-center justify-center text-white/90 hover:text-white cursor-pointer disabled:opacity-40 transition-colors"
           aria-label="Editor settings"
         >
-          <Settings className="w-6 h-6 stroke-[2]" />
+          <Settings className="w-[21px] h-[21px] stroke-[1.75]" />
         </button>
       </header>
 
-      {/* CENTER: Full-Width Immersive Editing Canvas + Right-Edge Toolbar */}
+      {/* CENTER: Full-Width Immersive Editing Canvas + Clean Right-Edge Tool Rail */}
       <div className="relative flex-1 min-h-0 w-full flex flex-col items-center justify-center px-0 bg-[#000000] overflow-hidden">
         {exportError && !activeTool && (
-          <div className="absolute top-3 inset-x-4 z-30 mx-auto max-w-md py-2 px-3 rounded-lg bg-[#17181D] border border-[#E32636]/60 text-xs text-white flex items-center gap-2 shadow-xl">
+          <div className="absolute top-3 inset-x-4 z-30 mx-auto max-w-md py-2 px-3 rounded-lg bg-[#111216]/95 border border-[#E32636]/50 backdrop-blur-md text-xs text-white flex items-center gap-2 shadow-xl">
             <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0" />
             <span className="flex-1">{exportError}</span>
             <button
               type="button"
               onClick={() => setExportError(null)}
-              className="min-w-[32px] min-h-[32px] flex items-center justify-center text-[#A0A2AA] hover:text-white cursor-pointer"
+              className="min-w-[32px] min-h-[32px] flex items-center justify-center text-white/60 hover:text-white cursor-pointer"
               aria-label="Dismiss error"
             >
               ×
@@ -1228,7 +1232,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         )}
 
         {autoCutNotice && !exportError && !activeTool && (
-          <div className="absolute top-2 inset-x-14 z-20 mx-auto max-w-xs py-1 px-3 rounded-full bg-[#17181D]/90 border border-[#2463EB]/60 text-[11px] font-medium text-white flex items-center justify-between gap-2 shadow-lg">
+          <div className="absolute top-2.5 inset-x-14 z-20 mx-auto max-w-xs py-1 px-3 rounded-full bg-[#111216]/85 backdrop-blur-md border border-white/12 text-[11px] font-medium text-white flex items-center justify-between gap-2 shadow-lg">
             <div className="flex items-center gap-1.5 min-w-0">
               <Sparkles className="w-3.5 h-3.5 text-[#2463EB] shrink-0" />
               <span className="truncate">{autoCutNotice}</span>
@@ -1237,7 +1241,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
               <button
                 type="button"
                 onClick={onDismissAutoCutNotice}
-                className="text-[#A0A2AA] hover:text-white px-1 cursor-pointer shrink-0"
+                className="text-white/60 hover:text-white px-1 cursor-pointer shrink-0"
                 aria-label="Dismiss AutoCut notice"
               >
                 ×
@@ -1252,30 +1256,30 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             <button
               type="button"
               onClick={() => setIsPlayingPreview((p) => !p)}
-              className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-sm border border-white/15 text-white flex items-center justify-center hover:bg-black/80 cursor-pointer"
+              className="w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md text-white/90 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
               aria-label={isPlayingPreview ? 'Pause preview' : 'Play preview'}
             >
-              {isPlayingPreview ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+              {isPlayingPreview ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
             </button>
             <button
               type="button"
               onClick={() => setIsPreviewMuted((m) => !m)}
-              className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-sm border border-white/15 text-white flex items-center justify-center hover:bg-black/80 cursor-pointer"
+              className="w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md text-white/90 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
               aria-label={isPreviewMuted ? 'Unmute preview' : 'Mute preview'}
             >
-              {isPreviewMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {isPreviewMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>
             {isMultiSlideshow && (
-              <span className="px-2 py-1 rounded-md bg-black/70 border border-white/15 text-[11px] font-semibold tabular-nums text-white">
+              <span className="px-2 py-0.5 rounded-md bg-black/55 backdrop-blur-md text-[11px] font-medium tabular-nums text-white/90">
                 {currentSlideIdx + 1}/{multiImageUrls!.length}
               </span>
             )}
           </div>
         )}
 
-        {/* RIGHT-EDGE VERTICAL TOOL RAIL (Exact 6-Icon Reference Order & Alignment) */}
+        {/* RIGHT-EDGE VERTICAL TOOL RAIL (Clean unboxed icons, consistent optical alignment) */}
         <aside
-          className="absolute right-2.5 top-3 z-25 flex flex-col items-center gap-3.5 py-1"
+          className="absolute right-2 top-3 z-25 flex flex-col items-center gap-2 py-1"
           aria-label="Editing tools"
         >
           {rightRailTools.map((tool) => (
@@ -1283,18 +1287,21 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
               key={tool.id}
               type="button"
               onClick={tool.onClick}
-              className={`relative min-w-[42px] min-h-[42px] rounded-full flex items-center justify-center cursor-pointer transition-all drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] ${
+              className={`relative min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center cursor-pointer transition-all duration-150 drop-shadow-[0_1px_5px_rgba(0,0,0,0.85)] ${
                 tool.isActive
-                  ? 'bg-[#2463EB] text-[#FFFFFF] scale-105'
-                  : 'bg-transparent hover:bg-black/35 text-[#FFFFFF]'
+                  ? 'text-[#2463EB]'
+                  : 'bg-transparent text-white/90 hover:text-white'
               }`}
               aria-label={tool.label}
               aria-pressed={tool.isActive}
               title={tool.label}
             >
               {tool.icon}
+              {tool.isActive && (
+                <span className="absolute right-0.5 top-1/2 -translate-y-1/2 w-[2.5px] h-4 rounded-full bg-[#2463EB]" />
+              )}
               {tool.activeDot && !tool.isActive && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#2463EB] ring-1 ring-black" />
+                <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-[#2463EB]" />
               )}
             </button>
           ))}
@@ -1357,7 +1364,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
               className="absolute inset-0 z-10 flex items-center justify-center bg-transparent cursor-pointer focus:outline-none"
               aria-label="Tap to add text"
             >
-              <span className="px-4 py-2 text-[18px] font-medium text-[#FFFFFF]/90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
+              <span className="px-4 py-2 text-[15px] font-medium tracking-wide text-white/80 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
                 Tap to add text
               </span>
             </button>
@@ -1381,7 +1388,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                   transform: `translate(-50%, -50%) scale(${st.size || 1}) rotate(${st.rotation || 0}deg)`
                 }}
                 className={`absolute z-15 px-3 py-1.5 rounded-lg font-bold text-[11px] tracking-wider uppercase shadow-lg flex items-center gap-1.5 whitespace-nowrap cursor-grab active:cursor-grabbing touch-none ${
-                  isSelected ? 'ring-2 ring-[#2463EB] ring-offset-2 ring-offset-black' : ''
+                  isSelected ? 'ring-1 ring-[#2463EB] ring-offset-2 ring-offset-black' : ''
                 }`}
               >
                 <span
@@ -1413,7 +1420,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       : '0 2px 6px rgba(0,0,0,0.8)'
                 }}
                 className={`absolute z-15 -translate-x-1/2 -translate-y-1/2 font-bold whitespace-nowrap cursor-grab active:cursor-grabbing px-2 py-0.5 rounded-md touch-none ${
-                  isSelected ? 'ring-2 ring-[#2463EB] bg-black/30' : ''
+                  isSelected ? 'ring-1 ring-[#2463EB]/90 bg-black/25 backdrop-blur-[1px]' : ''
                 }`}
               >
                 {ov.text}
@@ -1422,8 +1429,8 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
           })}
 
           {activeTool === 'crop' && (
-            <div className="absolute inset-0 pointer-events-none border-2 border-dashed border-white/40 flex items-end justify-center pb-2">
-              <span className="px-2 py-0.5 rounded bg-black/80 text-white text-[11px] font-medium">
+            <div className="absolute inset-0 pointer-events-none border border-white/45 flex items-end justify-center pb-2.5">
+              <span className="px-2.5 py-0.5 rounded-md bg-black/65 backdrop-blur-sm text-white/90 text-[11px] font-medium tracking-tight">
                 Drag to pan · {editState.aspectRatio}
               </span>
             </div>
@@ -1431,19 +1438,19 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         </div>
 
         {isTimedMedia && !activeTool && (
-          <div className="absolute bottom-2 left-3 z-20 px-2 py-0.5 rounded bg-black/55 text-[11px] font-medium tabular-nums text-white/90">
+          <div className="absolute bottom-2 left-3 z-20 px-2 py-0.5 rounded bg-black/45 backdrop-blur-sm text-[11px] font-medium tabular-nums text-white/85">
             {formatTime(currentTime)} /{' '}
             {formatTime(isMultiSlideshow ? mediaDuration : effectiveTrimEnd - effectiveTrimStart)}
           </div>
         )}
       </div>
 
-      {/* ACTIVE TOOL DRAWER (Opens cleanly above bottom bar) */}
+      {/* ACTIVE TOOL DRAWER (Minimalist studio drawer with hairline borders & smooth entrance) */}
       {activeTool && (
-        <div className="bg-[#17181D] text-[#FFFFFF] border-t border-white/10 rounded-t-2xl w-full max-h-[44vh] flex flex-col shrink-0 z-30">
-          <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+        <div className="bg-[#111216]/95 backdrop-blur-xl text-[#FFFFFF] border-t border-white/[0.08] rounded-t-2xl w-full max-h-[46vh] flex flex-col shrink-0 z-30 animate-cx-sheet-up">
+          <div className="px-4 py-2.5 border-b border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
             {activeStudioSection ? (
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
                 {(
                   [
                     ...(mediaType === 'video' && !isMultiSlideshow
@@ -1461,10 +1468,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       setStudioSubTab(tab.id);
                       setActiveTool('studio');
                     }}
-                    className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                    className={`pb-1.5 -mb-2.5 border-b-2 text-xs cursor-pointer whitespace-nowrap transition-colors ${
                       activeStudioSection === tab.id
-                        ? 'bg-[#2463EB] text-white'
-                        : 'bg-white/8 text-[#A0A2AA] hover:text-white'
+                        ? 'border-[#2463EB] text-white font-semibold'
+                        : 'border-transparent text-white/55 hover:text-white/90 font-medium'
                     }`}
                   >
                     {tab.label}
@@ -1472,39 +1479,39 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                 ))}
               </div>
             ) : (
-              <span className="text-xs font-semibold text-white">
+              <span className="text-xs font-semibold tracking-[-0.01em] text-white">
                 {allToolLabels[activeTool]}
               </span>
             )}
             <button
               type="button"
               onClick={() => setActiveTool(null)}
-              className="min-h-[32px] px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-white flex items-center gap-1 cursor-pointer shrink-0"
+              className="min-h-[32px] px-2.5 py-1 rounded-md hover:bg-white/[0.08] text-xs font-medium text-white/85 hover:text-white flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
             >
-              <ChevronDown className="w-3.5 h-3.5" />
+              <ChevronDown className="w-3.5 h-3.5 text-white/65" />
               <span>Done</span>
             </button>
           </div>
 
           {exportError && (
-            <div className="mx-4 mt-2 py-2 px-3 rounded-lg bg-[#E32636]/15 border border-[#E32636]/40 text-xs text-white flex items-center gap-2 shrink-0">
+            <div className="mx-4 mt-2.5 py-2 px-3 rounded-lg bg-[#E32636]/12 border border-[#E32636]/35 text-xs text-white flex items-center gap-2 shrink-0">
               <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0" />
               <span className="flex-1">{exportError}</span>
             </div>
           )}
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-4">
             {/* 1. MUSIC */}
             {activeTool === 'music' && (
               <div className="space-y-4">
-                <div className="pb-3 border-b border-white/10 flex items-center justify-between gap-2">
+                <div className="pb-3 border-b border-white/[0.07] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Music className="w-5 h-5 text-[#2463EB] shrink-0" />
+                    <Music className="w-4 h-4 text-[#2463EB] shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-white truncate">
+                      <p className="text-xs font-medium text-white truncate">
                         {selectedSound ? selectedSound.title : 'No Background Track'}
                       </p>
-                      <p className="text-[11px] text-[#A0A2AA] truncate">
+                      <p className="text-[11px] text-white/55 truncate mt-0.5 tabular-nums">
                         {selectedSound
                           ? `${selectedSound.artist} · ${formatTime(selectedSound.durationSeconds || 30)}${
                               selectedSound.sourceType === 'epidemic_sound' ? ' · Epidemic Sound' : ''
@@ -1519,7 +1526,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       <button
                         type="button"
                         onClick={onClearSound}
-                        className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-md border border-white/12 hover:bg-white/[0.08] text-xs font-medium text-white/80 hover:text-white cursor-pointer transition-colors"
                       >
                         Remove
                       </button>
@@ -1527,7 +1534,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     <button
                       type="button"
                       onClick={onOpenMusicLibrary}
-                      className="px-3 py-1.5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-white text-xs font-semibold cursor-pointer"
+                      className="px-3 py-1.5 rounded-md bg-[#2463EB] hover:bg-[#1d54d4] text-white text-xs font-medium cursor-pointer transition-colors"
                     >
                       {selectedSound ? 'Change' : 'Browse Sounds'}
                     </button>
@@ -1537,8 +1544,8 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                 {selectedSound && (selectedSound.durationSeconds || 0) > 5 && (
                   <div className="space-y-1">
                     <div className="flex justify-between text-xs">
-                      <span className="font-medium text-[#A0A2AA]">Sound Start Offset</span>
-                      <span className="font-semibold tabular-nums text-white">
+                      <span className="text-white/60">Sound Start Offset</span>
+                      <span className="font-medium tabular-nums text-white">
                         {formatTime(editState.musicTrimStart)}
                       </span>
                     </div>
@@ -1554,7 +1561,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       onChange={(e) =>
                         onChangeEditState((p) => ({ ...p, musicTrimStart: Number(e.target.value) }))
                       }
-                      className="w-full accent-[#2463EB] cursor-pointer"
+                      className="studio-range"
                     />
                   </div>
                 )}
@@ -1565,7 +1572,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             {activeTool === 'filters' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">Presets</span>
+                  <span className="text-xs font-medium text-white/85">Color Presets</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -1578,10 +1585,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                         saturation: DEFAULT_MEDIA_EDIT_STATE.saturation
                       }))
                     }
-                    className="text-[11px] font-semibold text-[#2463EB] hover:underline flex items-center gap-1 cursor-pointer"
+                    className="text-[11px] font-medium text-white/55 hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>Reset Look</span>
+                    <span>Reset</span>
                   </button>
                 </div>
 
@@ -1598,10 +1605,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                             filterPreset: preset.id as StudioFilterPreset
                           }))
                         }
-                        className={`py-2 px-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        className={`py-2 px-2 rounded-md border text-[11px] transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#2463EB] text-white'
-                            : 'bg-white/8 text-white hover:bg-white/15'
+                            ? 'bg-white text-[#090A0D] border-white font-semibold'
+                            : 'bg-white/[0.04] border-white/[0.07] text-white/75 hover:text-white hover:bg-white/[0.09] font-medium'
                         }`}
                       >
                         {preset.label}
@@ -1610,12 +1617,12 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                   })}
                 </div>
 
-                <div className="space-y-3 pt-1">
+                <div className="space-y-2.5 pt-1">
                   {editState.filterPreset !== 'natural' && (
-                    <div className="space-y-1">
+                    <div className="space-y-0.5">
                       <div className="flex justify-between text-xs">
-                        <span className="text-[#A0A2AA]">Intensity</span>
-                        <span className="font-semibold tabular-nums text-white">{editState.filterIntensity}%</span>
+                        <span className="text-white/60">Intensity</span>
+                        <span className="font-medium tabular-nums text-white">{editState.filterIntensity}%</span>
                       </div>
                       <input
                         type="range"
@@ -1628,15 +1635,15 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                         onChange={(e) =>
                           onChangeEditState((p) => ({ ...p, filterIntensity: Number(e.target.value) }))
                         }
-                        className="w-full accent-[#2463EB] cursor-pointer"
+                        className="studio-range"
                       />
                     </div>
                   )}
 
-                  <div className="space-y-1">
+                  <div className="space-y-0.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-[#A0A2AA]">Brightness</span>
-                      <span className="font-semibold tabular-nums text-white">{editState.brightness}%</span>
+                      <span className="text-white/60">Brightness</span>
+                      <span className="font-medium tabular-nums text-white">{editState.brightness}%</span>
                     </div>
                     <input
                       type="range"
@@ -1649,14 +1656,14 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       onChange={(e) =>
                         onChangeEditState((p) => ({ ...p, brightness: Number(e.target.value) }))
                       }
-                      className="w-full accent-[#2463EB] cursor-pointer"
+                      className="studio-range"
                     />
                   </div>
 
-                  <div className="space-y-1">
+                  <div className="space-y-0.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-[#A0A2AA]">Contrast</span>
-                      <span className="font-semibold tabular-nums text-white">{editState.contrast}%</span>
+                      <span className="text-white/60">Contrast</span>
+                      <span className="font-medium tabular-nums text-white">{editState.contrast}%</span>
                     </div>
                     <input
                       type="range"
@@ -1669,14 +1676,14 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       onChange={(e) =>
                         onChangeEditState((p) => ({ ...p, contrast: Number(e.target.value) }))
                       }
-                      className="w-full accent-[#2463EB] cursor-pointer"
+                      className="studio-range"
                     />
                   </div>
 
-                  <div className="space-y-1">
+                  <div className="space-y-0.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-[#A0A2AA]">Saturation</span>
-                      <span className="font-semibold tabular-nums text-white">{editState.saturation}%</span>
+                      <span className="text-white/60">Saturation</span>
+                      <span className="font-medium tabular-nums text-white">{editState.saturation}%</span>
                     </div>
                     <input
                       type="range"
@@ -1689,7 +1696,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       onChange={(e) =>
                         onChangeEditState((p) => ({ ...p, saturation: Number(e.target.value) }))
                       }
-                      className="w-full accent-[#2463EB] cursor-pointer"
+                      className="studio-range"
                     />
                   </div>
                 </div>
@@ -1723,14 +1730,14 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             {/* 3. EFFECTS (Visual Stamps + Optional AI Style) */}
             {activeTool === 'effects' && (
               <div className="space-y-4">
-                <div className="flex items-center gap-4 border-b border-white/10">
+                <div className="flex items-center gap-5 border-b border-white/[0.07]">
                   <button
                     type="button"
                     onClick={() => setEffectsSubTab('stamps')}
-                    className={`pb-2 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
+                    className={`pb-2 text-xs border-b-2 cursor-pointer transition-colors ${
                       effectsSubTab === 'stamps'
-                        ? 'border-[#2463EB] text-white'
-                        : 'border-transparent text-[#A0A2AA] hover:text-white'
+                        ? 'border-[#2463EB] text-white font-semibold'
+                        : 'border-transparent text-white/55 hover:text-white/90 font-medium'
                     }`}
                   >
                     Visual Stamps
@@ -1738,30 +1745,34 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => setEffectsSubTab('ai')}
-                    className={`pb-2 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
+                    className={`pb-2 text-xs border-b-2 cursor-pointer transition-colors ${
                       effectsSubTab === 'ai'
-                        ? 'border-[#2463EB] text-white'
-                        : 'border-transparent text-[#A0A2AA] hover:text-white'
+                        ? 'border-[#2463EB] text-white font-semibold'
+                        : 'border-transparent text-white/55 hover:text-white/90 font-medium'
                     }`}
                   >
-                    AI Style & Caption
+                    AI Style &amp; Caption
                   </button>
                 </div>
 
                 {effectsSubTab === 'stamps' ? (
                   <div className="space-y-4">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       {STUDIO_STICKER_PRESETS.map((preset) => (
                         <button
                           key={preset.id}
                           type="button"
                           onClick={() => handleAddSticker(preset.id)}
-                          style={{ backgroundColor: preset.bgColor, color: preset.textColor }}
-                          className="py-2 px-2.5 rounded-lg text-[11px] font-bold tracking-wider uppercase border border-white/15 flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
+                          className="py-2 px-2.5 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-white/90 text-[11px] font-medium tracking-wide flex items-center justify-start gap-2 cursor-pointer transition-colors"
                         >
                           <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: preset.accentColor }}
+                            className="w-2 h-2 rounded-full shrink-0 border border-white/25"
+                            style={{
+                              backgroundColor:
+                                preset.bgColor === '#000000' || preset.bgColor === '#0F172A' || preset.bgColor === '#111827'
+                                  ? preset.accentColor
+                                  : preset.bgColor
+                            }}
                           />
                           <span className="truncate">{preset.label}</span>
                         </button>
@@ -1769,11 +1780,11 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     </div>
 
                     {selectedSticker && (
-                      <div className="pt-3 border-t border-white/10 grid grid-cols-2 gap-3">
-                        <div className="space-y-1">
+                      <div className="pt-3 border-t border-white/[0.07] grid grid-cols-2 gap-4">
+                        <div className="space-y-0.5">
                           <div className="flex justify-between text-[11px]">
-                            <span className="text-[#A0A2AA]">Scale</span>
-                            <span className="font-semibold tabular-nums text-white">
+                            <span className="text-white/60">Scale</span>
+                            <span className="font-medium tabular-nums text-white">
                               {(selectedSticker.size || 1).toFixed(2)}x
                             </span>
                           </div>
@@ -1795,13 +1806,13 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                                 )
                               }));
                             }}
-                            className="w-full accent-[#2463EB] cursor-pointer"
+                            className="studio-range"
                           />
                         </div>
-                        <div className="space-y-1">
+                        <div className="space-y-0.5">
                           <div className="flex justify-between text-[11px]">
-                            <span className="text-[#A0A2AA]">Tilt</span>
-                            <span className="font-semibold tabular-nums text-white">
+                            <span className="text-white/60">Tilt</span>
+                            <span className="font-medium tabular-nums text-white">
                               {selectedSticker.rotation || 0}°
                             </span>
                           </div>
@@ -1823,30 +1834,30 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                                 )
                               }));
                             }}
-                            className="w-full accent-[#2463EB] cursor-pointer"
+                            className="studio-range"
                           />
                         </div>
                       </div>
                     )}
 
                     {(editState.stickerOverlays || []).length > 0 && (
-                      <div className="divide-y divide-white/10 border-t border-white/10">
+                      <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
                         {(editState.stickerOverlays || []).map((st) => (
                           <div
                             key={st.id}
                             onClick={() => setSelectedStickerId(st.id)}
-                            className={`py-2 flex items-center justify-between cursor-pointer ${
-                              selectedStickerId === st.id ? 'text-[#2463EB]' : 'text-white'
+                            className={`py-2 flex items-center justify-between cursor-pointer transition-colors ${
+                              selectedStickerId === st.id ? 'text-[#2463EB]' : 'text-white/90 hover:text-white'
                             }`}
                           >
-                            <span className="text-xs font-semibold">{st.label}</span>
+                            <span className="text-xs font-medium">{st.label}</span>
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleRemoveSticker(st.id);
                               }}
-                              className="p-1 text-[#A0A2AA] hover:text-[#E32636] cursor-pointer"
+                              className="p-1 text-white/45 hover:text-[#E32636] cursor-pointer transition-colors"
                               aria-label="Remove stamp"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1885,7 +1896,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             {activeTool === 'crop' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">Aspect Ratio & Framing</span>
+                  <span className="text-xs font-medium text-white/85">Aspect Ratio &amp; Framing</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -1897,14 +1908,14 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                         panY: 0
                       }))
                     }
-                    className="text-[11px] font-semibold text-[#2463EB] hover:underline flex items-center gap-1 cursor-pointer"
+                    className="text-[11px] font-medium text-white/55 hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>Reset Crop</span>
+                    <span>Reset</span>
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-white/[0.04] border border-white/[0.07]">
                   {(
                     [
                       { id: '9:16', label: '9:16 Vertical' },
@@ -1921,10 +1932,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                           aspectRatio: ratio.id as StudioAspectRatio
                         }))
                       }
-                      className={`py-2 px-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                      className={`py-1.5 px-2 rounded-md text-[11px] transition-colors cursor-pointer ${
                         editState.aspectRatio === ratio.id
-                          ? 'bg-[#2463EB] text-white'
-                          : 'bg-white/8 text-white hover:bg-white/15'
+                          ? 'bg-white text-[#090A0D] font-semibold'
+                          : 'text-white/65 hover:text-white font-medium'
                       }`}
                     >
                       {ratio.label}
@@ -1932,11 +1943,11 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                   ))}
                 </div>
 
-                <div className="space-y-3">
-                  <div className="space-y-1">
+                <div className="space-y-2.5">
+                  <div className="space-y-0.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-[#A0A2AA]">Zoom</span>
-                      <span className="font-semibold tabular-nums text-white">{editState.zoom.toFixed(2)}x</span>
+                      <span className="text-white/60">Zoom</span>
+                      <span className="font-medium tabular-nums text-white">{editState.zoom.toFixed(2)}x</span>
                     </div>
                     <input
                       type="range"
@@ -1950,14 +1961,14 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       onChange={(e) =>
                         onChangeEditState((p) => ({ ...p, zoom: Number(e.target.value) }))
                       }
-                      className="w-full accent-[#2463EB] cursor-pointer"
+                      className="studio-range"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-[#A0A2AA]">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-0.5">
+                      <div className="flex justify-between text-[11px] text-white/60">
                         <span>Pan X</span>
-                        <span className="font-semibold tabular-nums text-white">{Math.round(editState.panX * 100)}%</span>
+                        <span className="font-medium tabular-nums text-white">{Math.round(editState.panX * 100)}%</span>
                       </div>
                       <input
                         type="range"
@@ -1971,13 +1982,13 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                         onChange={(e) =>
                           onChangeEditState((p) => ({ ...p, panX: Number(e.target.value) }))
                         }
-                        className="w-full accent-[#2463EB] cursor-pointer"
+                        className="studio-range"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-[#A0A2AA]">
+                    <div className="space-y-0.5">
+                      <div className="flex justify-between text-[11px] text-white/60">
                         <span>Pan Y</span>
-                        <span className="font-semibold tabular-nums text-white">{Math.round(editState.panY * 100)}%</span>
+                        <span className="font-medium tabular-nums text-white">{Math.round(editState.panY * 100)}%</span>
                       </div>
                       <input
                         type="range"
@@ -1991,7 +2002,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                         onChange={(e) =>
                           onChangeEditState((p) => ({ ...p, panY: Number(e.target.value) }))
                         }
-                        className="w-full accent-[#2463EB] cursor-pointer"
+                        className="studio-range"
                       />
                     </div>
                   </div>
@@ -2003,8 +2014,8 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             {(activeTool === 'rotate' || (activeTool === 'studio' && activeStudioSection === 'rotate')) && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">
-                    Orientation ({editState.rotation}°)
+                  <span className="text-xs font-medium text-white/85 tabular-nums">
+                    Orientation · {editState.rotation}°
                   </span>
                   <button
                     type="button"
@@ -2016,10 +2027,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                         flipV: false
                       }))
                     }
-                    className="text-[11px] font-semibold text-[#2463EB] hover:underline flex items-center gap-1 cursor-pointer"
+                    className="text-[11px] font-medium text-white/55 hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>Reset Orientation</span>
+                    <span>Reset</span>
                   </button>
                 </div>
 
@@ -2032,39 +2043,43 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                         rotation: (((p.rotation + 90) % 360) as 0 | 90 | 180 | 270)
                       }))
                     }
-                    className="py-3 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-xs font-semibold tabular-nums text-white flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="py-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-xs font-medium tabular-nums text-white flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    <RotateCw className="w-4 h-4" />
+                    <RotateCw className="w-3.5 h-3.5" />
                     <span>Rotate 90°</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => commitEditChange((p) => ({ ...p, flipH: !p.flipH }))}
-                    className={`py-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
-                      editState.flipH ? 'bg-[#2463EB] text-white' : 'bg-white/8 hover:bg-white/15 text-white'
+                    className={`py-2.5 rounded-md border text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      editState.flipH
+                        ? 'bg-white text-[#090A0D] border-white font-semibold'
+                        : 'bg-white/[0.04] hover:bg-white/[0.1] border-white/[0.08] text-white/85 font-medium'
                     }`}
                   >
-                    <FlipHorizontal2 className="w-4 h-4" />
+                    <FlipHorizontal2 className="w-3.5 h-3.5" />
                     <span>Flip H</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => commitEditChange((p) => ({ ...p, flipV: !p.flipV }))}
-                    className={`py-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
-                      editState.flipV ? 'bg-[#2463EB] text-white' : 'bg-white/8 hover:bg-white/15 text-white'
+                    className={`py-2.5 rounded-md border text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      editState.flipV
+                        ? 'bg-white text-[#090A0D] border-white font-semibold'
+                        : 'bg-white/[0.04] hover:bg-white/[0.1] border-white/[0.08] text-white/85 font-medium'
                     }`}
                   >
-                    <FlipVertical2 className="w-4 h-4" />
+                    <FlipVertical2 className="w-3.5 h-3.5" />
                     <span>Flip V</span>
                   </button>
                 </div>
               </div>
             )}
 
-            {/* 6. TEXT */}
+            {/* 6. TEXT (Understated typography studio controls) */}
             {activeTool === 'text' && (
-              <div className="space-y-4">
-                <div className="flex items-center gap-2 border-b border-white/15 focus-within:border-[#2463EB] pb-1.5">
+              <div className="space-y-3.5">
+                <div className="flex items-center gap-2 border-b border-white/12 focus-within:border-[#2463EB] pb-1.5 transition-colors">
                   <input
                     ref={textInputRef}
                     type="text"
@@ -2092,13 +2107,13 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     }}
                     placeholder={selectedOverlay ? 'Edit selected text...' : 'Type overlay text...'}
                     maxLength={60}
-                    className="flex-1 py-1.5 bg-transparent text-xs text-white placeholder-[#A0A2AA] outline-none"
+                    className="flex-1 py-1.5 bg-transparent text-[13px] text-white placeholder-white/40 outline-none"
                   />
                   {selectedOverlay ? (
                     <button
                       type="button"
                       onClick={() => setSelectedOverlayId(null)}
-                      className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-semibold cursor-pointer"
+                      className="px-2.5 py-1 rounded-md border border-white/15 hover:bg-white/[0.08] text-white/90 text-xs font-medium cursor-pointer transition-colors"
                     >
                       New
                     </button>
@@ -2107,7 +2122,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       type="button"
                       onClick={handleAddTextOverlay}
                       disabled={!newOverlayText.trim()}
-                      className="px-3.5 py-1.5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      className="px-3 py-1 rounded-md bg-[#2463EB] hover:bg-[#1d54d4] text-white text-xs font-medium flex items-center gap-1 cursor-pointer disabled:opacity-35 transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Add</span>
@@ -2115,7 +2130,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-white/[0.04] border border-white/[0.07]">
                   {FONT_OPTIONS.map((f) => {
                     const activeFont = (selectedOverlay?.fontFamily || newOverlayFont) === f.id;
                     return (
@@ -2135,8 +2150,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                           }
                         }}
                         style={{ fontFamily: OVERLAY_FONT_CSS[f.id] }}
-                        className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                          activeFont ? 'bg-[#2463EB] text-white' : 'bg-white/8 text-white hover:bg-white/15'
+                        className={`py-1.5 px-2 rounded-md text-[11px] transition-colors cursor-pointer ${
+                          activeFont
+                            ? 'bg-white text-[#090A0D] font-semibold'
+                            : 'text-white/65 hover:text-white font-medium'
                         }`}
                       >
                         {f.label}
@@ -2145,8 +2162,8 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                   })}
                 </div>
 
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-4 pt-0.5">
+                  <div className="flex items-center gap-2.5">
                     {TEXT_COLORS.map((c) => {
                       const activeColor = (selectedOverlay ? selectedOverlay.color : newOverlayColor) === c;
                       return (
@@ -2166,8 +2183,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                             }
                           }}
                           style={{ backgroundColor: c }}
-                          className={`w-6 h-6 rounded-full border cursor-pointer ${
-                            activeColor ? 'ring-2 ring-[#2463EB] ring-offset-2 ring-offset-[#17181D] border-white' : 'border-white/30'
+                          className={`w-[18px] h-[18px] rounded-full border cursor-pointer transition-transform ${
+                            activeColor
+                              ? 'ring-1 ring-white ring-offset-2 ring-offset-[#111216] border-white scale-105'
+                              : 'border-white/25 hover:scale-105'
                           }`}
                           aria-label={`Color ${c}`}
                         />
@@ -2175,8 +2194,8 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     })}
                   </div>
 
-                  <div className="flex items-center gap-2 flex-1 max-w-[160px]">
-                    <span className="text-[11px] text-[#A0A2AA]">Size</span>
+                  <div className="flex items-center gap-2.5 flex-1 max-w-[180px]">
+                    <span className="text-[11px] text-white/55 shrink-0">Size</span>
                     <input
                       type="range"
                       min={18}
@@ -2198,17 +2217,20 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                           setNewOverlaySize(sz);
                         }
                       }}
-                      className="w-full accent-[#2463EB] cursor-pointer"
+                      className="studio-range"
                     />
+                    <span className="text-[11px] tabular-nums text-white/75 w-6 text-right shrink-0">
+                      {selectedOverlay ? selectedOverlay.size : newOverlaySize}
+                    </span>
                   </div>
                 </div>
 
                 {selectedOverlay && isTimedMedia && (
-                  <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
+                  <div className="pt-2.5 border-t border-white/[0.07] grid grid-cols-2 gap-4">
+                    <div className="space-y-0.5">
                       <div className="flex justify-between text-[11px]">
-                        <span className="text-[#A0A2AA]">Appear From</span>
-                        <span className="font-semibold tabular-nums text-white">
+                        <span className="text-white/60">Appear From</span>
+                        <span className="font-medium tabular-nums text-white">
                           {(selectedOverlay.startTime ?? 0).toFixed(1)}s
                         </span>
                       </div>
@@ -2230,13 +2252,13 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                             )
                           }));
                         }}
-                        className="w-full accent-[#2463EB] cursor-pointer"
+                        className="studio-range"
                       />
                     </div>
-                    <div className="space-y-1">
+                    <div className="space-y-0.5">
                       <div className="flex justify-between text-[11px]">
-                        <span className="text-[#A0A2AA]">Hide At</span>
-                        <span className="font-semibold tabular-nums text-white">
+                        <span className="text-white/60">Hide At</span>
+                        <span className="font-medium tabular-nums text-white">
                           {(selectedOverlay.endTime || mediaDuration).toFixed(1)}s
                         </span>
                       </div>
@@ -2258,32 +2280,32 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                             )
                           }));
                         }}
-                        className="w-full accent-[#E32636] cursor-pointer"
+                        className="studio-range"
                       />
                     </div>
                   </div>
                 )}
 
                 {editState.textOverlays.length === 0 ? (
-                  <p className="text-xs text-[#A0A2AA]">
+                  <p className="text-[11px] text-white/50">
                     Add text and drag it anywhere on the preview above.
                   </p>
                 ) : (
-                  <div className="divide-y divide-white/10 border-t border-white/10">
+                  <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
                     {editState.textOverlays.map((ov) => (
                       <div
                         key={ov.id}
                         onClick={() => setSelectedOverlayId(ov.id)}
-                        className={`py-2 flex items-center justify-between cursor-pointer ${
-                          selectedOverlayId === ov.id ? 'text-[#2463EB]' : 'text-white'
+                        className={`py-2 flex items-center justify-between cursor-pointer transition-colors ${
+                          selectedOverlayId === ov.id ? 'text-[#2463EB]' : 'text-white/90 hover:text-white'
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className="w-3 h-3 rounded-full border border-white/30 shrink-0"
+                            className="w-2.5 h-2.5 rounded-full border border-white/25 shrink-0"
                             style={{ backgroundColor: ov.color }}
                           />
-                          <span className="text-xs font-semibold truncate">{ov.text}</span>
+                          <span className="text-xs font-medium truncate">{ov.text}</span>
                         </div>
                         <button
                           type="button"
@@ -2291,7 +2313,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                             e.stopPropagation();
                             handleRemoveOverlay(ov.id);
                           }}
-                          className="p-1 text-[#A0A2AA] hover:text-[#E32636] cursor-pointer"
+                          className="p-1 text-white/45 hover:text-[#E32636] cursor-pointer transition-colors"
                           aria-label="Delete text overlay"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -2306,10 +2328,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             {/* 7. TRIM */}
             {(activeTool === 'trim' || (activeTool === 'studio' && activeStudioSection === 'trim')) && (
               mediaType === 'video' && !isMultiSlideshow ? (
-                <div className="space-y-4">
+                <div className="space-y-3.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold tabular-nums text-white">
-                      Clip Duration: {formatTime(effectiveTrimEnd - effectiveTrimStart)}
+                    <span className="text-xs font-medium tabular-nums text-white/85">
+                      Clip Duration · {formatTime(effectiveTrimEnd - effectiveTrimStart)}
                     </span>
                     <button
                       type="button"
@@ -2320,17 +2342,17 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                           trimEnd: Number(mediaDuration.toFixed(1))
                         }))
                       }
-                      className="text-[11px] font-semibold text-[#2463EB] hover:underline cursor-pointer"
+                      className="text-[11px] font-medium text-white/55 hover:text-white cursor-pointer transition-colors"
                     >
-                      Reset Full Clip
+                      Reset
                     </button>
                   </div>
 
-                  <div className="space-y-3">
-                    <div className="space-y-1">
+                  <div className="space-y-2.5">
+                    <div className="space-y-0.5">
                       <div className="flex justify-between text-xs">
-                        <span className="text-[#A0A2AA]">Start Time</span>
-                        <span className="font-semibold tabular-nums text-white">{effectiveTrimStart.toFixed(1)}s</span>
+                        <span className="text-white/60">Start Time</span>
+                        <span className="font-medium tabular-nums text-white">{effectiveTrimStart.toFixed(1)}s</span>
                       </div>
                       <input
                         type="range"
@@ -2346,14 +2368,14 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                           onChangeEditState((p) => ({ ...p, trimStart: val }));
                           if (videoRef.current) videoRef.current.currentTime = val;
                         }}
-                        className="w-full accent-[#2463EB] cursor-pointer"
+                        className="studio-range"
                       />
                     </div>
 
-                    <div className="space-y-1">
+                    <div className="space-y-0.5">
                       <div className="flex justify-between text-xs">
-                        <span className="text-[#A0A2AA]">End Time</span>
-                        <span className="font-semibold tabular-nums text-white">{effectiveTrimEnd.toFixed(1)}s</span>
+                        <span className="text-white/60">End Time</span>
+                        <span className="font-medium tabular-nums text-white">{effectiveTrimEnd.toFixed(1)}s</span>
                       </div>
                       <input
                         type="range"
@@ -2368,7 +2390,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                           const val = Number(e.target.value);
                           onChangeEditState((p) => ({ ...p, trimEnd: val }));
                         }}
-                        className="w-full accent-[#E32636] cursor-pointer"
+                        className="studio-range"
                       />
                     </div>
 
@@ -2381,7 +2403,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                           setIsPlayingPreview(true);
                         }
                       }}
-                      className="w-full py-2.5 rounded-lg bg-[#2463EB] hover:bg-[#1d54d4] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full py-2.5 rounded-md bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.09] text-white text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>Preview Trimmed Clip</span>
@@ -2390,9 +2412,9 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                 </div>
               ) : (
                 <div className="py-4 text-center space-y-1.5">
-                  <Scissors className="w-5 h-5 text-[#A0A2AA] mx-auto" />
-                  <p className="text-xs font-semibold text-white">Trim unavailable for photos</p>
-                  <p className="text-[11px] text-[#A0A2AA]">
+                  <Scissors className="w-5 h-5 text-white/45 mx-auto" />
+                  <p className="text-xs font-medium text-white">Trim unavailable for photos</p>
+                  <p className="text-[11px] text-white/55">
                     Trimming applies when editing video clips.
                   </p>
                 </div>
@@ -2401,11 +2423,11 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
 
             {/* 8. VOLUME & VOICEOVER */}
             {(activeTool === 'volume' || (activeTool === 'studio' && activeStudioSection === 'volume')) && (
-              <div className="space-y-4">
-                <div className="space-y-1">
+              <div className="space-y-3.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#A0A2AA]">Original Audio</span>
-                    <span className="font-semibold tabular-nums text-white">
+                    <span className="text-white/60">Original Audio</span>
+                    <span className="font-medium tabular-nums text-white">
                       {mediaType === 'video' && !isMultiSlideshow ? `${editState.originalVolume}%` : 'N/A'}
                     </span>
                   </div>
@@ -2421,16 +2443,16 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     onChange={(e) =>
                       onChangeEditState((p) => ({ ...p, originalVolume: Number(e.target.value) }))
                     }
-                    className="w-full accent-[#2463EB] cursor-pointer disabled:opacity-40"
+                    className="studio-range"
                   />
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#A0A2AA]">
-                      Added Sound {selectedSound ? `(${selectedSound.title})` : ''}
+                    <span className="text-white/60 truncate pr-2">
+                      Added Sound{selectedSound ? ` · ${selectedSound.title}` : ''}
                     </span>
-                    <span className="font-semibold tabular-nums text-white">
+                    <span className="font-medium tabular-nums text-white shrink-0">
                       {selectedSound ? `${editState.musicVolume}%` : 'None'}
                     </span>
                   </div>
@@ -2446,14 +2468,14 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     onChange={(e) =>
                       onChangeEditState((p) => ({ ...p, musicVolume: Number(e.target.value) }))
                     }
-                    className="w-full accent-[#2463EB] cursor-pointer disabled:opacity-40"
+                    className="studio-range"
                   />
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#A0A2AA]">Voiceover Volume</span>
-                    <span className="font-semibold tabular-nums text-white">
+                    <span className="text-white/60">Voiceover Volume</span>
+                    <span className="font-medium tabular-nums text-white">
                       {editState.voiceoverUrl ? `${editState.voiceoverVolume ?? 100}%` : 'None'}
                     </span>
                   </div>
@@ -2469,14 +2491,14 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     onChange={(e) =>
                       onChangeEditState((p) => ({ ...p, voiceoverVolume: Number(e.target.value) }))
                     }
-                    className="w-full accent-[#E32636] cursor-pointer disabled:opacity-40"
+                    className="studio-range"
                   />
                 </div>
 
                 {/* Voiceover Mic Control */}
-                <div className="pt-2 border-t border-white/10 space-y-2.5">
+                <div className="pt-2.5 border-t border-white/[0.07] space-y-2.5">
                   {voiceoverError && (
-                    <div className="py-2 px-3 rounded-lg bg-[#E32636]/15 text-xs text-white flex items-center gap-2">
+                    <div className="py-2 px-3 rounded-md bg-[#E32636]/12 border border-[#E32636]/35 text-xs text-white flex items-center gap-2">
                       <AlertCircle className="w-4 h-4 text-[#E32636] shrink-0" />
                       <span>{voiceoverError}</span>
                     </div>
@@ -2486,10 +2508,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     <button
                       type="button"
                       onClick={isRecordingVoiceover ? handleStopVoiceover : handleStartVoiceover}
-                      className={`flex-1 min-h-[40px] py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      className={`flex-1 min-h-[40px] py-2 rounded-md border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                         isRecordingVoiceover
-                          ? 'bg-[#E32636] text-white'
-                          : 'bg-white/10 hover:bg-white/15 text-white'
+                          ? 'bg-[#E32636] border-[#E32636] text-white'
+                          : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-white'
                       }`}
                     >
                       {isRecordingVoiceover ? (
@@ -2511,7 +2533,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                         onClick={() =>
                           commitEditChange((p) => ({ ...p, voiceoverUrl: undefined }))
                         }
-                        className="min-h-[40px] px-3 rounded-lg bg-white/10 hover:bg-[#E32636]/20 text-[#E32636] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                        className="min-h-[40px] px-3 rounded-md border border-white/[0.09] bg-white/[0.04] hover:bg-[#E32636]/15 text-[#E32636] text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors"
                         aria-label="Remove voiceover"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -2526,30 +2548,30 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
         </div>
       )}
 
-      {/* BOTTOM AREA (Screenshot 2 Composition): Collapse Chevron + Collage/Clips/+ + Your Story & Next */}
+      {/* BOTTOM AREA: Minimal Clip Tray + Clean Your Story & Next CTAs */}
       <footer className="bg-[#000000] px-3.5 pt-1 pb-safe pb-3.5 shrink-0 z-30 space-y-2.5">
         {!activeTool && (
-          <div className="flex flex-col items-center gap-2">
+          <div className="flex flex-col items-center gap-1.5">
             <button
               type="button"
               onClick={() => setIsClipTrayCollapsed((c) => !c)}
-              className="w-8 h-5 flex items-center justify-center text-white/75 hover:text-[#FFFFFF] cursor-pointer"
+              className="w-8 h-5 flex items-center justify-center text-white/60 hover:text-white cursor-pointer transition-colors"
               aria-label={isClipTrayCollapsed ? 'Show clips strip' : 'Collapse clips strip'}
             >
               <ChevronDown
-                className={`w-4 h-4 transition-transform ${isClipTrayCollapsed ? 'rotate-180' : ''}`}
+                className={`w-4 h-4 transition-transform duration-200 ${isClipTrayCollapsed ? 'rotate-180' : ''}`}
               />
             </button>
 
             {!isClipTrayCollapsed && (
-              <div className="w-full flex items-center justify-center gap-2.5 overflow-x-auto no-scrollbar py-0.5">
+              <div className="w-full flex items-center justify-center gap-2 overflow-x-auto no-scrollbar py-0.5">
                 <button
                   type="button"
                   onClick={() => setActiveTool('crop')}
-                  className="h-11 px-3.5 rounded-xl bg-[#191A1F] hover:bg-[#232429] text-[#A0A2AA] hover:text-[#FFFFFF] text-xs font-medium flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                  className="h-10 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-white/75 hover:text-white text-xs font-medium flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
                   aria-label="Collage and framing"
                 >
-                  <LayoutGrid className="w-4 h-4" />
+                  <LayoutGrid className="w-3.5 h-3.5" />
                   <span>Collage</span>
                 </button>
 
@@ -2560,10 +2582,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                       <button
                         type="button"
                         onClick={() => onSelectClipItem?.(idx)}
-                        className={`w-11 h-11 rounded-xl overflow-hidden border-2 transition-all cursor-pointer block ${
+                        className={`w-10 h-10 rounded-lg overflow-hidden border transition-all cursor-pointer block ${
                           active
-                            ? 'border-[#FFFFFF]'
-                            : 'border-white/20 opacity-80 hover:opacity-100'
+                            ? 'border-white ring-1 ring-white/40'
+                            : 'border-white/15 opacity-75 hover:opacity-100'
                         }`}
                       >
                         {clip.type === 'video' && !clip.thumbnailUrl ? (
@@ -2589,7 +2611,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                             e.stopPropagation();
                             onRemoveClipItem(clip.id);
                           }}
-                          className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-black border border-white/30 text-white flex items-center justify-center cursor-pointer hover:bg-[#E32636]"
+                          className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-black border border-white/25 text-white flex items-center justify-center cursor-pointer hover:bg-[#E32636] transition-colors"
                           aria-label="Remove clip"
                         >
                           <X className="w-2.5 h-2.5" />
@@ -2603,10 +2625,10 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                   <button
                     type="button"
                     onClick={onAddMoreMedia}
-                    className="w-11 h-11 rounded-xl bg-[#232429] hover:bg-[#2E3038] text-[#FFFFFF] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    className="w-10 h-10 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-white/85 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                     aria-label="Add more media"
                   >
-                    <Plus className="w-5 h-5" />
+                    <Plus className="w-4 h-4" />
                   </button>
                 )}
               </div>
@@ -2614,17 +2636,17 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={handleYourStory}
             disabled={isExporting}
-            className="min-h-[48px] px-4 rounded-full bg-[#FFFFFF] hover:bg-neutral-100 text-[#090A0D] text-[15px] font-bold flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 transition-colors"
+            className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-neutral-100 text-[#090A0D] text-[13.5px] font-semibold tracking-[-0.01em] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
           >
             <img
               src={userAvatarUrl || '/avatar-default.svg'}
               alt=""
-              className="w-7 h-7 rounded-full object-cover ring-2 ring-[#2463EB] shrink-0"
+              className="w-6 h-6 rounded-full object-cover border border-black/10 shrink-0"
             />
             <span className="truncate">Your Story</span>
           </button>
@@ -2633,29 +2655,30 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             type="button"
             onClick={handleNext}
             disabled={isExporting}
-            className="min-h-[48px] px-4 rounded-full bg-[#2463EB] hover:bg-[#1d54d4] text-[#FFFFFF] text-[15px] font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 transition-colors"
+            className="min-h-[44px] px-4 rounded-xl bg-[#2463EB] hover:bg-[#1d54d4] text-[#FFFFFF] text-[13.5px] font-semibold tracking-[-0.01em] flex items-center justify-center cursor-pointer disabled:opacity-50 transition-colors"
           >
             Next
           </button>
         </div>
       </footer>
 
-      {/* EDITOR SETTINGS SHEET (Undo, Redo, Mute Preview, Save Draft, Replace, Reset) */}
+      {/* EDITOR SETTINGS SHEET (Minimal hairline rows) */}
       {showSettingsSheet && (
         <div
-          className="fixed inset-0 z-60 bg-black/65 flex items-end justify-center"
+          className="fixed inset-0 z-60 bg-black/65 backdrop-blur-[2px] flex items-end justify-center"
           onClick={() => setShowSettingsSheet(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[#17181D] border-t border-white/12 rounded-t-2xl p-4 pb-safe pb-5 space-y-3 text-white shadow-2xl"
+            className="w-full max-w-md bg-[#111216] border-t border-white/[0.08] rounded-t-2xl px-4 pt-2.5 pb-safe pb-5 space-y-3 text-white shadow-2xl animate-cx-sheet-up"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-white/10">
-              <span className="text-sm font-bold">Editor settings</span>
+            <div className="w-9 h-1 rounded-full bg-white/15 mx-auto" />
+            <div className="flex items-center justify-between pb-2 border-b border-white/[0.07]">
+              <span className="text-[13px] font-semibold tracking-[-0.01em]">Editor Settings</span>
               <button
                 type="button"
                 onClick={() => setShowSettingsSheet(false)}
-                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                 aria-label="Close settings"
               >
                 <X className="w-4 h-4" />
@@ -2667,33 +2690,33 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                 type="button"
                 onClick={handleUndo}
                 disabled={isExporting || pastHistory.length === 0}
-                className="min-h-[42px] px-3 rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-35 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                className="min-h-[40px] px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.07] disabled:opacity-30 text-xs font-medium flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
               >
-                <Undo2 className="w-4 h-4" />
+                <Undo2 className="w-3.5 h-3.5" />
                 <span>Undo</span>
               </button>
               <button
                 type="button"
                 onClick={handleRedo}
                 disabled={isExporting || futureHistory.length === 0}
-                className="min-h-[42px] px-3 rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-35 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                className="min-h-[40px] px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.07] disabled:opacity-30 text-xs font-medium flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
               >
-                <Redo2 className="w-4 h-4" />
+                <Redo2 className="w-3.5 h-3.5" />
                 <span>Redo</span>
               </button>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
               <button
                 type="button"
                 onClick={() => setIsPreviewMuted((m) => !m)}
-                className="w-full min-h-[42px] px-3.5 rounded-xl bg-white/8 hover:bg-white/14 text-xs font-semibold flex items-center justify-between cursor-pointer"
+                className="w-full min-h-[44px] px-1 hover:bg-white/[0.04] text-xs font-medium flex items-center justify-between cursor-pointer transition-colors"
               >
-                <span className="flex items-center gap-2">
-                  {isPreviewMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                <span className="flex items-center gap-2.5 text-white/90">
+                  {isPreviewMuted ? <VolumeX className="w-4 h-4 text-white/60" /> : <Volume2 className="w-4 h-4 text-white/60" />}
                   <span>{isPreviewMuted ? 'Unmute preview audio' : 'Mute preview audio'}</span>
                 </span>
-                <span className="text-[11px] text-[#A0A2AA]">{isPreviewMuted ? 'Muted' : 'On'}</span>
+                <span className="text-[11px] text-white/50">{isPreviewMuted ? 'Muted' : 'On'}</span>
               </button>
 
               {onSaveDraft && (
@@ -2703,7 +2726,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     setShowSettingsSheet(false);
                     onSaveDraft();
                   }}
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-white/8 hover:bg-white/14 text-xs font-semibold flex items-center gap-2 cursor-pointer"
+                  className="w-full min-h-[44px] px-1 hover:bg-white/[0.04] text-xs font-medium flex items-center gap-2.5 text-white/90 cursor-pointer transition-colors"
                 >
                   <BookmarkCheck className="w-4 h-4 text-[#2463EB]" />
                   <span>Save as draft</span>
@@ -2717,9 +2740,9 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                     setShowSettingsSheet(false);
                     onReplaceMedia();
                   }}
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-white/8 hover:bg-white/14 text-xs font-semibold flex items-center gap-2 cursor-pointer"
+                  className="w-full min-h-[44px] px-1 hover:bg-white/[0.04] text-xs font-medium flex items-center gap-2.5 text-white/90 cursor-pointer transition-colors"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className="w-4 h-4 text-white/60" />
                   <span>Replace media from gallery</span>
                 </button>
               )}
@@ -2727,7 +2750,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
               <button
                 type="button"
                 onClick={handleResetAllEdits}
-                className="w-full min-h-[42px] px-3.5 rounded-xl bg-white/8 hover:bg-[#E32636]/20 text-[#E32636] text-xs font-semibold flex items-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] px-1 hover:bg-white/[0.04] text-[#E32636] text-xs font-medium flex items-center gap-2.5 cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>Reset all edits</span>
@@ -2740,19 +2763,20 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
       {/* SHARE & EXPORT SHEET (Connected to Right Toolbar Share Icon) */}
       {showShareSheet && (
         <div
-          className="fixed inset-0 z-60 bg-black/65 flex items-end justify-center"
+          className="fixed inset-0 z-60 bg-black/65 backdrop-blur-[2px] flex items-end justify-center"
           onClick={() => setShowShareSheet(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[#17181D] border-t border-white/12 rounded-t-2xl p-4 pb-safe pb-5 space-y-2.5 text-white shadow-2xl"
+            className="w-full max-w-md bg-[#111216] border-t border-white/[0.08] rounded-t-2xl px-4 pt-2.5 pb-safe pb-5 space-y-3 text-white shadow-2xl animate-cx-sheet-up"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-white/10">
-              <span className="text-sm font-bold">Share &amp; export</span>
+            <div className="w-9 h-1 rounded-full bg-white/15 mx-auto" />
+            <div className="flex items-center justify-between pb-2 border-b border-white/[0.07]">
+              <span className="text-[13px] font-semibold tracking-[-0.01em]">Share &amp; Export</span>
               <button
                 type="button"
                 onClick={() => setShowShareSheet(false)}
-                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                 aria-label="Close share sheet"
               >
                 <X className="w-4 h-4" />
@@ -2762,46 +2786,48 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
             <button
               type="button"
               onClick={() => handleShareOrDownload('share')}
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#2463EB] hover:bg-[#1d54d4] text-xs font-bold flex items-center gap-2.5 cursor-pointer"
+              className="w-full min-h-[44px] px-4 rounded-xl bg-[#2463EB] hover:bg-[#1d54d4] text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <Send className="w-4 h-4" />
               <span>Share edited media</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => handleShareOrDownload('download')}
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/8 hover:bg-white/14 text-xs font-semibold flex items-center gap-2.5 cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Save edited copy to device</span>
-            </button>
+            <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => handleShareOrDownload('download')}
+                className="w-full min-h-[44px] px-1 hover:bg-white/[0.04] text-xs font-medium flex items-center gap-2.5 text-white/90 cursor-pointer transition-colors"
+              >
+                <Download className="w-4 h-4 text-white/60" />
+                <span>Save edited copy to device</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowShareSheet(false);
-                handleNext();
-              }}
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/8 hover:bg-white/14 text-xs font-semibold flex items-center gap-2.5 cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 text-[#2463EB]" />
-              <span>Continue to New post</span>
-            </button>
-
-            {onSaveDraft && (
               <button
                 type="button"
                 onClick={() => {
                   setShowShareSheet(false);
-                  onSaveDraft();
+                  handleNext();
                 }}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/8 hover:bg-white/14 text-xs font-semibold flex items-center gap-2.5 cursor-pointer"
+                className="w-full min-h-[44px] px-1 hover:bg-white/[0.04] text-xs font-medium flex items-center gap-2.5 text-white/90 cursor-pointer transition-colors"
               >
-                <BookmarkCheck className="w-4 h-4" />
-                <span>Save draft</span>
+                <Sparkles className="w-4 h-4 text-[#2463EB]" />
+                <span>Continue to New post</span>
               </button>
-            )}
+
+              {onSaveDraft && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowShareSheet(false);
+                    onSaveDraft();
+                  }}
+                  className="w-full min-h-[44px] px-1 hover:bg-white/[0.04] text-xs font-medium flex items-center gap-2.5 text-white/90 cursor-pointer transition-colors"
+                >
+                  <BookmarkCheck className="w-4 h-4 text-white/60" />
+                  <span>Save draft</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
