@@ -84,6 +84,21 @@ ALTER TABLE public.brand_campaign_applications
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW(),
     ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
+-- Ensure consistent column defaults on pre-existing partial tables (metadata-only, non-destructive)
+ALTER TABLE public.brand_campaign_applications
+    ALTER COLUMN id SET DEFAULT gen_random_uuid(),
+    ALTER COLUMN provider SET DEFAULT 'ugc_africa',
+    ALTER COLUMN status SET DEFAULT 'reserved',
+    ALTER COLUMN payout_currency SET DEFAULT 'USD',
+    ALTER COLUMN post_proof_urls SET DEFAULT '[]'::jsonb,
+    ALTER COLUMN ad_disclosure_included SET DEFAULT FALSE,
+    ALTER COLUMN earnings_pending SET DEFAULT 0,
+    ALTER COLUMN earnings_available SET DEFAULT 0,
+    ALTER COLUMN verified_views SET DEFAULT 0,
+    ALTER COLUMN campaign_snapshot SET DEFAULT '{}'::jsonb,
+    ALTER COLUMN created_at SET DEFAULT NOW(),
+    ALTER COLUMN updated_at SET DEFAULT NOW();
+
 -- Reconcile and strictly verify PK, NOT NULL columns, FK (ON DELETE CASCADE + validated),
 -- UNIQUE (user_id, campaign_id), and CHECK constraints (definition + validated).
 -- Aborts atomically with clear diagnostics rather than silently leaving requirements unenforced
@@ -111,12 +126,17 @@ BEGIN
             ('user_id', 'uuid'),
             ('campaign_id', 'text'),
             ('slot_id', 'text'),
+            ('provider', 'text'),
+            ('status', 'text'),
+            ('campaign_title', 'text'),
             ('earnings_pending', 'numeric'),
             ('earnings_available', 'numeric'),
             ('verified_views', 'integer'),
             ('payout_rate', 'numeric'),
             ('post_proof_urls', 'jsonb'),
-            ('campaign_snapshot', 'jsonb')
+            ('campaign_snapshot', 'jsonb'),
+            ('created_at', 'timestamp with time zone'),
+            ('updated_at', 'timestamp with time zone')
         ) AS exp(col_name, expected_type)
         JOIN pg_attribute a
           ON a.attrelid = 'public.brand_campaign_applications'::regclass
@@ -164,7 +184,7 @@ BEGIN
             ADD CONSTRAINT brand_campaign_applications_pkey PRIMARY KEY (id);
     END IF;
 
-    -- (b) Enforce NOT NULL on user_id
+    -- (b) Validate existing data & enforce NOT NULL on user_id (never delete existing rows)
     SELECT a.attnotnull INTO v_is_not_null
     FROM pg_attribute a
     WHERE a.attrelid = 'public.brand_campaign_applications'::regclass
@@ -176,14 +196,14 @@ BEGIN
         FROM public.brand_campaign_applications
         WHERE user_id IS NULL;
         IF v_bad_count > 0 THEN
-            RAISE EXCEPTION 'Cannot set brand_campaign_applications.user_id NOT NULL: % row(s) have NULL user_id. Inspect via SELECT id, campaign_id FROM public.brand_campaign_applications WHERE user_id IS NULL; backfill manually, then rerun.', v_bad_count;
+            RAISE EXCEPTION 'Cannot set brand_campaign_applications.user_id NOT NULL: % row(s) have NULL user_id. Inspect via SELECT id, campaign_id, created_at FROM public.brand_campaign_applications WHERE user_id IS NULL; backfill manually, then rerun.', v_bad_count;
         END IF;
 
         ALTER TABLE public.brand_campaign_applications
             ALTER COLUMN user_id SET NOT NULL;
     END IF;
 
-    -- (c) Enforce NOT NULL on campaign_id
+    -- (c) Validate existing data & enforce NOT NULL on campaign_id (never delete existing rows)
     SELECT a.attnotnull INTO v_is_not_null
     FROM pg_attribute a
     WHERE a.attrelid = 'public.brand_campaign_applications'::regclass
@@ -195,14 +215,69 @@ BEGIN
         FROM public.brand_campaign_applications
         WHERE campaign_id IS NULL;
         IF v_bad_count > 0 THEN
-            RAISE EXCEPTION 'Cannot set brand_campaign_applications.campaign_id NOT NULL: % row(s) have NULL campaign_id. Inspect via SELECT id, user_id FROM public.brand_campaign_applications WHERE campaign_id IS NULL; backfill manually, then rerun.', v_bad_count;
+            RAISE EXCEPTION 'Cannot set brand_campaign_applications.campaign_id NOT NULL: % row(s) have NULL campaign_id. Inspect via SELECT id, user_id, created_at FROM public.brand_campaign_applications WHERE campaign_id IS NULL; backfill manually, then rerun.', v_bad_count;
         END IF;
 
         ALTER TABLE public.brand_campaign_applications
             ALTER COLUMN campaign_id SET NOT NULL;
     END IF;
 
-    -- (d) Foreign key: single-column user_id -> auth.users(id) with ON DELETE CASCADE and validated
+    -- (d) Validate existing data & enforce NOT NULL on provider, status, and campaign_title
+    SELECT a.attnotnull INTO v_is_not_null
+    FROM pg_attribute a
+    WHERE a.attrelid = 'public.brand_campaign_applications'::regclass
+      AND a.attname = 'provider'
+      AND NOT a.attisdropped;
+
+    IF NOT COALESCE(v_is_not_null, FALSE) THEN
+        SELECT COUNT(*) INTO v_bad_count
+        FROM public.brand_campaign_applications
+        WHERE provider IS NULL;
+        IF v_bad_count > 0 THEN
+            RAISE EXCEPTION 'Cannot set brand_campaign_applications.provider NOT NULL: % row(s) have NULL provider. Inspect via SELECT id, user_id, campaign_id FROM public.brand_campaign_applications WHERE provider IS NULL; backfill manually, then rerun.', v_bad_count;
+        END IF;
+
+        ALTER TABLE public.brand_campaign_applications
+            ALTER COLUMN provider SET NOT NULL;
+    END IF;
+
+    SELECT a.attnotnull INTO v_is_not_null
+    FROM pg_attribute a
+    WHERE a.attrelid = 'public.brand_campaign_applications'::regclass
+      AND a.attname = 'status'
+      AND NOT a.attisdropped;
+
+    IF NOT COALESCE(v_is_not_null, FALSE) THEN
+        SELECT COUNT(*) INTO v_bad_count
+        FROM public.brand_campaign_applications
+        WHERE status IS NULL;
+        IF v_bad_count > 0 THEN
+            RAISE EXCEPTION 'Cannot set brand_campaign_applications.status NOT NULL: % row(s) have NULL status. Inspect via SELECT id, user_id, campaign_id FROM public.brand_campaign_applications WHERE status IS NULL; backfill manually, then rerun.', v_bad_count;
+        END IF;
+
+        ALTER TABLE public.brand_campaign_applications
+            ALTER COLUMN status SET NOT NULL;
+    END IF;
+
+    SELECT a.attnotnull INTO v_is_not_null
+    FROM pg_attribute a
+    WHERE a.attrelid = 'public.brand_campaign_applications'::regclass
+      AND a.attname = 'campaign_title'
+      AND NOT a.attisdropped;
+
+    IF NOT COALESCE(v_is_not_null, FALSE) THEN
+        SELECT COUNT(*) INTO v_bad_count
+        FROM public.brand_campaign_applications
+        WHERE campaign_title IS NULL;
+        IF v_bad_count > 0 THEN
+            RAISE EXCEPTION 'Cannot set brand_campaign_applications.campaign_title NOT NULL: % row(s) have NULL campaign_title. Inspect via SELECT id, user_id, campaign_id FROM public.brand_campaign_applications WHERE campaign_title IS NULL; backfill manually, then rerun.', v_bad_count;
+        END IF;
+
+        ALTER TABLE public.brand_campaign_applications
+            ALTER COLUMN campaign_title SET NOT NULL;
+    END IF;
+
+    -- (e) Foreign key: single-column user_id -> auth.users(id) with ON DELETE CASCADE and validated
     SELECT c.conname, c.confdeltype, c.convalidated
       INTO v_fk_name, v_fk_deltype, v_fk_validated
     FROM pg_constraint c
@@ -256,7 +331,7 @@ BEGIN
             FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
     END IF;
 
-    -- (e) Non-partial, plain-column, valid UNIQUE index/constraint on exact key columns (user_id, campaign_id)
+    -- (f) Non-partial, plain-column, valid UNIQUE index/constraint on exact key columns (user_id, campaign_id)
     SELECT EXISTS (
         SELECT 1
         FROM pg_index i
@@ -295,7 +370,7 @@ BEGIN
             UNIQUE (user_id, campaign_id);
     END IF;
 
-    -- (f) CHECK brand_campaign_applications_non_negative_amounts: verify definition & validation
+    -- (g) CHECK brand_campaign_applications_non_negative_amounts: verify definition & validation
     SELECT pg_get_constraintdef(c.oid), c.convalidated
       INTO v_chk_def, v_chk_validated
     FROM pg_constraint c
@@ -347,7 +422,7 @@ BEGIN
             );
     END IF;
 
-    -- (g) CHECK brand_campaign_applications_json_types: verify definition & validation
+    -- (h) CHECK brand_campaign_applications_json_types: verify definition & validation
     SELECT pg_get_constraintdef(c.oid), c.convalidated
       INTO v_chk_def, v_chk_validated
     FROM pg_constraint c
@@ -407,7 +482,8 @@ CREATE INDEX IF NOT EXISTS idx_brand_campaign_apps_campaign
 
 -- Defense-in-depth trigger (SECURITY INVOKER, fixed search_path):
 --   * PostgREST service_role requests require BOTH current_user = 'service_role'
---     AND verified JWT role = 'service_role'.
+--     AND verified JWT role = 'service_role' (compatible with both
+--     request.jwt.claims jsonb and legacy request.jwt.claim.role GUCs).
 --   * Direct SQL Editor / cron maintenance requires current_user AND session_user
 --     in ('postgres', 'supabase_admin', 'service_role') WITH NO JWT context
 --     (blocks bypass via any SECURITY DEFINER RPC called by a client).
@@ -420,25 +496,37 @@ SECURITY INVOKER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-    v_claims_raw    TEXT;
-    v_jwt_role      TEXT;
-    v_has_jwt_ctx   BOOLEAN := FALSE;
+    v_claims_raw         TEXT;
+    v_claim_role_setting TEXT;
+    v_claims_json_role   TEXT;
+    v_jwt_role           TEXT;
+    v_has_jwt_ctx        BOOLEAN := FALSE;
 BEGIN
-    v_jwt_role := NULLIF(current_setting('request.jwt.claim.role', true), '');
-    v_claims_raw := NULLIF(current_setting('request.jwt.claims', true), '');
+    v_claim_role_setting := NULLIF(current_setting('request.jwt.claim.role', true), '');
+    v_claims_raw         := NULLIF(current_setting('request.jwt.claims', true), '');
 
     IF v_claims_raw IS NOT NULL AND btrim(v_claims_raw) NOT IN ('', '{}') THEN
         v_has_jwt_ctx := TRUE;
-        IF v_jwt_role IS NULL THEN
-            BEGIN
-                v_jwt_role := NULLIF(v_claims_raw::jsonb ->> 'role', '');
-            EXCEPTION WHEN others THEN
-                -- Fail closed on malformed JWT claims context
-                v_jwt_role := '__invalid__';
-            END;
-        END IF;
-    ELSIF v_jwt_role IS NOT NULL THEN
+        BEGIN
+            v_claims_json_role := NULLIF(v_claims_raw::jsonb ->> 'role', '');
+        EXCEPTION WHEN others THEN
+            -- Fail closed on malformed JWT claims context
+            v_claims_json_role := '__invalid__';
+        END;
+    END IF;
+
+    IF v_claim_role_setting IS NOT NULL THEN
         v_has_jwt_ctx := TRUE;
+    END IF;
+
+    -- If both PostgREST JWT GUCs are populated, require them to agree.
+    IF v_claims_json_role IS NOT NULL
+       AND v_claim_role_setting IS NOT NULL
+       AND v_claims_json_role <> v_claim_role_setting
+    THEN
+        v_jwt_role := '__mismatch__';
+    ELSE
+        v_jwt_role := COALESCE(v_claims_json_role, v_claim_role_setting);
     END IF;
 
     IF (current_user = 'service_role' AND v_jwt_role = 'service_role')
@@ -462,6 +550,7 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.protect_brand_campaign_server_fields() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.protect_brand_campaign_server_fields() TO postgres, service_role;
 
 DROP TRIGGER IF EXISTS trg_protect_brand_campaign_server_fields ON public.brand_campaign_applications;
 CREATE TRIGGER trg_protect_brand_campaign_server_fields
@@ -539,6 +628,11 @@ ALTER TABLE public.ugc_webhook_events
     ADD COLUMN IF NOT EXISTS processed_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS processing_error TEXT;
 
+-- Ensure consistent defaults on pre-existing partial tables (metadata-only, non-destructive)
+ALTER TABLE public.ugc_webhook_events
+    ALTER COLUMN payload SET DEFAULT '{}'::jsonb,
+    ALTER COLUMN received_at SET DEFAULT NOW();
+
 DO $$
 DECLARE
     v_pk_name       TEXT;
@@ -550,13 +644,16 @@ DECLARE
     v_bad_count     BIGINT;
     v_col_type      TEXT;
 BEGIN
-    -- (0) Verify data types of critical columns on any pre-existing partial table
+    -- (0) Verify data types of columns on any pre-existing partial table
     FOR v_col_type IN
         SELECT format('%s is %s (expected %s)', a.attname, format_type(a.atttypid, a.atttypmod), exp.expected_type)
         FROM (VALUES
             ('event_id', 'text'),
             ('trigger', 'text'),
-            ('payload', 'jsonb')
+            ('payload', 'jsonb'),
+            ('received_at', 'timestamp with time zone'),
+            ('processed_at', 'timestamp with time zone'),
+            ('processing_error', 'text')
         ) AS exp(col_name, expected_type)
         JOIN pg_attribute a
           ON a.attrelid = 'public.ugc_webhook_events'::regclass
@@ -567,7 +664,7 @@ BEGIN
         RAISE EXCEPTION 'Incompatible column type on public.ugc_webhook_events: %. Reconcile manually before rerunning.', v_col_type;
     END LOOP;
 
-    -- (a) Enforce NOT NULL on event_id (never delete existing rows)
+    -- (a) Validate existing data & enforce NOT NULL on event_id (never delete existing rows)
     SELECT a.attnotnull INTO v_is_not_null
     FROM pg_attribute a
     WHERE a.attrelid = 'public.ugc_webhook_events'::regclass
@@ -586,7 +683,45 @@ BEGIN
             ALTER COLUMN event_id SET NOT NULL;
     END IF;
 
-    -- (b) PRIMARY KEY must exist AND be specifically on (event_id)
+    -- (b) Validate existing data & enforce NOT NULL on trigger (never delete existing rows)
+    SELECT a.attnotnull INTO v_is_not_null
+    FROM pg_attribute a
+    WHERE a.attrelid = 'public.ugc_webhook_events'::regclass
+      AND a.attname = 'trigger'
+      AND NOT a.attisdropped;
+
+    IF NOT COALESCE(v_is_not_null, FALSE) THEN
+        SELECT COUNT(*) INTO v_bad_count
+        FROM public.ugc_webhook_events
+        WHERE trigger IS NULL;
+        IF v_bad_count > 0 THEN
+            RAISE EXCEPTION 'Cannot set ugc_webhook_events.trigger NOT NULL: % row(s) have NULL trigger. Inspect via SELECT event_id, received_at FROM public.ugc_webhook_events WHERE trigger IS NULL; fix manually, then rerun.', v_bad_count;
+        END IF;
+
+        ALTER TABLE public.ugc_webhook_events
+            ALTER COLUMN trigger SET NOT NULL;
+    END IF;
+
+    -- (c) Validate existing data & enforce NOT NULL on payload (never delete existing rows)
+    SELECT a.attnotnull INTO v_is_not_null
+    FROM pg_attribute a
+    WHERE a.attrelid = 'public.ugc_webhook_events'::regclass
+      AND a.attname = 'payload'
+      AND NOT a.attisdropped;
+
+    IF NOT COALESCE(v_is_not_null, FALSE) THEN
+        SELECT COUNT(*) INTO v_bad_count
+        FROM public.ugc_webhook_events
+        WHERE payload IS NULL;
+        IF v_bad_count > 0 THEN
+            RAISE EXCEPTION 'Cannot set ugc_webhook_events.payload NOT NULL: % row(s) have NULL payload. Inspect via SELECT event_id, trigger, received_at FROM public.ugc_webhook_events WHERE payload IS NULL; fix manually, then rerun.', v_bad_count;
+        END IF;
+
+        ALTER TABLE public.ugc_webhook_events
+            ALTER COLUMN payload SET NOT NULL;
+    END IF;
+
+    -- (d) PRIMARY KEY must exist AND be specifically on (event_id) for duplicate detection (23505)
     SELECT c.conname,
            (
                SELECT array_agg(a.attname::text ORDER BY k.ord)
@@ -616,7 +751,7 @@ BEGIN
             ADD CONSTRAINT ugc_webhook_events_pkey PRIMARY KEY (event_id);
     END IF;
 
-    -- (c) CHECK ugc_webhook_events_valid_envelope: verify definition & validation
+    -- (e) CHECK ugc_webhook_events_valid_envelope: verify definition & validation
     SELECT pg_get_constraintdef(c.oid), c.convalidated
       INTO v_chk_def, v_chk_validated
     FROM pg_constraint c
@@ -626,7 +761,11 @@ BEGIN
 
     IF v_chk_def IS NOT NULL THEN
         v_chk_norm := lower(regexp_replace(regexp_replace(v_chk_def, '\s+NOT\s+VALID$', '', 'i'), '[\s()]|::text|::integer|::bigint', '', 'g'));
-        IF v_chk_norm <> 'checklengthbtrimevent_id>0andlengthbtrimtrigger>0andpayloadisnullorjsonb_typeofpayload=''object''' THEN
+        IF v_chk_norm NOT IN (
+            'checklengthbtrimevent_id>0andlengthbtrimtrigger>0andpayloadisnotnullandjsonb_typeofpayload=''object''',
+            'checklengthbtrimevent_id>0andlengthbtrimtrigger>0andjsonb_typeofpayload=''object''',
+            'checklengthbtrimevent_id>0andlengthbtrimtrigger>0andpayloadisnullorjsonb_typeofpayload=''object'''
+        ) THEN
             RAISE EXCEPTION 'Existing CHECK ugc_webhook_events_valid_envelope has unexpected definition: %. Review manually before rerunning.',
                 v_chk_def;
         END IF;
@@ -636,10 +775,11 @@ BEGIN
             FROM public.ugc_webhook_events
             WHERE length(btrim(event_id)) = 0
                OR length(btrim(trigger)) = 0
-               OR (payload IS NOT NULL AND jsonb_typeof(payload) <> 'object');
+               OR payload IS NULL
+               OR jsonb_typeof(payload) <> 'object';
 
             IF v_bad_count > 0 THEN
-                RAISE EXCEPTION 'CHECK ugc_webhook_events_valid_envelope is NOT VALID and % row(s) have invalid envelopes. Inspect via SELECT event_id, trigger, jsonb_typeof(payload) FROM public.ugc_webhook_events WHERE length(btrim(event_id)) = 0 OR length(btrim(trigger)) = 0 OR (payload IS NOT NULL AND jsonb_typeof(payload) <> ''object''); fix manually, then rerun.', v_bad_count;
+                RAISE EXCEPTION 'CHECK ugc_webhook_events_valid_envelope is NOT VALID and % row(s) have invalid envelopes. Inspect via SELECT event_id, trigger, jsonb_typeof(payload) FROM public.ugc_webhook_events WHERE length(btrim(event_id)) = 0 OR length(btrim(trigger)) = 0 OR payload IS NULL OR jsonb_typeof(payload) <> ''object''; fix manually, then rerun.', v_bad_count;
             END IF;
 
             ALTER TABLE public.ugc_webhook_events
@@ -650,10 +790,11 @@ BEGIN
         FROM public.ugc_webhook_events
         WHERE length(btrim(event_id)) = 0
            OR length(btrim(trigger)) = 0
-           OR (payload IS NOT NULL AND jsonb_typeof(payload) <> 'object');
+           OR payload IS NULL
+           OR jsonb_typeof(payload) <> 'object';
 
         IF v_bad_count > 0 THEN
-            RAISE EXCEPTION 'Cannot add validated CHECK ugc_webhook_events_valid_envelope: % row(s) have invalid envelopes. Fix manually, then rerun.', v_bad_count;
+            RAISE EXCEPTION 'Cannot add validated CHECK ugc_webhook_events_valid_envelope: % row(s) have invalid envelopes. Inspect via SELECT event_id, trigger, jsonb_typeof(payload) FROM public.ugc_webhook_events WHERE length(btrim(event_id)) = 0 OR length(btrim(trigger)) = 0 OR payload IS NULL OR jsonb_typeof(payload) <> ''object''; fix manually, then rerun.', v_bad_count;
         END IF;
 
         ALTER TABLE public.ugc_webhook_events
@@ -661,13 +802,18 @@ BEGIN
             CHECK (
                 length(btrim(event_id)) > 0
                 AND length(btrim(trigger)) > 0
-                AND (payload IS NULL OR jsonb_typeof(payload) = 'object')
+                AND payload IS NOT NULL
+                AND jsonb_typeof(payload) = 'object'
             );
     END IF;
 END $$;
 
 CREATE INDEX IF NOT EXISTS idx_ugc_webhook_events_received
     ON public.ugc_webhook_events (received_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ugc_webhook_events_unprocessed
+    ON public.ugc_webhook_events (received_at DESC)
+    WHERE processed_at IS NULL;
 
 ALTER TABLE public.ugc_webhook_events ENABLE ROW LEVEL SECURITY;
 
