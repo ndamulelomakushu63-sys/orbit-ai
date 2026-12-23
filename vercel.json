@@ -33,6 +33,8 @@
     }
   ],
   "rewrites": [
+    { "source": "/api/market/checkout-init", "destination": "/api/market/catalog?resource=checkout-init" },
+    { "source": "/api/market/checkout-init/(.*)", "destination": "/api/market/catalog?resource=checkout-init" },
     { "source": "/api/market/products", "destination": "/api/market/catalog?resource=products" },
     { "source": "/api/market/products/(.*)", "destination": "/api/market/catalog?resource=products" },
     { "source": "/api/market/brands", "destination": "/api/market/catalog?resource=brands" },
@@ -47,6 +49,8 @@
     { "source": "/api/campaigns", "destination": "/api/campaigns?route=discover" },
     { "source": "/api/auth/(.*)", "destination": "/api/creator?route=auth-$1" },
     { "source": "/api/admin/(.*)", "destination": "/api/creator?route=admin-$1" },
+    { "source": "/api/project-files", "destination": "/api/creator?route=admin-project-files" },
+    { "source": "/api/project-files/(.*)", "destination": "/api/creator?route=admin-project-files" },
     { "source": "/api/contact", "destination": "/api/creator?route=contact" },
     { "source": "/api/report", "destination": "/api/creator?route=report" },
     { "source": "/api/arena/votes", "destination": "/api/creator?route=arena-votes" },
@@ -56,6 +60,12 @@
     { "source": "/api/creator/monetization", "destination": "/api/creator?route=monetization" },
     { "source": "/api/creator/verification", "destination": "/api/creator?route=verification" },
     { "source": "/api/creator/content", "destination": "/api/creator?route=content" },
+    { "source": "/api/side-hustles", "destination": "/api/chat?action=side-hustles" },
+    { "source": "/api/side-hustles/(.*)", "destination": "/api/chat?action=side-hustles" },
+    { "source": "/api/task-generate", "destination": "/api/chat?action=task-generate" },
+    { "source": "/api/task-generate/(.*)", "destination": "/api/chat?action=task-generate" },
+    { "source": "/api/generate-image", "destination": "/api/chat?action=generate-image" },
+    { "source": "/api/generate-image/(.*)", "destination": "/api/chat?action=generate-image" },
     { "source": "/api/debug-openai", "destination": "/api/chat?action=debug" },
     { "source": "/api/debug-openai/(.*)", "destination": "/api/chat?action=debug" },
     {

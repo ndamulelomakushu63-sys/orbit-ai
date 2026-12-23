@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { AsyncLocalStorage } from 'async_hooks';
 import { createClient } from '@supabase/supabase-js';
 
@@ -1208,6 +1210,101 @@ async function handleAdminLogout(req: any, res: any) {
   return res.json({ success: true });
 }
 
+async function isAuthorizedProjectFilesAdmin(req: any): Promise<boolean> {
+  const cookies = parseCookies(req);
+  if (verifyAdminSessionToken(cookies['creatorx_admin_token'])) {
+    return true;
+  }
+
+  const configuredPasscode = process.env.ADMIN_PASSCODE?.trim();
+  const passcodeHeader = typeof req.headers?.['x-admin-passcode'] === 'string'
+    ? req.headers['x-admin-passcode'].trim()
+    : '';
+
+  if (configuredPasscode && passcodeHeader && timingSafeMatch(passcodeHeader, configuredPasscode)) {
+    return true;
+  }
+
+  const authHeader = typeof req.headers?.authorization === 'string' ? req.headers.authorization : '';
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.substring(7).trim();
+    if (configuredPasscode && timingSafeMatch(token, configuredPasscode)) {
+      return true;
+    }
+  }
+
+  const auth = await resolveAuthenticatedUser(req);
+  if (auth && isAuthorizedAdminEmail(auth.email)) {
+    return true;
+  }
+
+  return false;
+}
+
+async function handleAdminProjectFiles(req: any, res: any) {
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', ['GET']);
+    return res.status(405).json({ error: `Method ${req.method} not allowed` });
+  }
+
+  const authorized = await isAuthorizedProjectFilesAdmin(req);
+  if (!authorized) {
+    return res.status(403).json({
+      error: 'Access Denied. Administrator authorization required.',
+      code: 'FORBIDDEN_ADMIN_ONLY'
+    });
+  }
+
+  try {
+    const files: { path: string; content: string }[] = [];
+
+    async function walk(dir: string) {
+      const list = await fs.promises.readdir(dir);
+      for (const file of list) {
+        const fullPath = path.join(dir, file);
+        const stat = await fs.promises.stat(fullPath);
+
+        if (
+          file === 'node_modules' ||
+          file === 'dist' ||
+          file === '.git' ||
+          file === '.aistudio' ||
+          file === 'package-lock.json' ||
+          file.startsWith('.env')
+        ) {
+          continue;
+        }
+
+        if (stat.isDirectory()) {
+          await walk(fullPath);
+        } else {
+          try {
+            const ext = path.extname(file).toLowerCase();
+            const textExtensions = ['.ts', '.tsx', '.js', '.jsx', '.json', '.md', '.css', '.rules', '.html'];
+
+            if (textExtensions.includes(ext)) {
+              const content = await fs.promises.readFile(fullPath, 'utf-8');
+              const relativePath = path.relative(process.cwd(), fullPath);
+              files.push({
+                path: relativePath,
+                content
+              });
+            }
+          } catch {
+            // Skip unreadable files
+          }
+        }
+      }
+    }
+
+    await walk(process.cwd());
+    return res.status(200).json({ files });
+  } catch (err: any) {
+    console.error('Error collecting workspace files in Vercel API:', err);
+    return res.status(500).json({ error: 'Failed to collect files' });
+  }
+}
+
 async function handleContact(req: any, res: any) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
@@ -2058,6 +2155,9 @@ export default async function handler(req: any, res: any) {
     }
     if (route === 'admin-logout' || url.includes('/api/admin/logout')) {
       return await handleAdminLogout(req, res);
+    }
+    if (route === 'admin-project-files' || url.includes('/api/project-files')) {
+      return await handleAdminProjectFiles(req, res);
     }
     if (route === 'contact' || url.includes('/api/contact')) {
       return await handleContact(req, res);
