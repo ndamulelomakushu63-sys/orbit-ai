@@ -67,6 +67,7 @@ export type CreatorXTab =
   | 'inbox'
   | 'profile'
   | 'arena'
+  | 'campaigns'
   | 'discover'
   | 'about'
   | 'contact'
@@ -406,6 +407,9 @@ function resolveRouteFromPath(pathname: string): {
       return { ...baseResult, tab: 'arena', competitionId: 'arena-epic-fail-2026' };
     case '/arena/creator-x-star-search':
       return { ...baseResult, tab: 'arena', competitionId: 'arena-star-search-2026' };
+    case '/campaigns':
+    case '/brand-campaigns':
+      return { ...baseResult, tab: 'campaigns' };
     case '/create':
     case '/upload':
     case '/camera':
@@ -587,6 +591,8 @@ function getPathForState(
       }
       return '/arena';
     }
+    case 'campaigns':
+      return '/campaigns';
     case 'create':
       return '/create';
     case 'inbox':
@@ -636,6 +642,10 @@ const ROUTE_SEO_META: Record<string, { title: string; description: string }> = {
   arena: {
     title: 'Arena Competitions & Leaderboards | Creator X',
     description: 'Compete and cast your verified vote in live Creator X Arena competitions including Epic Fail Arena and Star Search.'
+  },
+  campaigns: {
+    title: 'Brand Campaigns | Creator X',
+    description: 'Discover brand campaigns, review requirements, apply for slots, and track verified earnings on Creator X.'
   },
   create: {
     title: 'Create Video | Creator X',

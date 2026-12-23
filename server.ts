@@ -20,6 +20,17 @@ import {
 import { fetchChatCompletion } from "./src/services/ai-helper";
 import { registerStudioServerRoutes } from "./src/services/studio-server";
 import { registerSocialAvatarOAuthRoutes } from "./src/services/social-avatar-oauth";
+import { resolveMusicAuth } from "./src/services/music-backend";
+import {
+  getBrandCampaignsStatus,
+  discoverBrandCampaigns,
+  listMyBrandCampaignSlots,
+  reserveCampaignSlot,
+  submitCampaignSlotPost,
+  getBrandCampaignSlotEarnings,
+  getCreatorUgcEarningsSummary,
+  processUgcWebhookEvent
+} from "./src/services/ugc-campaigns-backend";
 import AdmZip from "adm-zip";
 import { NATIVE_FILES } from "./src/nativeCodeData";
 import { CREATOR_GUIDES } from "./src/data/guidesData";
@@ -34,7 +45,16 @@ const app = express();
 app.set("trust proxy", 1);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-app.use(express.json({ limit: "50mb" }));
+app.use(
+  express.json({
+    limit: "50mb",
+    verify: (req: any, _res, buf) => {
+      if (req?.originalUrl && String(req.originalUrl).startsWith("/api/campaigns/webhook")) {
+        req.rawBody = Buffer.from(buf);
+      }
+    }
+  })
+);
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
 app.use((_req, res, next) => {
@@ -1257,6 +1277,83 @@ registerStudioServerRoutes(app, {
   verifyAdminSessionToken,
   isAuthorizedAdminEmail,
   parseCookies
+});
+
+// Brand Campaigns — official UGC Africa API proxy & webhook routes
+const campaignAuthDeps = {
+  verifyUserSessionToken,
+  verifyAdminSessionToken,
+  isAuthorizedAdminEmail,
+  parseCookies
+};
+
+app.get("/api/campaigns/status", async (_req, res) => {
+  res.json(await getBrandCampaignsStatus());
+});
+
+app.get("/api/campaigns/discover", async (req, res) => {
+  const result = await discoverBrandCampaigns({
+    search: typeof req.query.search === "string" ? req.query.search : undefined,
+    platform: typeof req.query.platform === "string" ? req.query.platform : undefined,
+    payoutType: typeof req.query.payoutType === "string" ? req.query.payoutType : undefined,
+    campaignType: typeof req.query.campaignType === "string" ? req.query.campaignType : undefined,
+    country: typeof req.query.country === "string" ? req.query.country : undefined,
+    sort: typeof req.query.sort === "string" ? req.query.sort : undefined,
+    page: typeof req.query.page === "string" ? Number(req.query.page) : 1,
+    limit: typeof req.query.limit === "string" ? Number(req.query.limit) : 20
+  });
+  res.status(result.status).json(result);
+});
+
+app.get("/api/campaigns/slots/mine", async (req, res) => {
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const statusFilter = typeof req.query.status === "string" ? req.query.status : undefined;
+  const result = await listMyBrandCampaignSlots(auth, statusFilter);
+  res.status(result.status).json(result);
+});
+
+app.post("/api/campaigns/:campaignId/reserve", async (req, res) => {
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const result = await reserveCampaignSlot(req.params.campaignId, req.body || {}, auth);
+  res.status(result.status).json(result);
+});
+
+app.post("/api/campaigns/slots/:slotId/submit", async (req, res) => {
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const result = await submitCampaignSlotPost(req.params.slotId, req.body || {}, auth);
+  res.status(result.status).json(result);
+});
+
+app.get("/api/campaigns/slots/:slotId/earnings", async (req, res) => {
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const result = await getBrandCampaignSlotEarnings(req.params.slotId, auth);
+  res.status(result.status).json(result);
+});
+
+app.get("/api/campaigns/earnings", async (req, res) => {
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const result = await getCreatorUgcEarningsSummary(auth);
+  res.status(result.status).json(result);
+});
+
+app.post("/api/campaigns/webhook", async (req: any, res) => {
+  const rawBody: Buffer = Buffer.isBuffer(req.rawBody)
+    ? req.rawBody
+    : Buffer.from(JSON.stringify(req.body || {}), "utf8");
+  const signatureHeader =
+    typeof req.headers["x-ugc-signature"] === "string"
+      ? req.headers["x-ugc-signature"]
+      : undefined;
+  const eventIdHeader =
+    typeof req.headers["x-ugc-event-id"] === "string"
+      ? req.headers["x-ugc-event-id"]
+      : undefined;
+  const result = await processUgcWebhookEvent({
+    rawBody,
+    signatureHeader,
+    eventIdHeader
+  });
+  res.status(result.status).json(result);
 });
 
 // Secure debugging endpoint
@@ -3975,6 +4072,14 @@ async function setupVite() {
       title: "Creator X Star Search | Talent Competition",
       description: "Discover vocalists, musicians, and performers competing in Creator X Star Search."
     },
+    "/campaigns": {
+      title: "Brand Campaigns | Creator X",
+      description: "Discover brand campaigns, review requirements, apply for slots, and track verified earnings on Creator X."
+    },
+    "/brand-campaigns": {
+      title: "Brand Campaigns | Creator X",
+      description: "Discover brand campaigns, review requirements, apply for slots, and track verified earnings on Creator X."
+    },
     "/create": {
       title: "Create Video | Creator X",
       description: "Record or upload short-form videos and submit entries to live Creator X Arena tournaments."
@@ -4055,6 +4160,8 @@ async function setupVite() {
     "/camera",
     "/competitions",
     "/tournaments",
+    "/campaigns",
+    "/brand-campaigns",
     "/messages",
     "/chats",
     "/direct",

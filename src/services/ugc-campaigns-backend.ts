@@ -1,0 +1,1371 @@
+import crypto from "crypto";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import type { MusicAuthIdentity } from "./music-backend";
+
+/**
+ * Official UGC Africa API integration (Server-Side Only).
+ *
+ * Verified against live official specs:
+ * - OpenAPI catalog: https://api.ugc.africa/actions-gateway/openapi.json
+ * - Developer docs:  https://developer.ugc.africa/en/docs/api/gateway
+ * - Webhook spec:    https://developer.ugc.africa/en/docs/api/schemas/webhook
+ *
+ * Environment variables (server-side only; never expose to browser):
+ * - UGC_AFRICA_API_KEY         (Bearer UGSK_live_... API key or OAuth token)
+ * - UGC_AFRICA_BASE_URL        (Optional, defaults to https://api.ugc.africa)
+ * - UGC_AFRICA_WEBHOOK_SECRET  (Optional, whsec_... from POST /automation/webhooks/subscribe)
+ *
+ * NOTE on authentication model from official docs:
+ * A self-serve UGSK_live_... key acts as the account that owns the key.
+ * For true per-creator UGC accounts, register an OAuth 2.1 PKCE app against
+ * https://api.ugc.africa/automation/oauth/authorize & /token.
+ *
+ * NOTE on commission:
+ * UGC Africa's documented Solution Partners program pays commission on UGC's earned
+ * platform margin from referred advertiser accounts — NOT by deducting from creator
+ * payouts. No deductions or payout alterations are performed here.
+ */
+
+export const SUPPORTED_UGC_PLATFORMS = [
+  "TIKTOK",
+  "INSTAGRAM_REELS",
+  "YOUTUBE_SHORTS",
+  "X_TWITTER",
+  "WHATSAPP_STATUS",
+  "FACEBOOK_REELS",
+  "LINKEDIN",
+  "PINTEREST",
+  "TELEGRAM_CHANNEL",
+  "SNAPCHAT_SPOTLIGHT"
+] as const;
+
+export type UgcPlatform = (typeof SUPPORTED_UGC_PLATFORMS)[number];
+
+export const SCREENSHOT_ONLY_PLATFORMS = new Set<string>([
+  "SNAPCHAT_SPOTLIGHT",
+  "WHATSAPP_STATUS"
+]);
+
+export interface NormalizedBrandCampaign {
+  id: string;
+  title: string;
+  brandName: string;
+  brandLogoUrl?: string;
+  description: string;
+  campaignType: string;
+  campaignMode?: string;
+  payoutType: string;
+  rateAmount: number | null;
+  currency: string;
+  flatPayoutTiers: Array<{ minViews: number; payoutPercent: number }>;
+  totalBudget: number | null;
+  remainingBudget: number | null;
+  maxSlots: number | null;
+  remainingSlots: number | null;
+  claimedSlots: number | null;
+  targetPlatforms: string[];
+  countryAllowlist: string[];
+  targetNiches: string[];
+  minKycTier: number | null;
+  minCreatorLevel: number | null;
+  requiredHashtags: string[];
+  captionTemplate?: string;
+  adDisclosureRequired: boolean;
+  assets: Array<{ url: string; label?: string; type?: string }>;
+  status: string;
+  expiresAt?: string;
+  createdAt?: string;
+  featured: boolean;
+}
+
+export interface NormalizedCreatorSlot {
+  id: string;
+  campaignId: string;
+  campaignTitle: string;
+  brandName: string;
+  campaignType?: string;
+  payoutType?: string;
+  rateAmount: number | null;
+  currency: string;
+  status: string;
+  rawStatus: string;
+  platform?: string;
+  postUrl?: string;
+  postProofUrls: string[];
+  originalAssetUrl?: string;
+  adDisclosureIncluded: boolean;
+  verifiedViews: number;
+  earningsPending: number;
+  earningsAvailable: number;
+  resolvedFlatPayoutPercent?: number | null;
+  instructions?: string;
+  requiredHashtags: string[];
+  targetPlatforms: string[];
+  captionTemplate?: string;
+  assets: Array<{ url: string; label?: string; type?: string }>;
+  failureReason?: string;
+  expiresAt?: string;
+  submittedAt?: string;
+  approvedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  source: "ugc_africa" | "synced";
+}
+
+export interface NormalizedEarningsSummary {
+  pendingBalance: number;
+  availableBalance: number;
+  lifetimeEarnings: number;
+  totalWithdrawn: number | null;
+  currency: string;
+  minimumTransfer: number | null;
+  kycTier: number | null;
+  preferredDestination?: string;
+  preferredCurrency?: string;
+  holdWindowNote?: string;
+}
+
+const DEFAULT_BASE_URL = "https://api.ugc.africa";
+
+function getUgcBaseUrl(): string {
+  const raw = String(process.env.UGC_AFRICA_BASE_URL || "").trim().replace(/\/+$/, "");
+  if (!raw) return DEFAULT_BASE_URL;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return DEFAULT_BASE_URL;
+    if (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "169.254.169.254"
+    ) {
+      return DEFAULT_BASE_URL;
+    }
+    return parsed.origin;
+  } catch {
+    return DEFAULT_BASE_URL;
+  }
+}
+
+function getUgcApiKey(): string {
+  return String(process.env.UGC_AFRICA_API_KEY || "").trim();
+}
+
+export function isUgcAfricaConfigured(): boolean {
+  return getUgcApiKey().length >= 8;
+}
+
+function getUgcWebhookSecret(): string {
+  return String(process.env.UGC_AFRICA_WEBHOOK_SECRET || "").trim();
+}
+
+function getServiceSupabaseClient(): SupabaseClient | null {
+  const url = String(
+    process.env.SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL ||
+      ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!url || !key || url.includes("your-project-") || key.includes("your_supabase_")) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") return null;
+    return createClient(parsed.origin, key, {
+      auth: { autoRefreshToken: false, persistSession: false }
+    });
+  } catch {
+    return null;
+  }
+}
+
+function getUserSupabaseClient(bearerToken?: string): SupabaseClient | null {
+  if (!bearerToken) return null;
+  const url = String(
+    process.env.SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL ||
+      ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const anon = String(
+    process.env.SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_PUBLISHABLE_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      ""
+  ).trim();
+  if (!url || !anon || url.includes("your-project-") || anon.includes("your_supabase_")) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") return null;
+    return createClient(parsed.origin, anon, {
+      auth: { autoRefreshToken: false, persistSession: false },
+      global: { headers: { Authorization: `Bearer ${bearerToken}` } }
+    });
+  } catch {
+    return null;
+  }
+}
+
+export function isSafeHttpUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "169.254.169.254" ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.endsWith(".local")
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function asNumber(val: unknown): number | null {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (typeof val === "string" && val.trim() !== "") {
+    const n = Number(val);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function asString(val: unknown, fallback = ""): string {
+  return typeof val === "string" ? val.trim() : fallback;
+}
+
+function asStringArray(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  return val
+    .map((item) => {
+      if (typeof item === "string") return item.trim();
+      if (item && typeof item === "object") {
+        const name = (item as any).slug || (item as any).name || (item as any).code || (item as any).tag;
+        if (typeof name === "string") return name.trim();
+      }
+      return "";
+    })
+    .filter(Boolean);
+}
+
+function normalizeAssets(val: unknown): Array<{ url: string; label?: string; type?: string }> {
+  if (!Array.isArray(val)) return [];
+  const out: Array<{ url: string; label?: string; type?: string }> = [];
+  for (const item of val) {
+    if (typeof item === "string" && isSafeHttpUrl(item)) {
+      out.push({ url: item });
+    } else if (item && typeof item === "object") {
+      const url = (item as any).url || (item as any).cdnUrl || (item as any).src || (item as any).href;
+      if (isSafeHttpUrl(url)) {
+        out.push({
+          url,
+          label: asString((item as any).title || (item as any).label || (item as any).name) || undefined,
+          type: asString((item as any).type || (item as any).mimeType) || undefined
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function extractListPayload(raw: any): any[] {
+  if (Array.isArray(raw)) return raw;
+  if (!raw || typeof raw !== "object") return [];
+  const candidates = [raw.data, raw.items, raw.campaigns, raw.slots, raw.results, raw.records];
+  for (const c of candidates) {
+    if (Array.isArray(c)) return c;
+    if (c && typeof c === "object") {
+      if (Array.isArray(c.items)) return c.items;
+      if (Array.isArray(c.campaigns)) return c.campaigns;
+      if (Array.isArray(c.slots)) return c.slots;
+      if (Array.isArray(c.results)) return c.results;
+      if (Array.isArray(c.data)) return c.data;
+    }
+  }
+  return [];
+}
+
+function extractObjectPayload(raw: any): any {
+  if (!raw || typeof raw !== "object") return {};
+  if (raw.data && typeof raw.data === "object" && !Array.isArray(raw.data)) return raw.data;
+  if (raw.campaign && typeof raw.campaign === "object") return raw.campaign;
+  if (raw.slot && typeof raw.slot === "object") return raw.slot;
+  return raw;
+}
+
+function normalizeCampaign(raw: any): NormalizedBrandCampaign | null {
+  if (!raw || typeof raw !== "object") return null;
+  const id = asString(raw.id || raw.campaignId || raw._id);
+  if (!id) return null;
+
+  const brandObj = raw.brand || raw.advertiser || raw.client || {};
+  const brandName =
+    asString(
+      raw.brandName ||
+        raw.advertiserName ||
+        raw.clientName ||
+        brandObj.name ||
+        brandObj.businessName ||
+        brandObj.username
+    ) || "Brand Advertiser";
+
+  const logoCandidate = asString(raw.brandLogoUrl || raw.logoUrl || brandObj.logoUrl || brandObj.avatarUrl);
+  const rawTiers = Array.isArray(raw.flatPayoutTiers) ? raw.flatPayoutTiers : [];
+  const flatPayoutTiers = rawTiers
+    .map((t: any) => ({
+      minViews: Number(t?.minViews ?? 0),
+      payoutPercent: Number(t?.payoutPercent ?? 0)
+    }))
+    .filter((t: any) => Number.isFinite(t.minViews) && Number.isFinite(t.payoutPercent));
+
+  const maxSlots = asNumber(raw.maxSlots ?? raw.totalSlots);
+  const claimedSlots = asNumber(raw.claimedSlots ?? raw.reservedSlots ?? raw.filledSlots ?? raw._count?.slots);
+  let remainingSlots = asNumber(raw.remainingSlots ?? raw.availableSlots ?? raw.slotsRemaining);
+  if (remainingSlots === null && maxSlots !== null && claimedSlots !== null) {
+    remainingSlots = Math.max(0, maxSlots - claimedSlots);
+  }
+
+  return {
+    id,
+    title: asString(raw.title || raw.name) || "Untitled Campaign",
+    brandName,
+    brandLogoUrl: isSafeHttpUrl(logoCandidate) ? logoCandidate : undefined,
+    description: asString(raw.description || raw.brief || raw.creatorBrief || raw.instructions),
+    campaignType: asString(raw.campaignType || raw.type, "STANDARD_VIDEO"),
+    campaignMode: asString(raw.campaignMode || raw.mode) || undefined,
+    payoutType: asString(raw.payoutType, "CPM_SOCIAL"),
+    rateAmount: asNumber(
+      raw.creatorCpmRate ?? raw.creatorRate ?? raw.payoutRate ?? raw.advertiserCpmRate ?? raw.rate
+    ),
+    currency: asString(raw.currency, "USD").toUpperCase(),
+    flatPayoutTiers,
+    totalBudget: asNumber(raw.totalBudget ?? raw.budget),
+    remainingBudget: asNumber(raw.remainingBudget ?? raw.budgetRemaining),
+    maxSlots,
+    remainingSlots,
+    claimedSlots,
+    targetPlatforms: asStringArray(raw.targetPlatforms || raw.platforms || raw.channels),
+    countryAllowlist: asStringArray(raw.countryAllowlist || raw.countries || raw.targetCountries),
+    targetNiches: asStringArray(raw.targetNiches || raw.niches || raw.categories),
+    minKycTier: asNumber(raw.minKycTier),
+    minCreatorLevel: asNumber(raw.minCreatorLevel),
+    requiredHashtags: asStringArray(raw.requiredHashtags || raw.hashtags),
+    captionTemplate: asString(raw.captionTemplate) || undefined,
+    adDisclosureRequired: Boolean(
+      raw.adDisclosureRequired ?? raw.requiresDisclosure ?? (Array.isArray(raw.requiredHashtags) && raw.requiredHashtags.some((h: string) => /#?ad\b/i.test(String(h))))
+    ),
+    assets: normalizeAssets(raw.assets || raw.mediaAssets || raw.creativeAssets),
+    status: asString(raw.status, "ACTIVE").toUpperCase(),
+    expiresAt: asString(raw.expiresAt || raw.endDate || raw.endsAt) || undefined,
+    createdAt: asString(raw.createdAt) || undefined,
+    featured: Boolean(raw.featured || raw.isFeatured || raw.sponsored)
+  };
+}
+
+function mapSlotStatus(rawStatus: string): string {
+  const s = (rawStatus || "").toUpperCase();
+  if (!s) return "pending";
+  if (["APPROVED", "VERIFIED", "COMPLETED", "PAID", "SETTLED"].includes(s)) return "approved";
+  if (["REJECTED", "DECLINED", "DENIED", "DISQUALIFIED"].includes(s)) return "rejected";
+  if (["EXPIRED", "CANCELLED", "CANCELED", "FORFEITED"].includes(s)) return "expired";
+  if (["SUBMITTED", "IN_REVIEW", "UNDER_REVIEW", "PENDING_REVIEW", "PENDING_VERIFICATION", "PENDING"].includes(s)) {
+    return "submitted";
+  }
+  if (["RESERVED", "ACTIVE", "CLAIMED", "OPEN"].includes(s)) return "reserved";
+  return s.toLowerCase();
+}
+
+function normalizeSlot(raw: any): NormalizedCreatorSlot | null {
+  if (!raw || typeof raw !== "object") return null;
+  const id = asString(raw.id || raw.slotId || raw._id);
+  const campaignObj = raw.campaign && typeof raw.campaign === "object" ? raw.campaign : {};
+  const campaignId = asString(raw.campaignId || campaignObj.id);
+  if (!id && !campaignId) return null;
+
+  const rawStatus = asString(raw.status || "RESERVED").toUpperCase();
+  const brandObj = campaignObj.brand || campaignObj.advertiser || raw.brand || {};
+
+  const proofUrls = Array.isArray(raw.postProofUrls)
+    ? raw.postProofUrls.filter((u: unknown) => isSafeHttpUrl(u))
+    : [];
+
+  return {
+    id: id || campaignId,
+    campaignId,
+    campaignTitle: asString(raw.campaignTitle || campaignObj.title) || "Brand Campaign",
+    brandName:
+      asString(raw.brandName || campaignObj.brandName || campaignObj.advertiserName || brandObj.name) ||
+      "Brand Advertiser",
+    campaignType: asString(raw.campaignType || campaignObj.campaignType) || undefined,
+    payoutType: asString(raw.payoutType || campaignObj.payoutType) || undefined,
+    rateAmount: asNumber(
+      raw.rateAmount ??
+        raw.payoutRate ??
+        campaignObj.creatorCpmRate ??
+        campaignObj.advertiserCpmRate
+    ),
+    currency: asString(raw.currency || campaignObj.currency, "USD").toUpperCase(),
+    status: mapSlotStatus(rawStatus),
+    rawStatus,
+    platform: asString(raw.platform) || undefined,
+    postUrl: isSafeHttpUrl(raw.postUrl) ? raw.postUrl : undefined,
+    postProofUrls: proofUrls,
+    originalAssetUrl: isSafeHttpUrl(raw.originalAssetUrl) ? raw.originalAssetUrl : undefined,
+    adDisclosureIncluded: Boolean(raw.adDisclosureIncluded),
+    verifiedViews: asNumber(raw.totalViews ?? raw.verifiedViews ?? raw.views) ?? 0,
+    earningsPending: asNumber(raw.pendingEarnings ?? raw.earningsPending ?? raw.accruedEarnings) ?? 0,
+    earningsAvailable: asNumber(raw.availableEarnings ?? raw.earningsAvailable ?? raw.earnedAmount ?? raw.totalEarned) ?? 0,
+    resolvedFlatPayoutPercent: asNumber(raw.resolvedFlatPayoutPercent),
+    instructions: asString(raw.instructions || campaignObj.description || campaignObj.brief) || undefined,
+    requiredHashtags: asStringArray(raw.requiredHashtags || campaignObj.requiredHashtags),
+    targetPlatforms: asStringArray(raw.targetPlatforms || campaignObj.targetPlatforms),
+    captionTemplate: asString(raw.captionTemplate || campaignObj.captionTemplate) || undefined,
+    assets: normalizeAssets(raw.assets || campaignObj.assets),
+    failureReason: asString(raw.rejectionReason || raw.failureReason || raw.reviewNote) || undefined,
+    expiresAt: asString(raw.expiresAt || raw.deadline || campaignObj.endsAt) || undefined,
+    submittedAt: asString(raw.submittedAt) || undefined,
+    approvedAt: asString(raw.approvedAt) || undefined,
+    createdAt: asString(raw.createdAt || raw.reservedAt) || undefined,
+    updatedAt: asString(raw.updatedAt) || undefined,
+    source: "ugc_africa"
+  };
+}
+
+function humanizeUgcError(status: number, body: any, fallback: string): { code: string; message: string } {
+  const errObj = body?.error && typeof body.error === "object" ? body.error : {};
+  const rawCode = String(errObj.code || body?.code || "").trim().toUpperCase();
+  const rawMsg = String(errObj.message || (typeof body?.error === "string" ? body.error : "") || body?.message || "").trim();
+
+  if (status === 401 || rawCode === "UNAUTHORIZED") {
+    return {
+      code: "UGC_UNAUTHORIZED",
+      message: "Authentication with UGC Africa failed. Please verify that your server API key is valid and active."
+    };
+  }
+  if (status === 403 || rawCode === "FORBIDDEN") {
+    if (rawCode === "FEATURE_NOT_AVAILABLE") {
+      return {
+        code: "FEATURE_NOT_AVAILABLE",
+        message: "This campaign feature is not currently enabled on the connected UGC Africa account."
+      };
+    }
+    if (Array.isArray(errObj.requiredScopes) || /scope/i.test(rawMsg)) {
+      const scopes = Array.isArray(errObj.requiredScopes) ? errObj.requiredScopes.join(", ") : "";
+      return {
+        code: "MISSING_SCOPE",
+        message: scopes
+          ? `The connected UGC Africa API key is missing required permissions: ${scopes}.`
+          : "The connected UGC Africa API key does not have permission for this action."
+      };
+    }
+    return {
+      code: "UGC_FORBIDDEN",
+      message: rawMsg || "This action is not permitted by UGC Africa for your current account tier or campaign rules."
+    };
+  }
+  if (status === 404) {
+    return {
+      code: "NOT_FOUND",
+      message: "This campaign or slot is no longer available on UGC Africa."
+    };
+  }
+  if (status === 409) {
+    if (/already|duplicate|reserved|exists/i.test(rawMsg)) {
+      return {
+        code: "DUPLICATE_APPLICATION",
+        message: "You have already applied or reserved a slot for this campaign."
+      };
+    }
+    return {
+      code: "CONFLICT",
+      message: rawMsg || "This action conflicted with an existing request. Please refresh and check your application status."
+    };
+  }
+  if (status === 429 || rawCode === "RATE_LIMIT_EXCEEDED") {
+    return {
+      code: "RATE_LIMITED",
+      message: "Too many requests were sent to UGC Africa. Please wait a moment and try again."
+    };
+  }
+  if (/expired|ended|closed/i.test(rawMsg)) {
+    return {
+      code: "CAMPAIGN_EXPIRED",
+      message: "This campaign has expired or is no longer accepting submissions."
+    };
+  }
+  if (/slot.*full|no.*slot|sold out/i.test(rawMsg)) {
+    return {
+      code: "NO_SLOTS_AVAILABLE",
+      message: "All available slots for this campaign have been claimed."
+    };
+  }
+  if (/kyc|verification|eligib|country/i.test(rawMsg)) {
+    return {
+      code: "NOT_ELIGIBLE",
+      message: rawMsg
+    };
+  }
+
+  return {
+    code: rawCode || `UGC_HTTP_${status}`,
+    message: rawMsg || fallback
+  };
+}
+
+type UgcGatewayResult = {
+  ok: boolean;
+  status: number;
+  data?: any;
+  code?: string;
+  message?: string;
+};
+
+async function callUgcGateway(
+  method: "GET" | "POST",
+  endpointPath: string,
+  options: {
+    query?: Record<string, string | number | undefined>;
+    body?: Record<string, unknown>;
+    idempotencyKey?: string;
+    timeoutMs?: number;
+  } = {}
+): Promise<UgcGatewayResult> {
+  const apiKey = getUgcApiKey();
+  if (!apiKey) {
+    return {
+      ok: false,
+      status: 503,
+      code: "UGC_NOT_CONFIGURED",
+      message:
+        "Brand Campaigns is not connected to UGC Africa yet. Configure UGC_AFRICA_API_KEY in your server environment variables to load live campaigns."
+    };
+  }
+
+  const base = getUgcBaseUrl();
+  const url = new URL(`${base}${endpointPath}`);
+  if (options.query) {
+    for (const [k, v] of Object.entries(options.query)) {
+      if (v !== undefined && String(v).trim() !== "") {
+        url.searchParams.set(k, String(v).trim());
+      }
+    }
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    Accept: "application/json"
+  };
+  if (method === "POST") {
+    headers["Content-Type"] = "application/json";
+    if (options.idempotencyKey) {
+      headers["Idempotency-Key"] = options.idempotencyKey;
+    }
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs || 15000);
+    const response = await fetch(url.toString(), {
+      method,
+      headers,
+      body: method === "POST" ? JSON.stringify(options.body || {}) : undefined,
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+
+    const text = await response.text();
+    let parsed: any = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { message: text.slice(0, 300) };
+      }
+    }
+
+    if (!response.ok) {
+      const mapped = humanizeUgcError(
+        response.status,
+        parsed,
+        "Unable to complete the request with UGC Africa right now."
+      );
+      return {
+        ok: false,
+        status: response.status >= 400 && response.status < 600 ? response.status : 502,
+        code: mapped.code,
+        message: mapped.message
+      };
+    }
+
+    return { ok: true, status: response.status, data: parsed };
+  } catch (err: any) {
+    const isAbort = err?.name === "AbortError";
+    console.error("[UGC Africa API Request Error]:", isAbort ? "timeout" : err?.message || err);
+    return {
+      ok: false,
+      status: 502,
+      code: isAbort ? "UGC_TIMEOUT" : "UGC_NETWORK_ERROR",
+      message: isAbort
+        ? "UGC Africa took too long to respond. Please try again."
+        : "Unable to reach UGC Africa right now. Please try again in a moment."
+    };
+  }
+}
+
+// =========================================================================
+// Public-facing Backend Service Methods
+// =========================================================================
+
+export async function getBrandCampaignsStatus() {
+  return {
+    success: true,
+    configured: isUgcAfricaConfigured(),
+    webhookConfigured: Boolean(getUgcWebhookSecret()),
+    baseUrl: getUgcBaseUrl(),
+    requiredEnvVars: [
+      "UGC_AFRICA_API_KEY",
+      "UGC_AFRICA_BASE_URL",
+      "UGC_AFRICA_WEBHOOK_SECRET"
+    ],
+    supportedPlatforms: [...SUPPORTED_UGC_PLATFORMS],
+    commissionNote:
+      "UGC Africa's documented Partner Program pays commission on UGC's earned platform margin from referred advertiser accounts rather than deducting from creator payouts. No deductions are applied."
+  };
+}
+
+export async function discoverBrandCampaigns(params: {
+  search?: string;
+  platform?: string;
+  payoutType?: string;
+  campaignType?: string;
+  country?: string;
+  sort?: string;
+  page?: number;
+  limit?: number;
+}) {
+  const safeLimit = Math.min(50, Math.max(1, Number(params.limit) || 20));
+  const safePage = Math.max(1, Number(params.page) || 1);
+
+  const result = await callUgcGateway("GET", "/actions-gateway/campaigns/discover", {
+    query: {
+      search: params.search?.slice(0, 120),
+      platform: params.platform?.slice(0, 40),
+      payoutType: params.payoutType?.slice(0, 40),
+      campaignType: params.campaignType?.slice(0, 40),
+      country: params.country?.slice(0, 8),
+      sort: params.sort?.slice(0, 32),
+      page: safePage,
+      limit: safeLimit
+    }
+  });
+
+  if (!result.ok) {
+    return {
+      status: result.status,
+      success: false,
+      configured: isUgcAfricaConfigured(),
+      code: result.code,
+      error: result.message,
+      campaigns: [] as NormalizedBrandCampaign[]
+    };
+  }
+
+  const rawItems = extractListPayload(result.data);
+  const campaigns = rawItems
+    .map(normalizeCampaign)
+    .filter((c): c is NormalizedBrandCampaign => c !== null);
+
+  const meta = result.data?.meta || result.data?.pagination || {};
+  return {
+    status: 200,
+    success: true,
+    configured: true,
+    campaigns,
+    page: asNumber(meta.page) ?? safePage,
+    limit: asNumber(meta.limit) ?? safeLimit,
+    total: asNumber(meta.total ?? meta.count) ?? campaigns.length
+  };
+}
+
+export async function listMyBrandCampaignSlots(
+  auth: MusicAuthIdentity & { bearerToken?: string },
+  statusFilter?: string
+) {
+  if (!auth.authenticated || !auth.uid) {
+    return {
+      status: 401,
+      success: false,
+      code: "AUTH_REQUIRED",
+      error: "Please sign in to view your brand campaign applications.",
+      slots: [] as NormalizedCreatorSlot[]
+    };
+  }
+
+  const sb = getServiceSupabaseClient() || getUserSupabaseClient(auth.bearerToken);
+  let dbRows: any[] = [];
+  if (sb) {
+    try {
+      const { data, error } = await sb
+        .from("brand_campaign_applications")
+        .select("*")
+        .eq("user_id", auth.uid)
+        .order("created_at", { ascending: false });
+      if (!error && Array.isArray(data)) {
+        dbRows = data;
+      }
+    } catch {
+      // Non-fatal if table has not yet been migrated in Supabase
+    }
+  }
+
+  const ugcRes = isUgcAfricaConfigured()
+    ? await callUgcGateway("GET", "/actions-gateway/slots/mine", {
+        query: { status: statusFilter?.slice(0, 40) }
+      })
+    : null;
+
+  const ugcSlots: NormalizedCreatorSlot[] = ugcRes?.ok
+    ? extractListPayload(ugcRes.data)
+        .map(normalizeSlot)
+        .filter((s): s is NormalizedCreatorSlot => s !== null)
+    : [];
+
+  // Reconcile DB rows (scoped strictly to the signed-in Creator X user) with live UGC Africa slots
+  const mergedMap = new Map<string, NormalizedCreatorSlot>();
+  const ugcBySlotId = new Map<string, NormalizedCreatorSlot>();
+  const ugcByCampaignId = new Map<string, NormalizedCreatorSlot>();
+
+  for (const s of ugcSlots) {
+    ugcBySlotId.set(s.id, s);
+    if (s.campaignId) ugcByCampaignId.set(s.campaignId, s);
+  }
+
+  for (const row of dbRows) {
+    const live = (row.slot_id && ugcBySlotId.get(row.slot_id)) || ugcByCampaignId.get(row.campaign_id);
+    const snap = row.campaign_snapshot && typeof row.campaign_snapshot === "object" ? row.campaign_snapshot : {};
+    if (live) {
+      mergedMap.set(live.id, live);
+      // Persist latest verified status back into Supabase when service role is available
+      if (sb) {
+        Promise.resolve(
+          sb
+            .from("brand_campaign_applications")
+            .update({
+              slot_id: live.id,
+              status: live.status,
+              raw_status: live.rawStatus,
+              verified_views: live.verifiedViews,
+              earnings_pending: live.earningsPending,
+              earnings_available: live.earningsAvailable,
+              last_synced_at: new Date().toISOString(),
+              updated_at: new Date().toISOString()
+            })
+            .eq("id", row.id)
+            .eq("user_id", auth.uid)
+        ).catch(() => {});
+      }
+    } else {
+      mergedMap.set(row.slot_id || row.campaign_id, {
+        id: row.slot_id || row.campaign_id,
+        campaignId: row.campaign_id,
+        campaignTitle: row.campaign_title || snap.title || "Brand Campaign",
+        brandName: row.brand_name || snap.brandName || "Brand Advertiser",
+        campaignType: row.campaign_type || snap.campaignType || undefined,
+        payoutType: row.payout_type || snap.payoutType || undefined,
+        rateAmount: asNumber(row.payout_rate ?? snap.rateAmount),
+        currency: asString(row.payout_currency || snap.currency, "USD").toUpperCase(),
+        status: mapSlotStatus(row.status || "reserved"),
+        rawStatus: String(row.raw_status || row.status || "RESERVED").toUpperCase(),
+        platform: row.platform || undefined,
+        postUrl: row.post_url || undefined,
+        postProofUrls: Array.isArray(row.post_proof_urls) ? row.post_proof_urls : [],
+        originalAssetUrl: row.original_asset_url || undefined,
+        adDisclosureIncluded: Boolean(row.ad_disclosure_included),
+        verifiedViews: asNumber(row.verified_views) ?? 0,
+        earningsPending: asNumber(row.earnings_pending) ?? 0,
+        earningsAvailable: asNumber(row.earnings_available) ?? 0,
+        instructions: asString(snap.description) || undefined,
+        requiredHashtags: asStringArray(snap.requiredHashtags),
+        targetPlatforms: asStringArray(snap.targetPlatforms),
+        captionTemplate: asString(snap.captionTemplate) || undefined,
+        assets: normalizeAssets(snap.assets),
+        failureReason: row.last_error || undefined,
+        expiresAt: asString(snap.expiresAt) || undefined,
+        submittedAt: row.submitted_at || undefined,
+        approvedAt: row.approved_at || undefined,
+        createdAt: row.created_at || undefined,
+        updatedAt: row.updated_at || undefined,
+        source: "synced"
+      });
+    }
+  }
+
+  // Also show any live slots returned by the connected UGC account not yet cached locally
+  // (ONLY when no conflicting user-owned record exists)
+  if (dbRows.length === 0 && ugcSlots.length > 0) {
+    for (const live of ugcSlots) {
+      if (!mergedMap.has(live.id)) {
+        mergedMap.set(live.id, live);
+      }
+    }
+  }
+
+  const allSlots = Array.from(mergedMap.values());
+  const filtered =
+    statusFilter && statusFilter !== "all"
+      ? allSlots.filter((s) => s.status.toLowerCase() === statusFilter.toLowerCase())
+      : allSlots;
+
+  return {
+    status: ugcRes && !ugcRes.ok && filtered.length === 0 ? ugcRes.status : 200,
+    success: true,
+    configured: isUgcAfricaConfigured(),
+    warning: ugcRes && !ugcRes.ok ? ugcRes.message : undefined,
+    slots: filtered
+  };
+}
+
+export async function reserveCampaignSlot(
+  campaignIdRaw: string,
+  body: {
+    deviceFingerprint?: string;
+    campaignSnapshot?: Partial<NormalizedBrandCampaign>;
+  },
+  auth: MusicAuthIdentity & { bearerToken?: string }
+) {
+  if (!auth.authenticated || !auth.uid) {
+    return {
+      status: 401,
+      success: false,
+      code: "AUTH_REQUIRED",
+      error: "Please sign in to your Creator X account before applying to a brand campaign."
+    };
+  }
+
+  const campaignId = String(campaignIdRaw || "").trim();
+  if (!campaignId || campaignId.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(campaignId)) {
+    return {
+      status: 400,
+      success: false,
+      code: "INVALID_CAMPAIGN_ID",
+      error: "Invalid campaign identifier."
+    };
+  }
+
+  const sb = getServiceSupabaseClient() || getUserSupabaseClient(auth.bearerToken);
+
+  // Prevent duplicate applications for the same user + campaign
+  if (sb) {
+    try {
+      const { data: existing } = await sb
+        .from("brand_campaign_applications")
+        .select("id, slot_id, status")
+        .eq("user_id", auth.uid)
+        .eq("campaign_id", campaignId)
+        .maybeSingle();
+      if (existing && !["expired", "rejected"].includes(String(existing.status || "").toLowerCase())) {
+        return {
+          status: 409,
+          success: false,
+          code: "DUPLICATE_APPLICATION",
+          error: "You have already applied or reserved a slot for this campaign."
+        };
+      }
+    } catch {
+      // continue if table doesn't exist yet
+    }
+  }
+
+  const idempotencyKey = `cx_${auth.uid.slice(0, 12)}_${campaignId.slice(0, 24)}_${crypto
+    .createHash("sha256")
+    .update(`${auth.uid}:${campaignId}:reserve`)
+    .digest("hex")
+    .slice(0, 16)}`;
+
+  const payload: Record<string, unknown> = { idempotencyKey };
+  if (typeof body?.deviceFingerprint === "string" && body.deviceFingerprint.trim()) {
+    payload.deviceFingerprint = body.deviceFingerprint.trim().slice(0, 256);
+  }
+
+  const result = await callUgcGateway(
+    "POST",
+    `/actions-gateway/campaigns/${encodeURIComponent(campaignId)}/slots/reserve`,
+    { body: payload, idempotencyKey }
+  );
+
+  if (!result.ok) {
+    return {
+      status: result.status,
+      success: false,
+      code: result.code,
+      error: result.message
+    };
+  }
+
+  const rawSlot = extractObjectPayload(result.data);
+  const slot = normalizeSlot({
+    ...rawSlot,
+    campaignId: rawSlot.campaignId || campaignId,
+    campaignTitle: rawSlot.campaignTitle || body?.campaignSnapshot?.title,
+    brandName: rawSlot.brandName || body?.campaignSnapshot?.brandName
+  });
+
+  const snap = body?.campaignSnapshot || {};
+  if (sb) {
+    try {
+      await sb.from("brand_campaign_applications").upsert(
+        {
+          user_id: auth.uid,
+          campaign_id: campaignId,
+          slot_id: slot?.id || rawSlot?.id || null,
+          provider: "ugc_africa",
+          status: slot?.status || "reserved",
+          raw_status: slot?.rawStatus || "RESERVED",
+          brand_name: asString(snap.brandName || slot?.brandName) || null,
+          campaign_title: asString(snap.title || slot?.campaignTitle) || "Brand Campaign",
+          campaign_type: asString(snap.campaignType || slot?.campaignType) || null,
+          payout_type: asString(snap.payoutType || slot?.payoutType) || null,
+          payout_rate: asNumber(snap.rateAmount ?? slot?.rateAmount),
+          payout_currency: asString(snap.currency || slot?.currency, "USD"),
+          campaign_snapshot: {
+            id: campaignId,
+            title: asString(snap.title || slot?.campaignTitle),
+            brandName: asString(snap.brandName || slot?.brandName),
+            description: asString(snap.description || slot?.instructions),
+            campaignType: asString(snap.campaignType || slot?.campaignType),
+            payoutType: asString(snap.payoutType || slot?.payoutType),
+            rateAmount: asNumber(snap.rateAmount ?? slot?.rateAmount),
+            currency: asString(snap.currency || slot?.currency, "USD"),
+            targetPlatforms: asStringArray(snap.targetPlatforms || slot?.targetPlatforms),
+            requiredHashtags: asStringArray(snap.requiredHashtags || slot?.requiredHashtags),
+            captionTemplate: asString(snap.captionTemplate || slot?.captionTemplate),
+            assets: normalizeAssets(snap.assets || slot?.assets),
+            expiresAt: asString(snap.expiresAt || slot?.expiresAt) || undefined
+          },
+          last_synced_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: "user_id,campaign_id" }
+      );
+    } catch {
+      // Non-fatal if DB table hasn't been created yet
+    }
+  }
+
+  return {
+    status: 200,
+    success: true,
+    slot,
+    message: "Slot reserved with UGC Africa. Follow the campaign requirements, publish on the supported external platform, and submit your published post link."
+  };
+}
+
+export async function submitCampaignSlotPost(
+  slotIdRaw: string,
+  body: {
+    platform?: string;
+    postUrl?: string;
+    postProofUrls?: string[];
+    originalAssetUrl?: string;
+    adDisclosureIncluded?: boolean;
+  },
+  auth: MusicAuthIdentity & { bearerToken?: string }
+) {
+  if (!auth.authenticated || !auth.uid) {
+    return {
+      status: 401,
+      success: false,
+      code: "AUTH_REQUIRED",
+      error: "Please sign in to submit your published content link."
+    };
+  }
+
+  const slotId = String(slotIdRaw || "").trim();
+  if (!slotId || slotId.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(slotId)) {
+    return {
+      status: 400,
+      success: false,
+      code: "INVALID_SLOT_ID",
+      error: "Invalid slot identifier."
+    };
+  }
+
+  const platform = String(body?.platform || "").trim().toUpperCase();
+  if (!(SUPPORTED_UGC_PLATFORMS as readonly string[]).includes(platform)) {
+    return {
+      status: 400,
+      success: false,
+      code: "INVALID_PLATFORM",
+      error: "Please select a supported external platform."
+    };
+  }
+
+  const postUrl = typeof body?.postUrl === "string" ? body.postUrl.trim() : "";
+  const rawProofUrls = Array.isArray(body?.postProofUrls) ? body.postProofUrls : [];
+  const proofUrls = rawProofUrls
+    .map((u) => (typeof u === "string" ? u.trim() : ""))
+    .filter(Boolean);
+
+  if (!postUrl && proofUrls.length === 0) {
+    return {
+      status: 400,
+      success: false,
+      code: "MISSING_POST_PROOF",
+      error: SCREENSHOT_ONLY_PLATFORMS.has(platform)
+        ? "Please provide at least one proof screenshot URL (https://...)."
+        : "Please enter the public link (https://...) to your published post."
+    };
+  }
+
+  if (postUrl && !isSafeHttpUrl(postUrl)) {
+    return {
+      status: 400,
+      success: false,
+      code: "INVALID_POST_URL",
+      error: "The published post link must be a valid public http:// or https:// URL."
+    };
+  }
+
+  for (const pUrl of proofUrls) {
+    if (!isSafeHttpUrl(pUrl)) {
+      return {
+        status: 400,
+        success: false,
+        code: "INVALID_PROOF_URL",
+        error: "All proof URLs must be valid public http:// or https:// links."
+      };
+    }
+  }
+
+  const originalAssetUrl = typeof body?.originalAssetUrl === "string" ? body.originalAssetUrl.trim() : "";
+  if (originalAssetUrl && !isSafeHttpUrl(originalAssetUrl)) {
+    return {
+      status: 400,
+      success: false,
+      code: "INVALID_ASSET_URL",
+      error: "The original asset URL must be a valid public http:// or https:// link."
+    };
+  }
+
+  // Enforce ownership if row is stored in Supabase
+  const sb = getServiceSupabaseClient() || getUserSupabaseClient(auth.bearerToken);
+  if (sb) {
+    try {
+      const { data: owned } = await sb
+        .from("brand_campaign_applications")
+        .select("id, user_id")
+        .eq("slot_id", slotId)
+        .maybeSingle();
+      if (owned && owned.user_id !== auth.uid) {
+        return {
+          status: 403,
+          success: false,
+          code: "FORBIDDEN",
+          error: "You do not have permission to submit content for this slot."
+        };
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  const idempotencyKey = `cxsub_${crypto
+    .createHash("sha256")
+    .update(`${auth.uid}:${slotId}:${platform}:${postUrl}:${proofUrls.join(",")}`)
+    .digest("hex")
+    .slice(0, 24)}`;
+
+  const payload: Record<string, unknown> = {
+    platform,
+    idempotencyKey,
+    adDisclosureIncluded: Boolean(body?.adDisclosureIncluded)
+  };
+  if (postUrl) payload.postUrl = postUrl;
+  if (proofUrls.length > 0) payload.postProofUrls = proofUrls;
+  if (originalAssetUrl) payload.originalAssetUrl = originalAssetUrl;
+
+  const result = await callUgcGateway(
+    "POST",
+    `/actions-gateway/slots/${encodeURIComponent(slotId)}/submit`,
+    { body: payload, idempotencyKey }
+  );
+
+  if (!result.ok) {
+    return {
+      status: result.status,
+      success: false,
+      code: result.code,
+      error: result.message
+    };
+  }
+
+  const rawSlot = extractObjectPayload(result.data);
+  const slot = normalizeSlot({ ...rawSlot, id: rawSlot.id || slotId, platform, postUrl, postProofUrls: proofUrls });
+
+  if (sb) {
+    try {
+      await sb
+        .from("brand_campaign_applications")
+        .update({
+          status: slot?.status || "submitted",
+          raw_status: slot?.rawStatus || "SUBMITTED",
+          platform,
+          post_url: postUrl || null,
+          post_proof_urls: proofUrls,
+          original_asset_url: originalAssetUrl || null,
+          ad_disclosure_included: Boolean(body?.adDisclosureIncluded),
+          submitted_at: new Date().toISOString(),
+          last_synced_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        })
+        .eq("slot_id", slotId)
+        .eq("user_id", auth.uid);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  return {
+    status: 200,
+    success: true,
+    slot,
+    message: "Your published post has been submitted to UGC Africa for verification."
+  };
+}
+
+export async function getBrandCampaignSlotEarnings(
+  slotIdRaw: string,
+  auth: MusicAuthIdentity & { bearerToken?: string }
+) {
+  if (!auth.authenticated || !auth.uid) {
+    return {
+      status: 401,
+      success: false,
+      code: "AUTH_REQUIRED",
+      error: "Please sign in to view slot earnings."
+    };
+  }
+
+  const slotId = String(slotIdRaw || "").trim();
+  if (!slotId || slotId.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(slotId)) {
+    return { status: 400, success: false, code: "INVALID_SLOT_ID", error: "Invalid slot identifier." };
+  }
+
+  const result = await callUgcGateway(
+    "GET",
+    `/actions-gateway/slots/${encodeURIComponent(slotId)}/earnings`
+  );
+  if (!result.ok) {
+    return { status: result.status, success: false, code: result.code, error: result.message };
+  }
+
+  return {
+    status: 200,
+    success: true,
+    earnings: extractObjectPayload(result.data)
+  };
+}
+
+export async function getCreatorUgcEarningsSummary(
+  auth: MusicAuthIdentity & { bearerToken?: string }
+) {
+  if (!auth.authenticated || !auth.uid) {
+    return {
+      status: 401,
+      success: false,
+      code: "AUTH_REQUIRED",
+      error: "Please sign in to view your campaign earnings."
+    };
+  }
+
+  const result = await callUgcGateway("GET", "/actions-gateway/payout/earnings");
+  if (!result.ok) {
+    return {
+      status: result.status,
+      success: false,
+      configured: isUgcAfricaConfigured(),
+      code: result.code,
+      error: result.message
+    };
+  }
+
+  const d = extractObjectPayload(result.data);
+  const summary: NormalizedEarningsSummary = {
+    pendingBalance: asNumber(d.pendingBalance ?? d.pending) ?? 0,
+    availableBalance: asNumber(d.availableBalance ?? d.available) ?? 0,
+    lifetimeEarnings: asNumber(d.lifetimeEarnings ?? d.totalEarned ?? d.totals?.lifetime) ?? 0,
+    totalWithdrawn: asNumber(d.totalWithdrawn ?? d.totals?.withdrawn),
+    currency: asString(d.currency, "USD").toUpperCase(),
+    minimumTransfer: asNumber(d.minimumTransfer ?? d.transferMinimum ?? d.minTransferAmount),
+    kycTier: asNumber(d.kycTier ?? d.kycLevel),
+    preferredDestination: asString(d.preferredDestination || d.destination) || undefined,
+    preferredCurrency: asString(d.preferredCurrency) || undefined,
+    holdWindowNote:
+      "Earnings accrue in your UGC Africa pending balance after slot approval and clear after UGC Africa's standard holding window. No unconfirmed commission deductions are applied by Creator X."
+  };
+
+  return {
+    status: 200,
+    success: true,
+    configured: true,
+    summary
+  };
+}
+
+// =========================================================================
+// Official Webhook Verification & Handler
+// Header: X-UGC-Signature = raw hex HMAC-SHA256 of raw JSON body
+// Header: X-UGC-Event-Id  = unique event ID for idempotency
+// =========================================================================
+
+export function verifyUgcWebhookSignature(
+  signatureHeader: string | undefined,
+  rawBody: Buffer | string,
+  secret: string
+): boolean {
+  if (!signatureHeader || !secret) return false;
+  const provided = String(signatureHeader).trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(provided)) return false;
+
+  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+  const bufA = Buffer.from(provided, "utf8");
+  const bufB = Buffer.from(expected, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const processedWebhookIds = new Set<string>();
+
+export async function processUgcWebhookEvent(options: {
+  rawBody: Buffer;
+  signatureHeader?: string;
+  eventIdHeader?: string;
+}) {
+  const secret = getUgcWebhookSecret();
+  if (!secret) {
+    return {
+      status: 503,
+      success: false,
+      code: "WEBHOOK_SECRET_MISSING",
+      error: "UGC_AFRICA_WEBHOOK_SECRET is not configured on the server."
+    };
+  }
+
+  if (!verifyUgcWebhookSignature(options.signatureHeader, options.rawBody, secret)) {
+    return {
+      status: 401,
+      success: false,
+      code: "INVALID_SIGNATURE",
+      error: "Invalid webhook signature."
+    };
+  }
+
+  let event: any;
+  try {
+    event = JSON.parse(options.rawBody.toString("utf8"));
+  } catch {
+    return { status: 400, success: false, code: "INVALID_JSON", error: "Malformed JSON body." };
+  }
+
+  const eventId = String(options.eventIdHeader || event?.id || "").trim();
+  const trigger = String(event?.trigger || "").trim();
+  const data = event?.data && typeof event.data === "object" ? event.data : {};
+
+  if (!eventId || !trigger) {
+    return { status: 400, success: false, code: "INVALID_ENVELOPE", error: "Missing event id or trigger." };
+  }
+
+  if (processedWebhookIds.has(eventId)) {
+    return { status: 200, success: true, duplicate: true };
+  }
+
+  const sb = getServiceSupabaseClient();
+  if (sb) {
+    try {
+      const { error: insertErr } = await sb.from("ugc_webhook_events").insert({
+        event_id: eventId,
+        trigger,
+        payload: event,
+        received_at: new Date().toISOString()
+      });
+      if (insertErr && insertErr.code === "23505") {
+        processedWebhookIds.add(eventId);
+        return { status: 200, success: true, duplicate: true };
+      }
+
+      const slotId = asString(data.slotId);
+      if (slotId) {
+        if (trigger === "slot_approved") {
+          await sb
+            .from("brand_campaign_applications")
+            .update({
+              status: "approved",
+              raw_status: "APPROVED",
+              approved_at: event?.timestamp || new Date().toISOString(),
+              last_synced_at: new Date().toISOString(),
+              updated_at: new Date().toISOString()
+            })
+            .eq("slot_id", slotId);
+        } else if (trigger === "slot_submitted") {
+          await sb
+            .from("brand_campaign_applications")
+            .update({
+              status: "submitted",
+              raw_status: "SUBMITTED",
+              last_synced_at: new Date().toISOString(),
+              updated_at: new Date().toISOString()
+            })
+            .eq("slot_id", slotId);
+        } else if (trigger === "earnings_credited" || trigger === "earnings_released") {
+          const amount = asNumber(data.amount ?? data.earnings);
+          const updateFields: Record<string, any> = {
+            last_synced_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+          };
+          if (amount !== null) {
+            if (trigger === "earnings_released") {
+              updateFields.earnings_available = amount;
+            } else {
+              updateFields.earnings_pending = amount;
+            }
+          }
+          await sb.from("brand_campaign_applications").update(updateFields).eq("slot_id", slotId);
+        }
+      }
+
+      await sb
+        .from("ugc_webhook_events")
+        .update({ processed_at: new Date().toISOString() })
+        .eq("event_id", eventId);
+    } catch (err: any) {
+      console.error("[UGC Webhook DB Error]:", err?.message || err);
+    }
+  }
+
+  processedWebhookIds.add(eventId);
+  if (processedWebhookIds.size > 5000) {
+    const first = processedWebhookIds.values().next().value;
+    if (first) processedWebhookIds.delete(first);
+  }
+
+  return { status: 200, success: true, received: true, trigger, eventId };
+}

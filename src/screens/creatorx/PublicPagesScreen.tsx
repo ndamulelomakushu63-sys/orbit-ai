@@ -107,6 +107,9 @@ export const CreatorXPublicFooter: React.FC<{ compact?: boolean }> = ({ compact 
             <a href="/arena" onClick={(e) => handleSpaNav(e, 'arena')} className="text-neutral-900 hover:text-blue-600 transition-colors">
               Arena
             </a>
+            <a href="/campaigns" onClick={(e) => handleSpaNav(e, 'campaigns')} className="text-neutral-900 hover:text-black transition-colors">
+              Brand Campaigns
+            </a>
             <a href="/search" onClick={(e) => handleSpaNav(e, 'search')} className="text-neutral-900 hover:text-blue-600 transition-colors">
               Search
             </a>

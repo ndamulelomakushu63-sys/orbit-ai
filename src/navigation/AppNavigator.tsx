@@ -6,6 +6,7 @@ import { CreateVideoScreen } from '../screens/creatorx/CreateVideoScreen';
 import { InboxScreen } from '../screens/creatorx/InboxScreen';
 import { ProfileScreen } from '../screens/creatorx/ProfileScreen';
 import { ArenaScreen } from '../screens/creatorx/ArenaScreen';
+import { BrandCampaignsScreen } from '../screens/creatorx/BrandCampaignsScreen';
 import { CreatorXBottomNav } from '../components/creatorx/BottomNav';
 import { SearchModal } from '../components/creatorx/SearchModal';
 import { CommentsDrawer } from '../components/creatorx/CommentsDrawer';
@@ -48,6 +49,8 @@ export const AppNavigator: React.FC = () => {
         return <ProfileScreen />;
       case 'arena':
         return <ArenaScreen />;
+      case 'campaigns':
+        return <BrandCampaignsScreen />;
       case 'about':
       case 'contact':
       case 'privacy':

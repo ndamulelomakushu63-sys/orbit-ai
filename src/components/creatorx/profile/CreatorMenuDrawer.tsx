@@ -23,7 +23,8 @@ import {
   Copyright,
   Flag,
   Cookie,
-  BookOpen
+  BookOpen,
+  Briefcase
 } from 'lucide-react';
 import { useCreatorX, CreatorXTab } from '../../../services/creatorxState';
 import { VerifiedBadge } from '../VerifiedBadge';
@@ -140,6 +141,24 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
                 {currentUser ? `@${currentUser.username || 'creator'}` : 'Sign up or log in to sync'}
               </p>
             </div>
+          </div>
+
+          {/* Brand Campaigns Destination (visible to all users) */}
+          <div className="border-b border-neutral-100">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                setCurrentTab('campaigns');
+              }}
+              className="w-full min-h-[52px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <Briefcase className="w-[19px] h-[19px] text-black shrink-0 stroke-[1.75]" />
+                <span className="text-[14px] font-medium text-black truncate">Brand Campaigns</span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-black shrink-0" />
+            </button>
           </div>
 
           {/* Primary Communication: Chats / Inbox */}
