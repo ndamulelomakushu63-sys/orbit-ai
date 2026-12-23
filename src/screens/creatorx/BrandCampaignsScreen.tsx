@@ -182,6 +182,16 @@ export const BrandCampaignsScreen: React.FC = () => {
   }, [loadCampaigns]);
 
   useEffect(() => {
+    if (isAuthenticated && activeTab === 'discover') {
+      fetchMyCampaignSlots(authSessionToken, 'all')
+        .then((res) => setSlots(res.slots))
+        .catch(() => {
+          // Non-blocking preload for Discover tab status badges
+        });
+    }
+  }, [isAuthenticated, authSessionToken, activeTab]);
+
+  useEffect(() => {
     if (activeTab === 'applications') {
       loadMySlots();
     } else if (activeTab === 'earnings') {
@@ -214,7 +224,10 @@ export const BrandCampaignsScreen: React.FC = () => {
     setApplyFeedback(null);
     try {
       const res = await reserveBrandCampaignSlot(campaign, authSessionToken);
-      setApplyFeedback({ kind: 'ok', message: res.message });
+      setApplyFeedback({
+        kind: res.warning ? 'error' : 'ok',
+        message: res.warning ? `${res.message} ${res.warning}` : res.message
+      });
       await loadMySlots();
       await loadCampaigns();
     } catch (err: any) {
@@ -1044,17 +1057,35 @@ export const BrandCampaignsScreen: React.FC = () => {
                             </p>
                           )}
 
-                          {slot.postUrl && isSafeExternalHref(slot.postUrl) && (
-                            <a
-                              href={slot.postUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 text-xs text-black underline underline-offset-4"
-                            >
-                              <span>View submitted post</span>
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                          )}
+                          {(slot.postUrl && isSafeExternalHref(slot.postUrl)) || slot.postProofUrls.some(isSafeExternalHref) ? (
+                            <div className="flex flex-wrap items-center gap-4">
+                              {slot.postUrl && isSafeExternalHref(slot.postUrl) && (
+                                <a
+                                  href={slot.postUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 text-xs text-black underline underline-offset-4"
+                                >
+                                  <span>View submitted post</span>
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                              {slot.postProofUrls
+                                .filter(isSafeExternalHref)
+                                .map((proofUrl, idx) => (
+                                  <a
+                                    key={`${proofUrl}-${idx}`}
+                                    href={proofUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 text-xs text-black underline underline-offset-4"
+                                  >
+                                    <span>View proof link{slot.postProofUrls.length > 1 ? ` ${idx + 1}` : ''}</span>
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </a>
+                                ))}
+                            </div>
+                          ) : null}
 
                           {/* Inline Published Content Submission Form */}
                           {isFormOpen && (
@@ -1079,7 +1110,7 @@ export const BrandCampaignsScreen: React.FC = () => {
                                 </select>
                               </div>
 
-                              {!isScreenshotOnly ? (
+                              {!isScreenshotOnly && (
                                 <div className="space-y-1.5">
                                   <label className="block text-xs font-medium text-black">
                                     Published post link
@@ -1093,21 +1124,21 @@ export const BrandCampaignsScreen: React.FC = () => {
                                     className="w-full min-h-[42px] bg-white border border-neutral-300 focus:border-black px-3 text-[13px] text-black placeholder:text-neutral-400 outline-none"
                                   />
                                 </div>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  <label className="block text-xs font-medium text-black">
-                                    Proof screenshot URL
-                                  </label>
-                                  <input
-                                    type="url"
-                                    required
-                                    value={submitProofUrl}
-                                    onChange={(e) => setSubmitProofUrl(e.target.value)}
-                                    placeholder="https://..."
-                                    className="w-full min-h-[42px] bg-white border border-neutral-300 focus:border-black px-3 text-[13px] text-black placeholder:text-neutral-400 outline-none"
-                                  />
-                                </div>
                               )}
+
+                              <div className="space-y-1.5">
+                                <label className="block text-xs font-medium text-black">
+                                  {isScreenshotOnly ? 'Proof screenshot URL' : 'Proof link (optional)'}
+                                </label>
+                                <input
+                                  type="url"
+                                  required={isScreenshotOnly}
+                                  value={submitProofUrl}
+                                  onChange={(e) => setSubmitProofUrl(e.target.value)}
+                                  placeholder="https://..."
+                                  className="w-full min-h-[42px] bg-white border border-neutral-300 focus:border-black px-3 text-[13px] text-black placeholder:text-neutral-400 outline-none"
+                                />
+                              </div>
 
                               {slot.campaignType === 'CREATOR_ORIGINAL' && (
                                 <div className="space-y-1.5">
@@ -1220,9 +1251,13 @@ export const BrandCampaignsScreen: React.FC = () => {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-neutral-500">Transfer minimum</dt>
+                    <dt className="text-xs text-neutral-500">
+                      {earnings.verifiedViews !== undefined ? 'Verified views' : 'Transfer minimum'}
+                    </dt>
                     <dd className="text-xl font-semibold text-black tabular-nums mt-1">
-                      {earnings.minimumTransfer !== null
+                      {earnings.verifiedViews !== undefined
+                        ? earnings.verifiedViews.toLocaleString()
+                        : earnings.minimumTransfer !== null
                         ? formatMoney(earnings.minimumTransfer, earnings.currency)
                         : '—'}
                     </dd>
@@ -1252,6 +1287,7 @@ export const BrandCampaignsScreen: React.FC = () => {
                         <tr className="border-b border-neutral-200 text-neutral-500">
                           <th className="py-2 font-medium">Campaign</th>
                           <th className="py-2 font-medium hidden sm:table-cell">Status</th>
+                          <th className="py-2 font-medium text-right hidden sm:table-cell">Views</th>
                           <th className="py-2 font-medium text-right">Pending</th>
                           <th className="py-2 font-medium text-right">Available</th>
                         </tr>
@@ -1262,6 +1298,9 @@ export const BrandCampaignsScreen: React.FC = () => {
                             <td className="py-3 pr-3 font-medium">{s.campaignTitle}</td>
                             <td className="py-3 pr-3 text-neutral-500 hidden sm:table-cell">
                               {formatSlotStatusLabel(s.status)}
+                            </td>
+                            <td className="py-3 pr-3 text-right hidden sm:table-cell">
+                              {s.verifiedViews.toLocaleString()}
                             </td>
                             <td className="py-3 text-right">
                               {formatMoney(s.earningsPending, s.currency)}

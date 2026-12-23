@@ -176,6 +176,7 @@ export interface BrandCampaignEarningsSummary {
   pendingBalance: number;
   availableBalance: number;
   lifetimeEarnings: number;
+  verifiedViews?: number;
   totalWithdrawn: number | null;
   currency: string;
   minimumTransfer: number | null;
@@ -183,6 +184,7 @@ export interface BrandCampaignEarningsSummary {
   preferredDestination?: string;
   preferredCurrency?: string;
   holdWindowNote?: string;
+  source?: 'creator_scoped' | 'ugc_africa';
 }
 
 export class CampaignApiError extends Error {
@@ -285,7 +287,7 @@ export async function fetchMyCampaignSlots(
 export async function reserveBrandCampaignSlot(
   campaign: BrandCampaign,
   authToken?: string | null
-): Promise<{ slot: BrandCampaignSlot | null; message: string }> {
+): Promise<{ slot: BrandCampaignSlot | null; message: string; persisted?: boolean; warning?: string }> {
   const res = await fetch(`/api/campaigns/${encodeURIComponent(campaign.id)}/reserve`, {
     method: 'POST',
     credentials: 'same-origin',
@@ -321,7 +323,9 @@ export async function reserveBrandCampaignSlot(
   }
   return {
     slot: data.slot || null,
-    message: data.message || 'Slot reserved successfully.'
+    message: data.message || 'Slot reserved successfully.',
+    persisted: typeof data.persisted === 'boolean' ? data.persisted : undefined,
+    warning: typeof data.warning === 'string' ? data.warning : undefined
   };
 }
 
