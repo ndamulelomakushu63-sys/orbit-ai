@@ -934,11 +934,13 @@ export async function discoverBrandCampaigns(params: {
   });
 
   if (!result.ok) {
-    console.warn("[UGC Campaigns Discover Failed]:", {
-      status: result.status,
-      code: result.code || "UNKNOWN",
-      configured: isUgcAfricaConfigured()
-    });
+    if (result.code !== "UGC_NOT_CONFIGURED") {
+      console.warn("[UGC Campaigns Discover Failed]:", {
+        status: result.status,
+        code: result.code || "UNKNOWN",
+        configured: isUgcAfricaConfigured()
+      });
+    }
     return {
       status: result.status,
       success: false,
@@ -952,7 +954,11 @@ export async function discoverBrandCampaigns(params: {
   const rawItems = extractListPayload(result.data);
   const campaigns = rawItems
     .map(normalizeCampaign)
-    .filter((c): c is NormalizedBrandCampaign => c !== null);
+    .filter(
+      (c): c is NormalizedBrandCampaign =>
+        c !== null &&
+        !["DRAFT", "PAUSED", "CANCELLED", "CANCELED", "COMPLETED", "EXPIRED"].includes(c.status)
+    );
 
   if (rawItems.length > 0 && campaigns.length === 0) {
     const topLevelKeys = getTopLevelKeys(result.data);

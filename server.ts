@@ -1297,6 +1297,7 @@ app.get("/api/campaigns/status", async (req, res) => {
 });
 
 app.get("/api/campaigns/discover", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const result = await discoverBrandCampaigns({
     search: typeof req.query.search === "string" ? req.query.search : undefined,
     platform: typeof req.query.platform === "string" ? req.query.platform : undefined,

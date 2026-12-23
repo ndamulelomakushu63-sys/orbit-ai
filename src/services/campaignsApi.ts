@@ -238,6 +238,7 @@ export async function fetchDiscoverCampaigns(params: {
   const res = await fetch(`/api/campaigns/discover?${qs.toString()}`, {
     method: 'GET',
     credentials: 'same-origin',
+    cache: 'no-store',
     headers: { Accept: 'application/json' }
   });
   const data = await res.json().catch(() => ({}));
