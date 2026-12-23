@@ -23,6 +23,9 @@ async function readRawBody(req: any): Promise<Buffer> {
   for await (const chunk of req) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
+  if (chunks.length === 0 && req.body && typeof req.body === "object") {
+    return Buffer.from(JSON.stringify(req.body), "utf8");
+  }
   return Buffer.concat(chunks);
 }
 
@@ -39,28 +42,61 @@ async function readJsonBody(req: any): Promise<any> {
   }
 }
 
+function getQueryStringParam(req: any, searchParams: URLSearchParams, key: string): string | undefined {
+  const fromQuery = req.query?.[key];
+  if (Array.isArray(fromQuery) && typeof fromQuery[0] === "string") {
+    return fromQuery[0];
+  }
+  if (typeof fromQuery === "string") {
+    return fromQuery;
+  }
+  const fromUrl = searchParams.get(key);
+  return typeof fromUrl === "string" ? fromUrl : undefined;
+}
+
 export default async function handler(req: any, res: any) {
-  const rawRoute = String(req.query?.route || "").replace(/^\/+/, "");
-  const urlPath = String(req.url || "").split("?")[0].replace(/^\/api\/campaigns\/?/, "");
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(String(req.url || "/"), "http://localhost");
+  } catch {
+    parsedUrl = new URL("http://localhost/");
+  }
+
+  const routeParam = getQueryStringParam(req, parsedUrl.searchParams, "route");
+  const rawRoute = String(routeParam || "").trim().replace(/^\/+|\/+$/g, "");
+  const urlPath = parsedUrl.pathname
+    .replace(/^\/api\/campaigns\/?/, "")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
   const route = rawRoute || urlPath;
 
+  if (typeof res?.setHeader === "function") {
+    res.setHeader("Cache-Control", "no-store");
+  }
+
   try {
-    // 1. Integration configuration status (no secrets exposed)
+    // 1. Integration configuration status & non-secret live probe
     if (req.method === "GET" && route === "status") {
-      return res.status(200).json(await getBrandCampaignsStatus());
+      const probeParam = getQueryStringParam(req, parsedUrl.searchParams, "probe");
+      const statusPayload = await getBrandCampaignsStatus({
+        liveProbe: probeParam !== "false"
+      });
+      return res.status(200).json(statusPayload);
     }
 
     // 2. Discover active brand campaigns from UGC Africa
     if (req.method === "GET" && (route === "discover" || route === "")) {
+      const pageRaw = getQueryStringParam(req, parsedUrl.searchParams, "page");
+      const limitRaw = getQueryStringParam(req, parsedUrl.searchParams, "limit");
       const result = await discoverBrandCampaigns({
-        search: typeof req.query?.search === "string" ? req.query.search : undefined,
-        platform: typeof req.query?.platform === "string" ? req.query.platform : undefined,
-        payoutType: typeof req.query?.payoutType === "string" ? req.query.payoutType : undefined,
-        campaignType: typeof req.query?.campaignType === "string" ? req.query.campaignType : undefined,
-        country: typeof req.query?.country === "string" ? req.query.country : undefined,
-        sort: typeof req.query?.sort === "string" ? req.query.sort : undefined,
-        page: typeof req.query?.page === "string" ? Number(req.query.page) : 1,
-        limit: typeof req.query?.limit === "string" ? Number(req.query.limit) : 20
+        search: getQueryStringParam(req, parsedUrl.searchParams, "search"),
+        platform: getQueryStringParam(req, parsedUrl.searchParams, "platform"),
+        payoutType: getQueryStringParam(req, parsedUrl.searchParams, "payoutType"),
+        campaignType: getQueryStringParam(req, parsedUrl.searchParams, "campaignType"),
+        country: getQueryStringParam(req, parsedUrl.searchParams, "country"),
+        sort: getQueryStringParam(req, parsedUrl.searchParams, "sort"),
+        page: pageRaw ? Number(pageRaw) : 1,
+        limit: limitRaw ? Number(limitRaw) : 20
       });
       return res.status(result.status).json(result);
     }
@@ -68,7 +104,7 @@ export default async function handler(req: any, res: any) {
     // 3. List signed-in creator's slots / applications
     if (req.method === "GET" && route === "slots/mine") {
       const auth = await resolveMusicAuth(req);
-      const statusFilter = typeof req.query?.status === "string" ? req.query.status : undefined;
+      const statusFilter = getQueryStringParam(req, parsedUrl.searchParams, "status");
       const result = await listMyBrandCampaignSlots(auth, statusFilter);
       return res.status(result.status).json(result);
     }

@@ -45,6 +45,7 @@
     { "source": "/api/rewards/redeem/(.*)", "destination": "/api/rewards?mode=redeem" },
     { "source": "/api/rewards/(.*)", "destination": "/api/rewards" },
     { "source": "/api/music/(.*)", "destination": "/api/music?route=$1" },
+    { "source": "/api/campaigns/status", "destination": "/api/campaigns?route=status" },
     { "source": "/api/campaigns/(.*)", "destination": "/api/campaigns?route=$1" },
     { "source": "/api/campaigns", "destination": "/api/campaigns?route=discover" },
     { "source": "/api/auth/(.*)", "destination": "/api/creator?route=auth-$1" },

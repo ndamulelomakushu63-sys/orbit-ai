@@ -111,6 +111,7 @@ export interface BrandCampaign {
   title: string;
   brandName: string;
   brandLogoUrl?: string;
+  coverImageUrl?: string;
   description: string;
   campaignType: string;
   campaignMode?: string;
@@ -221,6 +222,7 @@ export async function fetchDiscoverCampaigns(params: {
   page: number;
   limit: number;
   total: number;
+  hasMore: boolean;
   configured: boolean;
 }> {
   const qs = new URLSearchParams();
@@ -247,11 +249,16 @@ export async function fetchDiscoverCampaigns(params: {
       data?.configured
     );
   }
+  const campaigns = Array.isArray(data.campaigns) ? data.campaigns : [];
+  const total = Math.max(campaigns.length, Number(data.total || 0));
+  const page = Number(data.page || 1);
+  const limit = Number(data.limit || 20);
   return {
-    campaigns: Array.isArray(data.campaigns) ? data.campaigns : [],
-    page: Number(data.page || 1),
-    limit: Number(data.limit || 20),
-    total: Number(data.total || 0),
+    campaigns,
+    page,
+    limit,
+    total,
+    hasMore: typeof data.hasMore === 'boolean' ? data.hasMore : page * limit < total,
     configured: Boolean(data.configured)
   };
 }

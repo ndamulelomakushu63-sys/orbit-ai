@@ -61,6 +61,7 @@ export const BrandCampaignsScreen: React.FC = () => {
   const [campaigns, setCampaigns] = useState<BrandCampaign[]>([]);
   const [discoverPage, setDiscoverPage] = useState(1);
   const [discoverTotal, setDiscoverTotal] = useState(0);
+  const [discoverHasMore, setDiscoverHasMore] = useState(false);
   const [discoverLoading, setDiscoverLoading] = useState(true);
   const [discoverError, setDiscoverError] = useState<{ message: string; code?: string } | null>(null);
 
@@ -117,6 +118,7 @@ export const BrandCampaignsScreen: React.FC = () => {
       });
       setCampaigns(res.campaigns);
       setDiscoverTotal(res.total);
+      setDiscoverHasMore(res.hasMore);
     } catch (err: any) {
       const message =
         err instanceof CampaignApiError
@@ -124,6 +126,7 @@ export const BrandCampaignsScreen: React.FC = () => {
           : 'Unable to load brand campaigns right now. Please try again.';
       const code = err instanceof CampaignApiError ? err.code : undefined;
       setCampaigns([]);
+      setDiscoverHasMore(false);
       setDiscoverError({ message, code });
     } finally {
       setDiscoverLoading(false);
@@ -370,36 +373,64 @@ export const BrandCampaignsScreen: React.FC = () => {
 
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-6">
           {/* Primary heading */}
-          <div className="space-y-2 pb-6 border-b border-neutral-200">
-            <p className="text-xs text-neutral-500">
-              {selectedCampaign.brandName}
-              <span aria-hidden="true"> · </span>
-              {formatCampaignTypeLabel(selectedCampaign.campaignType)}
-              {selectedCampaign.featured ? (
-                <>
+          <div className="space-y-3 pb-6 border-b border-neutral-200">
+            <div className="flex items-center gap-3">
+              {selectedCampaign.brandLogoUrl && isSafeExternalHref(selectedCampaign.brandLogoUrl) && (
+                <img
+                  src={selectedCampaign.brandLogoUrl}
+                  alt={selectedCampaign.brandName}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                  className="w-10 h-10 object-cover border border-neutral-200 bg-neutral-50 shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                <p className="text-xs text-neutral-500">
+                  {selectedCampaign.brandName}
                   <span aria-hidden="true"> · </span>
-                  Featured
-                </>
-              ) : null}
-            </p>
+                  {formatCampaignTypeLabel(selectedCampaign.campaignType)}
+                  {selectedCampaign.featured ? (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      Featured
+                    </>
+                  ) : null}
+                </p>
+                <p className="text-xs text-neutral-600 tabular-nums mt-0.5">
+                  {isExpired
+                    ? 'Closed'
+                    : isSoldOut
+                    ? 'No slots remaining'
+                    : selectedCampaign.status === 'ACTIVE'
+                    ? 'Open for creators'
+                    : selectedCampaign.status}
+                  {expiryLabel ? (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      Ends {expiryLabel}
+                    </>
+                  ) : null}
+                </p>
+              </div>
+            </div>
             <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-black leading-snug">
               {selectedCampaign.title}
             </h2>
-            <p className="text-xs text-neutral-600 tabular-nums">
-              {isExpired
-                ? 'Closed'
-                : isSoldOut
-                ? 'No slots remaining'
-                : selectedCampaign.status === 'ACTIVE'
-                ? 'Open for creators'
-                : selectedCampaign.status}
-              {expiryLabel ? (
-                <>
-                  <span aria-hidden="true"> · </span>
-                  Ends {expiryLabel}
-                </>
-              ) : null}
-            </p>
+            {selectedCampaign.coverImageUrl &&
+              selectedCampaign.coverImageUrl !== selectedCampaign.brandLogoUrl &&
+              isSafeExternalHref(selectedCampaign.coverImageUrl) && (
+                <div className="pt-1">
+                  <img
+                    src={selectedCampaign.coverImageUrl}
+                    alt={selectedCampaign.title}
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                    className="w-full max-h-64 object-cover border border-neutral-200 bg-neutral-50"
+                  />
+                </div>
+              )}
           </div>
 
           {/* Key terms */}
@@ -552,18 +583,35 @@ export const BrandCampaignsScreen: React.FC = () => {
                 <div className="space-y-2">
                   <p className="text-xs text-neutral-500">Campaign assets</p>
                   <div className="divide-y divide-neutral-100 border-y border-neutral-200">
-                    {selectedCampaign.assets.map((asset, i) => (
-                      <a
-                        key={`${asset.url}-${i}`}
-                        href={asset.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="py-3 flex items-center justify-between gap-3 text-[13px] text-black hover:bg-neutral-50 transition-colors"
-                      >
-                        <span className="truncate">{asset.label || `Campaign asset ${i + 1}`}</span>
-                        <ExternalLink className="w-4 h-4 text-neutral-500 shrink-0" />
-                      </a>
-                    ))}
+                    {selectedCampaign.assets.map((asset, i) => {
+                      const isImageAsset =
+                        Boolean(asset.type && /^image\//i.test(asset.type)) ||
+                        /\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(asset.url);
+                      return (
+                        <a
+                          key={`${asset.url}-${i}`}
+                          href={asset.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="py-3 flex items-center justify-between gap-3 text-[13px] text-black hover:bg-neutral-50 transition-colors"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            {isImageAsset && isSafeExternalHref(asset.url) && (
+                              <img
+                                src={asset.url}
+                                alt={asset.label || `Campaign asset ${i + 1}`}
+                                onError={(e) => {
+                                  e.currentTarget.style.display = 'none';
+                                }}
+                                className="w-10 h-10 object-cover border border-neutral-200 bg-neutral-50 shrink-0"
+                              />
+                            )}
+                            <span className="truncate">{asset.label || `Campaign asset ${i + 1}`}</span>
+                          </div>
+                          <ExternalLink className="w-4 h-4 text-neutral-500 shrink-0" />
+                        </a>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -827,6 +875,20 @@ export const BrandCampaignsScreen: React.FC = () => {
                       campaign.targetPlatforms.length > 0
                         ? campaign.targetPlatforms.map(formatPlatformLabel).join(', ')
                         : 'Multiple platforms';
+                    const thumbUrl =
+                      (campaign.brandLogoUrl && isSafeExternalHref(campaign.brandLogoUrl)
+                        ? campaign.brandLogoUrl
+                        : undefined) ||
+                      (campaign.coverImageUrl && isSafeExternalHref(campaign.coverImageUrl)
+                        ? campaign.coverImageUrl
+                        : undefined);
+                    const payoutUpper = campaign.payoutType.toUpperCase();
+                    const payoutUnitLabel =
+                      payoutUpper === 'FLAT' || payoutUpper === 'FIXED_FEE'
+                        ? 'per post'
+                        : payoutUpper === 'CPM_SOCIAL' || payoutUpper === 'CPM_STREAMING'
+                        ? 'per 1K views'
+                        : formatPayoutTypeLabel(campaign.payoutType);
 
                     return (
                       <button
@@ -835,6 +897,16 @@ export const BrandCampaignsScreen: React.FC = () => {
                         onClick={() => handleOpenCampaign(campaign)}
                         className="w-full py-5 text-left flex items-center justify-between gap-4 hover:bg-neutral-50 transition-colors cursor-pointer"
                       >
+                        {thumbUrl && (
+                          <img
+                            src={thumbUrl}
+                            alt={campaign.brandName}
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                            className="w-12 h-12 object-cover border border-neutral-200 bg-neutral-50 shrink-0"
+                          />
+                        )}
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <p className="text-xs text-neutral-500 truncate">
                             {campaign.brandName}
@@ -874,7 +946,7 @@ export const BrandCampaignsScreen: React.FC = () => {
                               {formatMoney(campaign.rateAmount, campaign.currency)}
                             </p>
                             <p className="text-[11px] text-neutral-500 whitespace-nowrap">
-                              {campaign.payoutType.toUpperCase() === 'FLAT' ? 'per post' : 'per 1K views'}
+                              {payoutUnitLabel}
                             </p>
                           </div>
                           <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
@@ -885,7 +957,7 @@ export const BrandCampaignsScreen: React.FC = () => {
                 </div>
 
                 {/* Pagination */}
-                {discoverTotal > 20 && (
+                {(discoverTotal > 20 || discoverHasMore || discoverPage > 1) && (
                   <div className="flex items-center justify-between pt-2">
                     <button
                       type="button"
@@ -897,7 +969,7 @@ export const BrandCampaignsScreen: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      disabled={discoverPage * 20 >= discoverTotal}
+                      disabled={!discoverHasMore && discoverPage * 20 >= discoverTotal}
                       onClick={() => setDiscoverPage((p) => p + 1)}
                       className="min-h-[40px] px-4 border border-neutral-300 text-xs font-medium text-black disabled:opacity-40 hover:border-black transition-colors cursor-pointer"
                     >

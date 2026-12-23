@@ -51,6 +51,7 @@ export interface NormalizedBrandCampaign {
   title: string;
   brandName: string;
   brandLogoUrl?: string;
+  coverImageUrl?: string;
   description: string;
   campaignType: string;
   campaignMode?: string;
@@ -129,8 +130,15 @@ export interface NormalizedEarningsSummary {
 
 const DEFAULT_BASE_URL = "https://api.ugc.africa";
 
+function sanitizeEnvValue(val: unknown): string {
+  return String(val || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+}
+
 function getUgcBaseUrl(): string {
-  const raw = String(process.env.UGC_AFRICA_BASE_URL || "").trim().replace(/\/+$/, "");
+  const raw = sanitizeEnvValue(process.env.UGC_AFRICA_BASE_URL).replace(/\/+$/, "");
   if (!raw) return DEFAULT_BASE_URL;
   try {
     const parsed = new URL(raw);
@@ -149,7 +157,7 @@ function getUgcBaseUrl(): string {
 }
 
 function getUgcApiKey(): string {
-  return String(process.env.UGC_AFRICA_API_KEY || "").trim();
+  return sanitizeEnvValue(process.env.UGC_AFRICA_API_KEY);
 }
 
 export function isUgcAfricaConfigured(): boolean {
@@ -157,19 +165,16 @@ export function isUgcAfricaConfigured(): boolean {
 }
 
 function getUgcWebhookSecret(): string {
-  return String(process.env.UGC_AFRICA_WEBHOOK_SECRET || "").trim();
+  return sanitizeEnvValue(process.env.UGC_AFRICA_WEBHOOK_SECRET);
 }
 
 function getServiceSupabaseClient(): SupabaseClient | null {
-  const url = String(
+  const url = sanitizeEnvValue(
     process.env.SUPABASE_URL ||
       process.env.NEXT_PUBLIC_SUPABASE_URL ||
-      process.env.VITE_SUPABASE_URL ||
-      ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
-  const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+      process.env.VITE_SUPABASE_URL
+  ).replace(/\/+$/, "");
+  const key = sanitizeEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
   if (!url || !key || url.includes("your-project-") || key.includes("your_supabase_")) {
     return null;
   }
@@ -186,23 +191,19 @@ function getServiceSupabaseClient(): SupabaseClient | null {
 
 function getUserSupabaseClient(bearerToken?: string): SupabaseClient | null {
   if (!bearerToken) return null;
-  const url = String(
+  const url = sanitizeEnvValue(
     process.env.SUPABASE_URL ||
       process.env.NEXT_PUBLIC_SUPABASE_URL ||
-      process.env.VITE_SUPABASE_URL ||
-      ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
-  const anon = String(
+      process.env.VITE_SUPABASE_URL
+  ).replace(/\/+$/, "");
+  const anon = sanitizeEnvValue(
     process.env.SUPABASE_ANON_KEY ||
       process.env.SUPABASE_PUBLISHABLE_KEY ||
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
       process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
       process.env.VITE_SUPABASE_ANON_KEY ||
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-      ""
-  ).trim();
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY
+  );
   if (!url || !anon || url.includes("your-project-") || anon.includes("your_supabase_")) {
     return null;
   }
@@ -272,18 +273,33 @@ function asStringArray(val: unknown): string[] {
 }
 
 function normalizeAssets(val: unknown): Array<{ url: string; label?: string; type?: string }> {
-  if (!Array.isArray(val)) return [];
+  const items = Array.isArray(val) ? val : val && typeof val === "object" ? [val] : typeof val === "string" ? [val] : [];
   const out: Array<{ url: string; label?: string; type?: string }> = [];
-  for (const item of val) {
+  const seen = new Set<string>();
+  for (const item of items) {
     if (typeof item === "string" && isSafeHttpUrl(item)) {
-      out.push({ url: item });
+      if (!seen.has(item)) {
+        seen.add(item);
+        out.push({ url: item });
+      }
     } else if (item && typeof item === "object") {
-      const url = (item as any).url || (item as any).cdnUrl || (item as any).src || (item as any).href;
-      if (isSafeHttpUrl(url)) {
+      const url =
+        (item as any).url ||
+        (item as any).cdnUrl ||
+        (item as any).src ||
+        (item as any).href ||
+        (item as any).fileUrl ||
+        (item as any).downloadUrl ||
+        (item as any).mediaUrl ||
+        (item as any).assetUrl ||
+        (item as any).previewUrl ||
+        (item as any).thumbnailUrl;
+      if (isSafeHttpUrl(url) && !seen.has(url)) {
+        seen.add(url);
         out.push({
           url,
           label: asString((item as any).title || (item as any).label || (item as any).name) || undefined,
-          type: asString((item as any).type || (item as any).mimeType) || undefined
+          type: asString((item as any).type || (item as any).mimeType || (item as any).contentType || (item as any).kind) || undefined
         });
       }
     }
@@ -294,7 +310,20 @@ function normalizeAssets(val: unknown): Array<{ url: string; label?: string; typ
 function extractListPayload(raw: any): any[] {
   if (Array.isArray(raw)) return raw;
   if (!raw || typeof raw !== "object") return [];
-  const candidates = [raw.data, raw.items, raw.campaigns, raw.slots, raw.results, raw.records];
+  const candidates = [
+    raw.data,
+    raw.result,
+    raw.payload,
+    raw.items,
+    raw.campaigns,
+    raw.slots,
+    raw.results,
+    raw.records,
+    raw.rows,
+    raw.docs,
+    raw.list,
+    raw.entries
+  ];
   for (const c of candidates) {
     if (Array.isArray(c)) return c;
     if (c && typeof c === "object") {
@@ -302,6 +331,11 @@ function extractListPayload(raw: any): any[] {
       if (Array.isArray(c.campaigns)) return c.campaigns;
       if (Array.isArray(c.slots)) return c.slots;
       if (Array.isArray(c.results)) return c.results;
+      if (Array.isArray(c.records)) return c.records;
+      if (Array.isArray(c.rows)) return c.rows;
+      if (Array.isArray(c.docs)) return c.docs;
+      if (Array.isArray(c.list)) return c.list;
+      if (Array.isArray(c.entries)) return c.entries;
       if (Array.isArray(c.data)) return c.data;
     }
   }
@@ -316,23 +350,63 @@ function extractObjectPayload(raw: any): any {
   return raw;
 }
 
-function normalizeCampaign(raw: any): NormalizedBrandCampaign | null {
-  if (!raw || typeof raw !== "object") return null;
-  const id = asString(raw.id || raw.campaignId || raw._id);
+function normalizeCampaign(rawInput: any): NormalizedBrandCampaign | null {
+  if (!rawInput || typeof rawInput !== "object") return null;
+  const raw =
+    rawInput.campaign && typeof rawInput.campaign === "object" && !rawInput.id && !rawInput.campaignId
+      ? { ...rawInput.campaign, ...rawInput }
+      : rawInput;
+  const rawId = raw.id ?? raw.campaignId ?? raw._id;
+  const id =
+    typeof rawId === "string"
+      ? rawId.trim()
+      : typeof rawId === "number" && Number.isFinite(rawId)
+      ? String(rawId)
+      : "";
   if (!id) return null;
 
-  const brandObj = raw.brand || raw.advertiser || raw.client || {};
+  const brandObj = raw.brand || raw.advertiser || raw.client || raw.agencyClient || raw.clientBrand || raw.company || raw.merchant || raw.owner || {};
   const brandName =
     asString(
       raw.brandName ||
         raw.advertiserName ||
         raw.clientName ||
+        raw.companyName ||
+        raw.advertiserDisplayName ||
         brandObj.name ||
+        brandObj.brandName ||
         brandObj.businessName ||
+        brandObj.companyName ||
+        brandObj.displayName ||
         brandObj.username
     ) || "Brand Advertiser";
 
-  const logoCandidate = asString(raw.brandLogoUrl || raw.logoUrl || brandObj.logoUrl || brandObj.avatarUrl);
+  const logoCandidate = asString(
+    raw.brandLogoUrl ||
+      raw.logoUrl ||
+      raw.advertiserLogoUrl ||
+      brandObj.logoUrl ||
+      brandObj.imageUrl ||
+      brandObj.avatarUrl
+  );
+  const assets = normalizeAssets(raw.assets || raw.mediaAssets || raw.creativeAssets);
+  const coverCandidate = asString(
+    raw.coverImageUrl ||
+      raw.coverUrl ||
+      raw.bannerUrl ||
+      raw.thumbnailUrl ||
+      raw.imageUrl ||
+      raw.previewImageUrl
+  );
+  const firstImageAsset = assets.find(
+    (a) =>
+      (a.type && /^image\//i.test(a.type)) ||
+      /\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(a.url)
+  );
+  const coverImageUrl = isSafeHttpUrl(coverCandidate)
+    ? coverCandidate
+    : firstImageAsset?.url;
+
   const rawTiers = Array.isArray(raw.flatPayoutTiers) ? raw.flatPayoutTiers : [];
   const flatPayoutTiers = rawTiers
     .map((t: any) => ({
@@ -353,12 +427,25 @@ function normalizeCampaign(raw: any): NormalizedBrandCampaign | null {
     title: asString(raw.title || raw.name) || "Untitled Campaign",
     brandName,
     brandLogoUrl: isSafeHttpUrl(logoCandidate) ? logoCandidate : undefined,
-    description: asString(raw.description || raw.brief || raw.creatorBrief || raw.instructions),
+    coverImageUrl,
+    description: asString(
+      raw.description || raw.brief || raw.creatorBrief || raw.instructions || raw.summary || raw.requirements || raw.details
+    ),
     campaignType: asString(raw.campaignType || raw.type, "STANDARD_VIDEO"),
     campaignMode: asString(raw.campaignMode || raw.mode) || undefined,
     payoutType: asString(raw.payoutType, "CPM_SOCIAL"),
     rateAmount: asNumber(
-      raw.creatorCpmRate ?? raw.creatorRate ?? raw.payoutRate ?? raw.advertiserCpmRate ?? raw.rate
+      raw.creatorCpmRate ??
+        raw.creatorRate ??
+        raw.payoutRate ??
+        raw.advertiserCpmRate ??
+        raw.rate ??
+        raw.cpmRate ??
+        raw.flatRate ??
+        raw.fixedFee ??
+        raw.rewardAmount ??
+        raw.payoutAmount ??
+        raw.amount
     ),
     currency: asString(raw.currency, "USD").toUpperCase(),
     flatPayoutTiers,
@@ -377,7 +464,7 @@ function normalizeCampaign(raw: any): NormalizedBrandCampaign | null {
     adDisclosureRequired: Boolean(
       raw.adDisclosureRequired ?? raw.requiresDisclosure ?? (Array.isArray(raw.requiredHashtags) && raw.requiredHashtags.some((h: string) => /#?ad\b/i.test(String(h))))
     ),
-    assets: normalizeAssets(raw.assets || raw.mediaAssets || raw.creativeAssets),
+    assets,
     status: asString(raw.status, "ACTIVE").toUpperCase(),
     expiresAt: asString(raw.expiresAt || raw.endDate || raw.endsAt) || undefined,
     createdAt: asString(raw.createdAt) || undefined,
@@ -454,10 +541,24 @@ function normalizeSlot(raw: any): NormalizedCreatorSlot | null {
   };
 }
 
-function humanizeUgcError(status: number, body: any, fallback: string): { code: string; message: string } {
+function humanizeUgcError(
+  status: number,
+  body: any,
+  fallback: string
+): { code: string; message: string; requiredScopes?: string[]; grantedScopes?: string[] } {
   const errObj = body?.error && typeof body.error === "object" ? body.error : {};
   const rawCode = String(errObj.code || body?.code || "").trim().toUpperCase();
   const rawMsg = String(errObj.message || (typeof body?.error === "string" ? body.error : "") || body?.message || "").trim();
+  const requiredScopes = Array.isArray(errObj.requiredScopes)
+    ? errObj.requiredScopes.map((s: unknown) => String(s || "").trim()).filter(Boolean)
+    : Array.isArray(body?.requiredScopes)
+    ? body.requiredScopes.map((s: unknown) => String(s || "").trim()).filter(Boolean)
+    : undefined;
+  const grantedScopes = Array.isArray(errObj.grantedScopes)
+    ? errObj.grantedScopes.map((s: unknown) => String(s || "").trim()).filter(Boolean)
+    : Array.isArray(body?.grantedScopes)
+    ? body.grantedScopes.map((s: unknown) => String(s || "").trim()).filter(Boolean)
+    : undefined;
 
   if (status === 401 || rawCode === "UNAUTHORIZED") {
     return {
@@ -469,21 +570,27 @@ function humanizeUgcError(status: number, body: any, fallback: string): { code: 
     if (rawCode === "FEATURE_NOT_AVAILABLE") {
       return {
         code: "FEATURE_NOT_AVAILABLE",
-        message: "This campaign feature is not currently enabled on the connected UGC Africa account."
+        message: "This campaign feature is not currently enabled on the connected UGC Africa account.",
+        requiredScopes,
+        grantedScopes
       };
     }
-    if (Array.isArray(errObj.requiredScopes) || /scope/i.test(rawMsg)) {
-      const scopes = Array.isArray(errObj.requiredScopes) ? errObj.requiredScopes.join(", ") : "";
+    if ((requiredScopes && requiredScopes.length > 0) || /scope/i.test(rawMsg)) {
+      const scopes = requiredScopes ? requiredScopes.join(", ") : "";
       return {
         code: "MISSING_SCOPE",
         message: scopes
           ? `The connected UGC Africa API key is missing required permissions: ${scopes}.`
-          : "The connected UGC Africa API key does not have permission for this action."
+          : "The connected UGC Africa API key does not have permission for this action.",
+        requiredScopes,
+        grantedScopes
       };
     }
     return {
       code: "UGC_FORBIDDEN",
-      message: rawMsg || "This action is not permitted by UGC Africa for your current account tier or campaign rules."
+      message: rawMsg || "This action is not permitted by UGC Africa for your current account tier or campaign rules.",
+      requiredScopes,
+      grantedScopes
     };
   }
   if (status === 404) {
@@ -531,7 +638,9 @@ function humanizeUgcError(status: number, body: any, fallback: string): { code: 
 
   return {
     code: rawCode || `UGC_HTTP_${status}`,
-    message: rawMsg || fallback
+    message: rawMsg || fallback,
+    requiredScopes,
+    grantedScopes
   };
 }
 
@@ -541,6 +650,8 @@ type UgcGatewayResult = {
   data?: any;
   code?: string;
   message?: string;
+  requiredScopes?: string[];
+  grantedScopes?: string[];
 };
 
 async function callUgcGateway(
@@ -606,17 +717,20 @@ async function callUgcGateway(
       }
     }
 
-    if (!response.ok) {
+    if (!response.ok || (parsed && typeof parsed === "object" && parsed.success === false)) {
+      const effectiveStatus = response.ok ? 502 : response.status;
       const mapped = humanizeUgcError(
-        response.status,
+        effectiveStatus,
         parsed,
         "Unable to complete the request with UGC Africa right now."
       );
       return {
         ok: false,
-        status: response.status >= 400 && response.status < 600 ? response.status : 502,
+        status: effectiveStatus >= 400 && effectiveStatus < 600 ? effectiveStatus : 502,
         code: mapped.code,
-        message: mapped.message
+        message: mapped.message,
+        requiredScopes: mapped.requiredScopes,
+        grantedScopes: mapped.grantedScopes
       };
     }
 
@@ -635,16 +749,40 @@ async function callUgcGateway(
   }
 }
 
+export type UgcCampaignDiagnosticState =
+  | "api_key_missing"
+  | "api_key_rejected"
+  | "insufficient_permissions"
+  | "endpoint_or_request_error"
+  | "provider_zero_campaigns"
+  | "response_parsing_mismatch"
+  | "campaigns_available";
+
+function getTopLevelKeys(payload: any): string[] {
+  if (Array.isArray(payload)) return ["<array>"];
+  if (payload && typeof payload === "object") return Object.keys(payload).slice(0, 15);
+  return payload === null || payload === undefined ? [] : [typeof payload];
+}
+
 // =========================================================================
 // Public-facing Backend Service Methods
 // =========================================================================
 
-export async function getBrandCampaignsStatus() {
-  return {
+export async function getBrandCampaignsStatus(options?: { liveProbe?: boolean }) {
+  const configured = isUgcAfricaConfigured();
+  const baseUrl = getUgcBaseUrl();
+  const endpoint = "/actions-gateway/campaigns/discover";
+  const supabaseConfigured = Boolean(getServiceSupabaseClient());
+  const webhookConfigured = Boolean(getUgcWebhookSecret());
+  const shouldProbe = options?.liveProbe !== false;
+
+  const baseStatus = {
     success: true,
-    configured: isUgcAfricaConfigured(),
-    webhookConfigured: Boolean(getUgcWebhookSecret()),
-    baseUrl: getUgcBaseUrl(),
+    configured,
+    webhookConfigured,
+    supabaseConfigured,
+    baseUrl,
+    endpoint,
     requiredEnvVars: [
       "UGC_AFRICA_API_KEY",
       "UGC_AFRICA_BASE_URL",
@@ -653,6 +791,119 @@ export async function getBrandCampaignsStatus() {
     supportedPlatforms: [...SUPPORTED_UGC_PLATFORMS],
     commissionNote:
       "UGC Africa's documented Partner Program pays commission on UGC's earned platform margin from referred advertiser accounts rather than deducting from creator payouts. No deductions are applied."
+  };
+
+  if (!configured) {
+    return {
+      ...baseStatus,
+      liveProbeExecuted: false,
+      diagnosticState: "api_key_missing" as UgcCampaignDiagnosticState,
+      upstreamStatus: 503,
+      upstreamCode: "UGC_NOT_CONFIGURED",
+      rawCampaignCount: 0,
+      parsedCampaignCount: 0,
+      totalAvailable: 0,
+      responseTopLevelKeys: [] as string[],
+      message: "UGC_AFRICA_API_KEY is missing or too short on the server."
+    };
+  }
+
+  if (!shouldProbe) {
+    return {
+      ...baseStatus,
+      liveProbeExecuted: false,
+      message: "Server environment variables checked without probing UGC Africa upstream."
+    };
+  }
+
+  const probe = await callUgcGateway("GET", endpoint, {
+    query: { page: 1, limit: 5 },
+    timeoutMs: 10000
+  });
+
+  if (!probe.ok) {
+    let diagnosticState: UgcCampaignDiagnosticState = "endpoint_or_request_error";
+    if (probe.status === 401 || probe.code === "UGC_UNAUTHORIZED") {
+      diagnosticState = "api_key_rejected";
+    } else if (
+      probe.status === 403 ||
+      probe.code === "MISSING_SCOPE" ||
+      probe.code === "UGC_FORBIDDEN" ||
+      probe.code === "FEATURE_NOT_AVAILABLE"
+    ) {
+      diagnosticState = "insufficient_permissions";
+    }
+
+    return {
+      ...baseStatus,
+      liveProbeExecuted: true,
+      diagnosticState,
+      upstreamStatus: probe.status,
+      upstreamCode: probe.code || "UGC_ERROR",
+      requiredScopes: probe.requiredScopes || [],
+      grantedScopes: probe.grantedScopes || [],
+      rawCampaignCount: 0,
+      parsedCampaignCount: 0,
+      totalAvailable: 0,
+      responseTopLevelKeys: [] as string[],
+      message: probe.message || "Unable to reach UGC Africa discover endpoint."
+    };
+  }
+
+  const rawItems = extractListPayload(probe.data);
+  const parsedCampaigns = rawItems
+    .map(normalizeCampaign)
+    .filter((c): c is NormalizedBrandCampaign => c !== null);
+  const meta = probe.data?.meta || probe.data?.pagination || probe.data?.data?.meta || probe.data?.data?.pagination || {};
+  const totalAvailable = Math.max(
+    parsedCampaigns.length,
+    asNumber(meta.total ?? meta.count ?? meta.totalCount ?? meta.totalItems ?? probe.data?.total ?? probe.data?.count) ??
+      parsedCampaigns.length
+  );
+  const responseTopLevelKeys = getTopLevelKeys(probe.data);
+
+  let diagnosticState: UgcCampaignDiagnosticState = "campaigns_available";
+  let message = `Connected to UGC Africa. ${parsedCampaigns.length} sample campaign(s) parsed (${totalAvailable} total available).`;
+
+  if (rawItems.length > 0 && parsedCampaigns.length === 0) {
+    diagnosticState = "response_parsing_mismatch";
+    message = `UGC Africa returned ${rawItems.length} item(s), but 0 could be parsed as valid campaigns.`;
+  } else if (rawItems.length === 0) {
+    diagnosticState = "provider_zero_campaigns";
+    message =
+      "Connected to UGC Africa (HTTP 200), and the API returned 0 open campaigns for this API key's creator eligibility/KYC/country filters.";
+  }
+
+  // Optional non-secret eligibility snapshot if key includes account:read
+  let accountEligibility: Record<string, unknown> | undefined;
+  if (diagnosticState === "provider_zero_campaigns") {
+    const acctRes = await callUgcGateway("GET", "/actions-gateway/platform/account", {
+      timeoutMs: 6000
+    });
+    if (acctRes.ok && acctRes.data && typeof acctRes.data === "object") {
+      const a = extractObjectPayload(acctRes.data);
+      accountEligibility = {
+        accountType: asString(a.accountType || a.role || a.type) || undefined,
+        kycTier: asNumber(a.kycTier ?? a.kycLevel),
+        creatorLevel: asNumber(a.creatorLevel),
+        country: asString(a.country) || undefined,
+        verified: typeof a.verified === "boolean" ? a.verified : undefined
+      };
+    }
+  }
+
+  return {
+    ...baseStatus,
+    liveProbeExecuted: true,
+    diagnosticState,
+    upstreamStatus: probe.status,
+    upstreamCode: "OK",
+    rawCampaignCount: rawItems.length,
+    parsedCampaignCount: parsedCampaigns.length,
+    totalAvailable,
+    responseTopLevelKeys,
+    ...(accountEligibility ? { accountEligibility } : {}),
+    message
   };
 }
 
@@ -683,6 +934,11 @@ export async function discoverBrandCampaigns(params: {
   });
 
   if (!result.ok) {
+    console.warn("[UGC Campaigns Discover Failed]:", {
+      status: result.status,
+      code: result.code || "UNKNOWN",
+      configured: isUgcAfricaConfigured()
+    });
     return {
       status: result.status,
       success: false,
@@ -698,7 +954,48 @@ export async function discoverBrandCampaigns(params: {
     .map(normalizeCampaign)
     .filter((c): c is NormalizedBrandCampaign => c !== null);
 
-  const meta = result.data?.meta || result.data?.pagination || {};
+  if (rawItems.length > 0 && campaigns.length === 0) {
+    const topLevelKeys = getTopLevelKeys(result.data);
+    console.error("[UGC Campaigns Parse Mismatch]:", {
+      status: result.status,
+      topLevelKeys,
+      rawCount: rawItems.length,
+      normalizedCount: 0
+    });
+    return {
+      status: 502,
+      success: false,
+      configured: true,
+      code: "RESPONSE_PARSING_MISMATCH",
+      error: "UGC Africa returned campaign records, but Creator X could not parse them cleanly. Check /api/campaigns/status for diagnostics.",
+      campaigns: [] as NormalizedBrandCampaign[]
+    };
+  }
+
+  if (campaigns.length === 0) {
+    const topLevelKeys = getTopLevelKeys(result.data);
+    console.info("[UGC Campaigns Discover Empty]:", {
+      status: result.status,
+      topLevelKeys,
+      rawCount: rawItems.length,
+      normalizedCount: campaigns.length,
+      page: safePage,
+      limit: safeLimit
+    });
+  }
+
+  const meta = result.data?.meta || result.data?.pagination || result.data?.data?.meta || result.data?.data?.pagination || {};
+  const reportedTotal = asNumber(
+    meta.total ?? meta.count ?? meta.totalCount ?? meta.totalItems ?? result.data?.total ?? result.data?.count
+  );
+  const totalPages = asNumber(meta.totalPages ?? meta.pages);
+  const total = Math.max(campaigns.length, reportedTotal ?? campaigns.length);
+  const hasMore = Boolean(
+    meta.hasMore ??
+      meta.hasNextPage ??
+      (totalPages !== null ? safePage < totalPages : safePage * safeLimit < total || (reportedTotal === null && campaigns.length >= safeLimit))
+  );
+
   return {
     status: 200,
     success: true,
@@ -706,7 +1003,8 @@ export async function discoverBrandCampaigns(params: {
     campaigns,
     page: asNumber(meta.page) ?? safePage,
     limit: asNumber(meta.limit) ?? safeLimit,
-    total: asNumber(meta.total ?? meta.count) ?? campaigns.length
+    total,
+    hasMore
   };
 }
 
@@ -900,7 +1198,7 @@ export async function reserveCampaignSlot(
   }
 
   const campaignId = String(campaignIdRaw || "").trim();
-  if (!campaignId || campaignId.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(campaignId)) {
+  if (!campaignId || campaignId.length > 160 || /\.\./.test(campaignId) || !/^[a-zA-Z0-9_.:-]+$/.test(campaignId)) {
     return {
       status: 400,
       success: false,
@@ -1062,7 +1360,7 @@ export async function submitCampaignSlotPost(
   }
 
   const slotId = String(slotIdRaw || "").trim();
-  if (!slotId || slotId.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(slotId)) {
+  if (!slotId || slotId.length > 160 || /\.\./.test(slotId) || !/^[a-zA-Z0-9_.:-]+$/.test(slotId)) {
     return {
       status: 400,
       success: false,
@@ -1253,7 +1551,7 @@ export async function getBrandCampaignSlotEarnings(
   }
 
   const slotId = String(slotIdRaw || "").trim();
-  if (!slotId || slotId.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(slotId)) {
+  if (!slotId || slotId.length > 160 || /\.\./.test(slotId) || !/^[a-zA-Z0-9_.:-]+$/.test(slotId)) {
     return { status: 400, success: false, code: "INVALID_SLOT_ID", error: "Invalid slot identifier." };
   }
 

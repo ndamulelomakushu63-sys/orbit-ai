@@ -1287,8 +1287,13 @@ const campaignAuthDeps = {
   parseCookies
 };
 
-app.get("/api/campaigns/status", async (_req, res) => {
-  res.json(await getBrandCampaignsStatus());
+app.get("/api/campaigns/status", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(
+    await getBrandCampaignsStatus({
+      liveProbe: req.query?.probe !== "false"
+    })
+  );
 });
 
 app.get("/api/campaigns/discover", async (req, res) => {
