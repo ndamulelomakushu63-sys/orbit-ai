@@ -7,7 +7,8 @@ import {
   submitCampaignSlotPost,
   getBrandCampaignSlotEarnings,
   getCreatorUgcEarningsSummary,
-  processUgcWebhookEvent
+  processUgcWebhookEvent,
+  normalizeProviderId
 } from "../src/services/ugc-campaigns-backend.js";
 
 export const config = {
@@ -78,17 +79,20 @@ export default async function handler(req: any, res: any) {
     // 1. Integration configuration status & non-secret live probe
     if (req.method === "GET" && route === "status") {
       const probeParam = getQueryStringParam(req, parsedUrl.searchParams, "probe");
+      const providerParam = getQueryStringParam(req, parsedUrl.searchParams, "provider");
       const statusPayload = await getBrandCampaignsStatus({
-        liveProbe: probeParam !== "false"
+        liveProbe: probeParam !== "false",
+        provider: providerParam
       });
       return res.status(200).json(statusPayload);
     }
 
-    // 2. Discover active brand campaigns from UGC Africa
+    // 2. Discover active brand campaigns across ready providers
     if (req.method === "GET" && (route === "discover" || route === "")) {
       const pageRaw = getQueryStringParam(req, parsedUrl.searchParams, "page");
       const limitRaw = getQueryStringParam(req, parsedUrl.searchParams, "limit");
       const result = await discoverBrandCampaigns({
+        provider: getQueryStringParam(req, parsedUrl.searchParams, "provider"),
         search: getQueryStringParam(req, parsedUrl.searchParams, "search"),
         platform: getQueryStringParam(req, parsedUrl.searchParams, "platform"),
         payoutType: getQueryStringParam(req, parsedUrl.searchParams, "payoutType"),
@@ -142,8 +146,26 @@ export default async function handler(req: any, res: any) {
       return res.status(result.status).json(result);
     }
 
-    // 8. Official UGC Africa webhook receiver (raw body HMAC-SHA256 verification)
+    // 8. Official campaign provider webhook receiver (raw body HMAC-SHA256 verification)
     if (req.method === "POST" && route === "webhook") {
+      const webhookProviderRaw = getQueryStringParam(req, parsedUrl.searchParams, "provider");
+      if (webhookProviderRaw) {
+        const providerId = normalizeProviderId(webhookProviderRaw);
+        if (!providerId) {
+          return res.status(400).json({
+            success: false,
+            code: "INVALID_PROVIDER",
+            error: `Unsupported webhook provider '${webhookProviderRaw}'.`
+          });
+        }
+        if (providerId !== "ugc_africa") {
+          return res.status(501).json({
+            success: false,
+            code: "PROVIDER_NOT_READY",
+            error: `Webhooks for provider '${providerId}' are not enabled yet.`
+          });
+        }
+      }
       const rawBody = await readRawBody(req);
       const signatureHeader =
         typeof req.headers?.["x-ugc-signature"] === "string"

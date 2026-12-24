@@ -1,6 +1,19 @@
 import crypto from "crypto";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import type { MusicAuthIdentity } from "./music-backend";
+import {
+  type CampaignProviderAdapter,
+  type CampaignProviderId,
+  type NormalizedMultiProviderCampaign,
+  type ProviderDiscoverParams,
+  type ProviderDiscoverResult,
+  type ProviderStatusEntry,
+  deduplicateMultiProviderCampaigns,
+  getCampaignProviderAdapter,
+  getRegisteredCampaignProviders,
+  normalizeProviderId,
+  registerCampaignProvider
+} from "./campaign-providers.js";
 
 /**
  * Official UGC Africa API integration (Server-Side Only).
@@ -48,6 +61,10 @@ export const SCREENSHOT_ONLY_PLATFORMS = new Set<string>([
 
 export interface NormalizedBrandCampaign {
   id: string;
+  provider?: CampaignProviderId;
+  providerName?: string;
+  providerCampaignId?: string;
+  supportsApply?: boolean;
   title: string;
   brandName: string;
   brandLogoUrl?: string;
@@ -82,6 +99,8 @@ export interface NormalizedBrandCampaign {
 export interface NormalizedCreatorSlot {
   id: string;
   campaignId: string;
+  provider?: string;
+  providerName?: string;
   campaignTitle: string;
   brandName: string;
   campaignType?: string;
@@ -111,6 +130,15 @@ export interface NormalizedCreatorSlot {
   createdAt?: string;
   updatedAt?: string;
   source: "ugc_africa" | "synced";
+}
+
+function getProviderDisplayName(rawProvider?: unknown): string {
+  const normalized = normalizeProviderId(rawProvider);
+  if (normalized === "ugc_africa") return "UGC Africa";
+  if (normalized === "dali") return "DALI";
+  if (normalized === "outloud") return "OutLoud";
+  if (normalized === "tiktok_one") return "TikTok One";
+  return "UGC Africa";
 }
 
 export interface NormalizedEarningsSummary {
@@ -424,6 +452,10 @@ function normalizeCampaign(rawInput: any): NormalizedBrandCampaign | null {
 
   return {
     id,
+    provider: "ugc_africa",
+    providerName: "UGC Africa",
+    providerCampaignId: id,
+    supportsApply: true,
     title: asString(raw.title || raw.name) || "Untitled Campaign",
     brandName,
     brandLogoUrl: isSafeHttpUrl(logoCandidate) ? logoCandidate : undefined,
@@ -499,9 +531,12 @@ function normalizeSlot(raw: any): NormalizedCreatorSlot | null {
     ? raw.postProofUrls.filter((u: unknown) => isSafeHttpUrl(u))
     : [];
 
+  const slotProvider = asString(raw.provider, "ugc_africa").toLowerCase() || "ugc_africa";
   return {
     id: id || campaignId,
     campaignId,
+    provider: slotProvider,
+    providerName: getProviderDisplayName(slotProvider),
     campaignTitle: asString(raw.campaignTitle || campaignObj.title) || "Brand Campaign",
     brandName:
       asString(raw.brandName || campaignObj.brandName || campaignObj.advertiserName || brandObj.name) ||
@@ -768,7 +803,7 @@ function getTopLevelKeys(payload: any): string[] {
 // Public-facing Backend Service Methods
 // =========================================================================
 
-export async function getBrandCampaignsStatus(options?: { liveProbe?: boolean }) {
+async function getUgcAfricaStatusDetails(options?: { liveProbe?: boolean }) {
   const configured = isUgcAfricaConfigured();
   const baseUrl = getUgcBaseUrl();
   const endpoint = "/actions-gateway/campaigns/discover";
@@ -812,6 +847,7 @@ export async function getBrandCampaignsStatus(options?: { liveProbe?: boolean })
     return {
       ...baseStatus,
       liveProbeExecuted: false,
+      diagnosticState: "api_key_configured_unprobed" as string,
       message: "Server environment variables checked without probing UGC Africa upstream."
     };
   }
@@ -907,16 +943,7 @@ export async function getBrandCampaignsStatus(options?: { liveProbe?: boolean })
   };
 }
 
-export async function discoverBrandCampaigns(params: {
-  search?: string;
-  platform?: string;
-  payoutType?: string;
-  campaignType?: string;
-  country?: string;
-  sort?: string;
-  page?: number;
-  limit?: number;
-}) {
+async function discoverUgcAfricaCampaigns(params: ProviderDiscoverParams): Promise<ProviderDiscoverResult> {
   const safeLimit = Math.min(50, Math.max(1, Number(params.limit) || 20));
   const safePage = Math.max(1, Number(params.page) || 1);
 
@@ -947,7 +974,7 @@ export async function discoverBrandCampaigns(params: {
       configured: isUgcAfricaConfigured(),
       code: result.code,
       error: result.message,
-      campaigns: [] as NormalizedBrandCampaign[]
+      campaigns: []
     };
   }
 
@@ -955,10 +982,10 @@ export async function discoverBrandCampaigns(params: {
   const campaigns = rawItems
     .map(normalizeCampaign)
     .filter(
-      (c): c is NormalizedBrandCampaign =>
+      (c): c is NormalizedMultiProviderCampaign =>
         c !== null &&
         !["DRAFT", "PAUSED", "CANCELLED", "CANCELED", "COMPLETED", "EXPIRED"].includes(c.status)
-    );
+    ) as NormalizedMultiProviderCampaign[];
 
   if (rawItems.length > 0 && campaigns.length === 0) {
     const topLevelKeys = getTopLevelKeys(result.data);
@@ -974,7 +1001,7 @@ export async function discoverBrandCampaigns(params: {
       configured: true,
       code: "RESPONSE_PARSING_MISMATCH",
       error: "UGC Africa returned campaign records, but Creator X could not parse them cleanly. Check /api/campaigns/status for diagnostics.",
-      campaigns: [] as NormalizedBrandCampaign[]
+      campaigns: []
     };
   }
 
@@ -1011,6 +1038,147 @@ export async function discoverBrandCampaigns(params: {
     limit: asNumber(meta.limit) ?? safeLimit,
     total,
     hasMore
+  };
+}
+
+export async function getBrandCampaignsStatus(options?: { liveProbe?: boolean; provider?: string }) {
+  const ugcStatus = await getUgcAfricaStatusDetails({ liveProbe: options?.liveProbe });
+  const adapters = getOrderedRegisteredProviders();
+  const providerStatuses: ProviderStatusEntry[] = await Promise.all(
+    adapters.map((adapter) => adapter.getStatus({ liveProbe: options?.liveProbe }))
+  );
+
+  const readyProviders = providerStatuses.filter((p) => p.status === "ready").map((p) => p.id);
+  const notReadyProviders = providerStatuses.filter((p) => p.status !== "ready").map((p) => p.id);
+
+  let requestedProviderStatus: ProviderStatusEntry | undefined;
+  let invalidProvider = false;
+  if (options?.provider && options.provider.trim().toLowerCase() !== "all") {
+    const normalized = normalizeProviderId(options.provider);
+    if (!normalized) {
+      invalidProvider = true;
+    } else {
+      requestedProviderStatus = providerStatuses.find((p) => p.id === normalized);
+    }
+  }
+
+  return {
+    ...ugcStatus,
+    ...(invalidProvider
+      ? {
+          code: "INVALID_PROVIDER",
+          providerError: `Unsupported provider '${options?.provider}'. Supported providers: ${adapters.map((a) => a.id).join(", ")}.`
+        }
+      : {}),
+    ...(requestedProviderStatus ? { selectedProvider: requestedProviderStatus } : {}),
+    providers: providerStatuses,
+    readyProviders,
+    notReadyProviders
+  };
+}
+
+export async function discoverBrandCampaigns(
+  params: ProviderDiscoverParams & { provider?: string }
+) {
+  const safeLimit = Math.min(50, Math.max(1, Number(params.limit) || 20));
+  const safePage = Math.max(1, Number(params.page) || 1);
+  const adapters = getOrderedRegisteredProviders();
+
+  const rawProviderFilter = typeof params.provider === "string" ? params.provider.trim() : "";
+  if (rawProviderFilter && rawProviderFilter.toLowerCase() !== "all") {
+    const targetId = normalizeProviderId(rawProviderFilter);
+    if (!targetId) {
+      const providers = await Promise.all(adapters.map((a) => a.getStatus({ liveProbe: false })));
+      return {
+        status: 400,
+        success: false,
+        configured: isUgcAfricaConfigured(),
+        code: "INVALID_PROVIDER",
+        error: `Unsupported campaign provider '${rawProviderFilter}'.`,
+        campaigns: [] as NormalizedBrandCampaign[],
+        providers
+      };
+    }
+
+    const adapter = getCampaignProviderAdapter(targetId);
+    const providers = await Promise.all(adapters.map((a) => a.getStatus({ liveProbe: false })));
+    if (!adapter || adapter.status !== "ready") {
+      const res = adapter
+        ? await adapter.discover(params)
+        : {
+            status: 501,
+            success: false,
+            configured: false,
+            code: "PROVIDER_NOT_READY",
+            error: "Campaign provider is not ready.",
+            campaigns: []
+          };
+      return {
+        ...res,
+        providers
+      };
+    }
+
+    const singleRes = await adapter.discover(params);
+    return {
+      ...singleRes,
+      deduplicatedCount: 0,
+      providers
+    };
+  }
+
+  // Unified discovery across all READY providers (and report NOT_READY providers in metadata)
+  const readyAdapters = adapters.filter((a) => a.status === "ready" && a.supportsDiscovery);
+  const [discoverResults, providerStatuses] = await Promise.all([
+    Promise.all(readyAdapters.map(async (adapter) => ({ adapter, result: await adapter.discover(params) }))),
+    Promise.all(adapters.map((a) => a.getStatus({ liveProbe: false })))
+  ]);
+
+  const succeeded = discoverResults.filter((item) => item.result.success);
+  if (succeeded.length === 0) {
+    const primaryFailure = discoverResults[0]?.result;
+    return {
+      status: primaryFailure?.status || 503,
+      success: false,
+      configured: Boolean(primaryFailure?.configured),
+      code: primaryFailure?.code || "UGC_NOT_CONFIGURED",
+      error:
+        primaryFailure?.error ||
+        "No connected campaign providers are currently available.",
+      campaigns: [] as NormalizedBrandCampaign[],
+      providers: providerStatuses
+    };
+  }
+
+  const mergedCampaigns: NormalizedMultiProviderCampaign[] = [];
+  let maxReportedTotal = 0;
+  let anyHasMore = false;
+
+  for (const item of succeeded) {
+    mergedCampaigns.push(...item.result.campaigns);
+    if (typeof item.result.total === "number" && item.result.total > maxReportedTotal) {
+      maxReportedTotal = item.result.total;
+    }
+    if (item.result.hasMore) anyHasMore = true;
+  }
+
+  const deduped = deduplicateMultiProviderCampaigns(mergedCampaigns);
+  const activeCampaigns = deduped.campaigns.filter(
+    (c) => !["DRAFT", "PAUSED", "CANCELLED", "CANCELED", "COMPLETED", "EXPIRED"].includes(c.status)
+  );
+  const total = Math.max(activeCampaigns.length, maxReportedTotal);
+
+  return {
+    status: 200,
+    success: true,
+    configured: true,
+    campaigns: activeCampaigns as NormalizedBrandCampaign[],
+    deduplicatedCount: deduped.deduplicatedCount,
+    page: succeeded.length === 1 && typeof succeeded[0].result.page === "number" ? succeeded[0].result.page : safePage,
+    limit: succeeded.length === 1 && typeof succeeded[0].result.limit === "number" ? succeeded[0].result.limit : safeLimit,
+    total,
+    hasMore: anyHasMore || safePage * safeLimit < total,
+    providers: providerStatuses
   };
 }
 
@@ -1073,11 +1241,17 @@ export async function listMyBrandCampaignSlots(
   const syncUpdates: Array<Promise<void>> = [];
 
   for (const row of dbRows) {
-    const live = (row.slot_id && ugcBySlotId.get(row.slot_id)) || ugcByCampaignId.get(row.campaign_id);
+    const rowProvider = asString(row.provider, "ugc_africa").toLowerCase() || "ugc_africa";
+    const live =
+      rowProvider === "ugc_africa"
+        ? (row.slot_id && ugcBySlotId.get(row.slot_id)) || ugcByCampaignId.get(row.campaign_id)
+        : undefined;
     const snap = row.campaign_snapshot && typeof row.campaign_snapshot === "object" ? row.campaign_snapshot : {};
     if (live) {
       mergedMap.set(live.id, {
         ...live,
+        provider: rowProvider,
+        providerName: getProviderDisplayName(rowProvider),
         campaignTitle: live.campaignTitle || row.campaign_title || snap.title || "Brand Campaign",
         brandName: live.brandName || row.brand_name || snap.brandName || "Brand Advertiser",
         instructions: live.instructions || asString(snap.description) || undefined,
@@ -1123,6 +1297,8 @@ export async function listMyBrandCampaignSlots(
       mergedMap.set(row.slot_id || row.campaign_id, {
         id: row.slot_id || row.campaign_id,
         campaignId: row.campaign_id,
+        provider: rowProvider,
+        providerName: getProviderDisplayName(rowProvider),
         campaignTitle: row.campaign_title || snap.title || "Brand Campaign",
         brandName: row.brand_name || snap.brandName || "Brand Advertiser",
         campaignType: row.campaign_type || snap.campaignType || undefined,
@@ -1189,6 +1365,7 @@ export async function listMyBrandCampaignSlots(
 export async function reserveCampaignSlot(
   campaignIdRaw: string,
   body: {
+    provider?: string;
     deviceFingerprint?: string;
     campaignSnapshot?: Partial<NormalizedBrandCampaign>;
   },
@@ -1212,6 +1389,42 @@ export async function reserveCampaignSlot(
       error: "Invalid campaign identifier."
     };
   }
+
+  const requestedProvider = body?.provider || body?.campaignSnapshot?.provider || "ugc_africa";
+  const providerId = normalizeProviderId(requestedProvider);
+  if (!providerId) {
+    return {
+      status: 400,
+      success: false,
+      code: "INVALID_PROVIDER",
+      error: `Unsupported campaign provider '${String(requestedProvider)}'.`
+    };
+  }
+
+  const adapter = getCampaignProviderAdapter(providerId);
+  if (!adapter || adapter.status !== "ready" || !adapter.reserve) {
+    const statusInfo = adapter ? await adapter.getStatus({ liveProbe: false }) : null;
+    return {
+      status: 501,
+      success: false,
+      code: "PROVIDER_NOT_READY",
+      error: statusInfo?.message || "This campaign provider is not ready for applications yet."
+    };
+  }
+
+  const providerCampaignId = asString(body?.campaignSnapshot?.providerCampaignId) || campaignId;
+  return adapter.reserve(providerCampaignId, body, auth);
+}
+
+async function reserveUgcAfricaCampaignSlot(
+  campaignId: string,
+  body: {
+    provider?: string;
+    deviceFingerprint?: string;
+    campaignSnapshot?: Partial<NormalizedBrandCampaign>;
+  },
+  auth: MusicAuthIdentity & { bearerToken?: string }
+) {
 
   const serviceSb = getServiceSupabaseClient();
   const readSb = serviceSb || getUserSupabaseClient(auth.bearerToken);
@@ -1443,10 +1656,11 @@ export async function submitCampaignSlotPost(
       error: "Database verification is unavailable. Configure Supabase environment variables before submitting post links."
     };
   }
+  let slotProvider: CampaignProviderId = "ugc_africa";
   try {
     const { data: owned, error: ownedErr } = await ownershipSb
       .from("brand_campaign_applications")
-      .select("id, user_id")
+      .select("id, user_id, provider")
       .eq("slot_id", slotId)
       .maybeSingle();
     if (ownedErr) {
@@ -1466,6 +1680,7 @@ export async function submitCampaignSlotPost(
         error: "You do not have permission to submit content for this slot."
       };
     }
+    slotProvider = normalizeProviderId(owned.provider || "ugc_africa") || "ugc_africa";
   } catch (err: any) {
     console.error("[UGC Campaigns Submit Ownership Check Exception]:", err?.message || err);
     return {
@@ -1474,6 +1689,20 @@ export async function submitCampaignSlotPost(
       code: "OWNERSHIP_CHECK_FAILED",
       error: "Unable to verify slot ownership right now. Please try again."
     };
+  }
+
+  if (slotProvider !== "ugc_africa") {
+    const adapter = getCampaignProviderAdapter(slotProvider);
+    if (!adapter || adapter.status !== "ready" || !adapter.submit) {
+      const statusInfo = adapter ? await adapter.getStatus({ liveProbe: false }) : null;
+      return {
+        status: 501,
+        success: false,
+        code: "PROVIDER_NOT_READY",
+        error: statusInfo?.message || "Submissions are not yet enabled for this provider."
+      };
+    }
+    return adapter.submit(slotId, body, auth);
   }
 
   const idempotencyKey = `cxsub_${crypto
@@ -1572,10 +1801,11 @@ export async function getBrandCampaignSlotEarnings(
       error: "Database verification is unavailable. Configure Supabase environment variables before viewing slot earnings."
     };
   }
+  let slotProvider: CampaignProviderId = "ugc_africa";
   try {
     const { data: owned, error: ownedErr } = await ownershipSb
       .from("brand_campaign_applications")
-      .select("id, user_id")
+      .select("id, user_id, provider")
       .eq("slot_id", slotId)
       .maybeSingle();
     if (ownedErr) {
@@ -1595,6 +1825,7 @@ export async function getBrandCampaignSlotEarnings(
         error: "You do not have permission to view earnings for this slot."
       };
     }
+    slotProvider = normalizeProviderId(owned.provider || "ugc_africa") || "ugc_africa";
   } catch (err: any) {
     console.error("[UGC Campaigns Earnings Ownership Check Exception]:", err?.message || err);
     return {
@@ -1603,6 +1834,20 @@ export async function getBrandCampaignSlotEarnings(
       code: "OWNERSHIP_CHECK_FAILED",
       error: "Unable to verify slot ownership right now. Please try again."
     };
+  }
+
+  if (slotProvider !== "ugc_africa") {
+    const adapter = getCampaignProviderAdapter(slotProvider);
+    if (!adapter || adapter.status !== "ready" || !adapter.getSlotEarnings) {
+      const statusInfo = adapter ? await adapter.getStatus({ liveProbe: false }) : null;
+      return {
+        status: 501,
+        success: false,
+        code: "PROVIDER_NOT_READY",
+        error: statusInfo?.message || "Slot earnings sync is not yet enabled for this provider."
+      };
+    }
+    return adapter.getSlotEarnings(slotId, auth);
   }
 
   const result = await callUgcGateway(
@@ -1905,3 +2150,75 @@ export async function processUgcWebhookEvent(options: {
 
   return { status: 200, success: true, received: true, trigger, eventId };
 }
+
+export const ugcAfricaProviderAdapter: CampaignProviderAdapter = {
+  id: "ugc_africa",
+  name: "UGC Africa",
+  status: "ready",
+  authMethod: "bearer_api_key",
+  supportsDiscovery: true,
+  supportsApply: true,
+  supportsStatusSync: true,
+  requiredEnvVars: [
+    "UGC_AFRICA_API_KEY",
+    "UGC_AFRICA_BASE_URL",
+    "UGC_AFRICA_WEBHOOK_SECRET"
+  ],
+  documentationUrl: "https://developer.ugc.africa/en/docs",
+  isConfigured: isUgcAfricaConfigured,
+  async getStatus(options?: { liveProbe?: boolean }): Promise<ProviderStatusEntry> {
+    const d = (await getUgcAfricaStatusDetails({ liveProbe: options?.liveProbe === true })) as Record<string, any>;
+    const configured = Boolean(d.configured);
+    const liveProbeExecuted = Boolean(d.liveProbeExecuted);
+    const readyForLiveUse = configured && (!liveProbeExecuted || d.upstreamStatus === 200);
+    return {
+      id: "ugc_africa",
+      name: "UGC Africa",
+      status: "ready",
+      configured,
+      readyForLiveUse,
+      supportsDiscovery: true,
+      supportsApply: true,
+      supportsStatusSync: true,
+      authMethod: "bearer_api_key",
+      requiredEnvVars: [
+        "UGC_AFRICA_API_KEY",
+        "UGC_AFRICA_BASE_URL",
+        "UGC_AFRICA_WEBHOOK_SECRET"
+      ],
+      diagnosticState: String(d.diagnosticState || (configured ? "api_key_configured" : "api_key_missing")),
+      upstreamStatus: (d as any).upstreamStatus,
+      upstreamCode: (d as any).upstreamCode,
+      requiredScopes: (d as any).requiredScopes,
+      grantedScopes: (d as any).grantedScopes,
+      rawCampaignCount: (d as any).rawCampaignCount,
+      parsedCampaignCount: (d as any).parsedCampaignCount,
+      totalAvailable: (d as any).totalAvailable,
+      documentationUrl: "https://developer.ugc.africa/en/docs",
+      message: d.message
+    };
+  },
+  discover: discoverUgcAfricaCampaigns,
+  reserve: reserveUgcAfricaCampaignSlot,
+  submit: async (slotId, body, auth) => submitCampaignSlotPost(slotId, body, auth),
+  getSlotEarnings: async (slotId, auth) => getBrandCampaignSlotEarnings(slotId, auth)
+};
+
+registerCampaignProvider(ugcAfricaProviderAdapter);
+
+export function getOrderedRegisteredProviders(): CampaignProviderAdapter[] {
+  const order: CampaignProviderId[] = ["ugc_africa", "dali", "outloud", "tiktok_one"];
+  const all = getRegisteredCampaignProviders();
+  const byId = new Map(all.map((p) => [p.id, p]));
+  const ordered: CampaignProviderAdapter[] = [];
+  for (const id of order) {
+    const adapter = byId.get(id);
+    if (adapter) ordered.push(adapter);
+  }
+  for (const p of all) {
+    if (!order.includes(p.id)) ordered.push(p);
+  }
+  return ordered;
+}
+
+export { normalizeProviderId };

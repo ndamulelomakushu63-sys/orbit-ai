@@ -106,8 +106,25 @@ export function formatSlotStatusLabel(status?: string): string {
   }
 }
 
+export interface ProviderSummary {
+  id: string;
+  name: string;
+  status: 'ready' | 'not_ready';
+  configured: boolean;
+  readyForLiveUse: boolean;
+  supportsDiscovery: boolean;
+  supportsApply: boolean;
+  message?: string;
+  requiredEnvVars?: string[];
+  missingRequirements?: string[];
+}
+
 export interface BrandCampaign {
   id: string;
+  provider?: string;
+  providerName?: string;
+  providerCampaignId?: string;
+  supportsApply?: boolean;
   title: string;
   brandName: string;
   brandLogoUrl?: string;
@@ -142,6 +159,8 @@ export interface BrandCampaign {
 export interface BrandCampaignSlot {
   id: string;
   campaignId: string;
+  provider?: string;
+  providerName?: string;
   campaignTitle: string;
   brandName: string;
   campaignType?: string;
@@ -192,13 +211,21 @@ export class CampaignApiError extends Error {
   status: number;
   code: string;
   configured?: boolean;
+  providers?: ProviderSummary[];
 
-  constructor(message: string, status: number, code: string, configured?: boolean) {
+  constructor(
+    message: string,
+    status: number,
+    code: string,
+    configured?: boolean,
+    providers?: ProviderSummary[]
+  ) {
     super(message);
     this.name = 'CampaignApiError';
     this.status = status;
     this.code = code;
     this.configured = configured;
+    this.providers = providers;
   }
 }
 
@@ -209,6 +236,7 @@ function authHeaders(token?: string | null): Record<string, string> {
 }
 
 export async function fetchDiscoverCampaigns(params: {
+  provider?: string;
   search?: string;
   platform?: string;
   payoutType?: string;
@@ -224,8 +252,11 @@ export async function fetchDiscoverCampaigns(params: {
   total: number;
   hasMore: boolean;
   configured: boolean;
+  deduplicatedCount: number;
+  providers: ProviderSummary[];
 }> {
   const qs = new URLSearchParams();
+  if (params.provider) qs.set('provider', params.provider);
   if (params.search) qs.set('search', params.search);
   if (params.platform) qs.set('platform', params.platform);
   if (params.payoutType) qs.set('payoutType', params.payoutType);
@@ -242,12 +273,14 @@ export async function fetchDiscoverCampaigns(params: {
     headers: { Accept: 'application/json' }
   });
   const data = await res.json().catch(() => ({}));
+  const providers: ProviderSummary[] = Array.isArray(data?.providers) ? data.providers : [];
   if (!res.ok || !data?.success) {
     throw new CampaignApiError(
       data?.error || 'Unable to load brand campaigns right now.',
       res.status,
       data?.code || `HTTP_${res.status}`,
-      data?.configured
+      data?.configured,
+      providers
     );
   }
   const campaigns = Array.isArray(data.campaigns) ? data.campaigns : [];
@@ -260,7 +293,9 @@ export async function fetchDiscoverCampaigns(params: {
     limit,
     total,
     hasMore: typeof data.hasMore === 'boolean' ? data.hasMore : page * limit < total,
-    configured: Boolean(data.configured)
+    configured: Boolean(data.configured),
+    deduplicatedCount: Number(data.deduplicatedCount || 0),
+    providers
   };
 }
 
@@ -304,8 +339,11 @@ export async function reserveBrandCampaignSlot(
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
+      provider: campaign.provider || 'ugc_africa',
       campaignSnapshot: {
         id: campaign.id,
+        provider: campaign.provider || 'ugc_africa',
+        providerCampaignId: campaign.providerCampaignId || campaign.id,
         title: campaign.title,
         brandName: campaign.brandName,
         description: campaign.description,

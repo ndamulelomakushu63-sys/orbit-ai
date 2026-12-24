@@ -29,7 +29,8 @@ import {
   submitCampaignSlotPost,
   getBrandCampaignSlotEarnings,
   getCreatorUgcEarningsSummary,
-  processUgcWebhookEvent
+  processUgcWebhookEvent,
+  normalizeProviderId
 } from "./src/services/ugc-campaigns-backend";
 import AdmZip from "adm-zip";
 import { NATIVE_FILES } from "./src/nativeCodeData";
@@ -1291,7 +1292,8 @@ app.get("/api/campaigns/status", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json(
     await getBrandCampaignsStatus({
-      liveProbe: req.query?.probe !== "false"
+      liveProbe: req.query?.probe !== "false",
+      provider: typeof req.query.provider === "string" ? req.query.provider : undefined
     })
   );
 });
@@ -1299,6 +1301,7 @@ app.get("/api/campaigns/status", async (req, res) => {
 app.get("/api/campaigns/discover", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const result = await discoverBrandCampaigns({
+    provider: typeof req.query.provider === "string" ? req.query.provider : undefined,
     search: typeof req.query.search === "string" ? req.query.search : undefined,
     platform: typeof req.query.platform === "string" ? req.query.platform : undefined,
     payoutType: typeof req.query.payoutType === "string" ? req.query.payoutType : undefined,
@@ -1343,6 +1346,24 @@ app.get("/api/campaigns/earnings", async (req, res) => {
 });
 
 app.post("/api/campaigns/webhook", async (req: any, res) => {
+  const webhookProviderRaw = typeof req.query?.provider === "string" ? req.query.provider : undefined;
+  if (webhookProviderRaw) {
+    const providerId = normalizeProviderId(webhookProviderRaw);
+    if (!providerId) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_PROVIDER",
+        error: `Unsupported webhook provider '${webhookProviderRaw}'.`
+      });
+    }
+    if (providerId !== "ugc_africa") {
+      return res.status(501).json({
+        success: false,
+        code: "PROVIDER_NOT_READY",
+        error: `Webhooks for provider '${providerId}' are not enabled yet.`
+      });
+    }
+  }
   const rawBody: Buffer = Buffer.isBuffer(req.rawBody)
     ? req.rawBody
     : Buffer.from(JSON.stringify(req.body || {}), "utf8");

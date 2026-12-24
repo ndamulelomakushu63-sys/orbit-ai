@@ -13,6 +13,7 @@ import {
   BrandCampaignEarningsSummary,
   BrandCampaignSlot,
   CampaignApiError,
+  ProviderSummary,
   SCREENSHOT_ONLY_PLATFORM_IDS,
   SUPPORTED_CAMPAIGN_PLATFORMS,
   fetchBrandCampaignEarnings,
@@ -26,6 +27,13 @@ import {
   reserveBrandCampaignSlot,
   submitBrandCampaignPost
 } from '../../services/campaignsApi';
+
+const DEFAULT_PROVIDER_OPTIONS: Array<{ id: string; name: string; status: 'ready' | 'not_ready' }> = [
+  { id: 'ugc_africa', name: 'UGC Africa', status: 'ready' },
+  { id: 'dali', name: 'DALI', status: 'not_ready' },
+  { id: 'outloud', name: 'OutLoud', status: 'not_ready' },
+  { id: 'tiktok_one', name: 'TikTok One', status: 'not_ready' }
+];
 
 type CampaignsTab = 'discover' | 'applications' | 'earnings';
 
@@ -56,8 +64,10 @@ export const BrandCampaignsScreen: React.FC = () => {
   // Discover state
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const [providerFilter, setProviderFilter] = useState('');
   const [platformFilter, setPlatformFilter] = useState('');
   const [payoutFilter, setPayoutFilter] = useState('');
+  const [providersMeta, setProvidersMeta] = useState<ProviderSummary[]>([]);
   const [campaigns, setCampaigns] = useState<BrandCampaign[]>([]);
   const [discoverPage, setDiscoverPage] = useState(1);
   const [discoverTotal, setDiscoverTotal] = useState(0);
@@ -110,6 +120,7 @@ export const BrandCampaignsScreen: React.FC = () => {
     setDiscoverError(null);
     try {
       const res = await fetchDiscoverCampaigns({
+        provider: providerFilter || undefined,
         search: appliedSearch || undefined,
         platform: platformFilter || undefined,
         payoutType: payoutFilter || undefined,
@@ -119,19 +130,25 @@ export const BrandCampaignsScreen: React.FC = () => {
       setCampaigns(res.campaigns);
       setDiscoverTotal(res.total);
       setDiscoverHasMore(res.hasMore);
+      if (res.providers.length > 0) {
+        setProvidersMeta(res.providers);
+      }
     } catch (err: any) {
       const message =
         err instanceof CampaignApiError
           ? err.message
           : 'Unable to load brand campaigns right now. Please try again.';
       const code = err instanceof CampaignApiError ? err.code : undefined;
+      if (err instanceof CampaignApiError && err.providers && err.providers.length > 0) {
+        setProvidersMeta(err.providers);
+      }
       setCampaigns([]);
       setDiscoverHasMore(false);
       setDiscoverError({ message, code });
     } finally {
       setDiscoverLoading(false);
     }
-  }, [appliedSearch, platformFilter, payoutFilter, discoverPage]);
+  }, [providerFilter, appliedSearch, platformFilter, payoutFilter, discoverPage]);
 
   const loadMySlots = useCallback(async () => {
     if (!isAuthenticated) {
@@ -346,8 +363,10 @@ export const BrandCampaignsScreen: React.FC = () => {
       Boolean(selectedCampaign.expiresAt && new Date(selectedCampaign.expiresAt).getTime() < Date.now());
     const isSoldOut =
       selectedCampaign.remainingSlots !== null && selectedCampaign.remainingSlots <= 0;
-    const canApply = !existingSlot && !isExpired && !isSoldOut;
+    const supportsApply = selectedCampaign.supportsApply !== false;
+    const canApply = supportsApply && !existingSlot && !isExpired && !isSoldOut;
     const expiryLabel = formatShortDate(selectedCampaign.expiresAt);
+    const providerLabel = selectedCampaign.providerName || 'UGC Africa';
 
     return (
       <div className="h-full w-full bg-white text-black overflow-y-auto overflow-x-hidden pb-24">
@@ -387,6 +406,8 @@ export const BrandCampaignsScreen: React.FC = () => {
               )}
               <div className="min-w-0">
                 <p className="text-xs text-neutral-500">
+                  {providerLabel}
+                  <span aria-hidden="true"> · </span>
                   {selectedCampaign.brandName}
                   <span aria-hidden="true"> · </span>
                   {formatCampaignTypeLabel(selectedCampaign.campaignType)}
@@ -640,7 +661,7 @@ export const BrandCampaignsScreen: React.FC = () => {
           {/* Primary Action */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
             <p className="text-xs text-neutral-500 max-w-md leading-relaxed">
-              Participation, verification, and payouts are managed through UGC Africa. Creator X does not deduct any unconfirmed commission from your payout.
+              Participation, verification, and payouts are managed through {providerLabel}. Creator X does not deduct any unconfirmed commission from your payout.
             </p>
 
             {existingSlot ? (
@@ -663,6 +684,8 @@ export const BrandCampaignsScreen: React.FC = () => {
               >
                 {isApplying
                   ? 'Reserving slot...'
+                  : !supportsApply
+                  ? 'Applications unavailable'
                   : isExpired
                   ? 'Campaign closed'
                   : isSoldOut
@@ -772,7 +795,24 @@ export const BrandCampaignsScreen: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <select
+                  aria-label="Filter by provider"
+                  value={providerFilter}
+                  onChange={(e) => {
+                    setDiscoverPage(1);
+                    setProviderFilter(e.target.value);
+                  }}
+                  className="min-h-[40px] bg-white border border-neutral-300 focus:border-black px-2.5 text-xs text-black outline-none cursor-pointer"
+                >
+                  <option value="">All providers</option>
+                  {(providersMeta.length > 0 ? providersMeta : DEFAULT_PROVIDER_OPTIONS).map((prov) => (
+                    <option key={prov.id} value={prov.id}>
+                      {prov.status === 'not_ready' ? `${prov.name} (Not ready)` : prov.name}
+                    </option>
+                  ))}
+                </select>
+
                 <select
                   aria-label="Filter by platform"
                   value={platformFilter}
@@ -810,19 +850,32 @@ export const BrandCampaignsScreen: React.FC = () => {
             {/* Results / States */}
             {discoverLoading ? (
               <div className="py-16 text-center text-xs text-neutral-500">
-                Loading campaigns from UGC Africa...
+                Loading campaigns...
               </div>
             ) : discoverError ? (
               <div className="py-12 border-y border-neutral-200 space-y-3">
                 <h2 className="text-sm font-semibold text-black">
                   {discoverError.code === 'UGC_NOT_CONFIGURED'
-                    ? 'UGC Africa connection required'
+                    ? 'Campaign provider connection required'
+                    : discoverError.code === 'PROVIDER_NOT_READY'
+                    ? 'Provider integration not ready'
                     : 'Unable to load campaigns'}
                 </h2>
                 <p className="text-[13px] text-neutral-600 max-w-xl leading-relaxed">
                   {discoverError.message}
                 </p>
-                {discoverError.code !== 'UGC_NOT_CONFIGURED' && (
+                {discoverError.code === 'PROVIDER_NOT_READY' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscoverPage(1);
+                      setProviderFilter('');
+                    }}
+                    className="min-h-[40px] px-4 bg-black text-white text-xs font-semibold hover:bg-neutral-800 transition-colors cursor-pointer"
+                  >
+                    Show active providers
+                  </button>
+                ) : discoverError.code !== 'UGC_NOT_CONFIGURED' ? (
                   <button
                     type="button"
                     onClick={loadCampaigns}
@@ -830,22 +883,23 @@ export const BrandCampaignsScreen: React.FC = () => {
                   >
                     Try again
                   </button>
-                )}
+                ) : null}
               </div>
             ) : campaigns.length === 0 ? (
               <div className="py-16 border-y border-neutral-200 text-center space-y-2">
                 <h2 className="text-sm font-semibold text-black">No campaigns available</h2>
                 <p className="text-[13px] text-neutral-500 max-w-md mx-auto leading-relaxed">
-                  {appliedSearch || platformFilter || payoutFilter
-                    ? 'No live campaigns match your current filters. Try clearing your search or selecting all platforms.'
-                    : 'There are currently no open campaigns returned by UGC Africa. Check back soon.'}
+                  {appliedSearch || providerFilter || platformFilter || payoutFilter
+                    ? 'No live campaigns match your current filters. Try clearing your search or selecting all providers.'
+                    : 'There are currently no open campaigns returned by connected providers. Check back soon.'}
                 </p>
-                {(appliedSearch || platformFilter || payoutFilter) && (
+                {(appliedSearch || providerFilter || platformFilter || payoutFilter) && (
                   <button
                     type="button"
                     onClick={() => {
                       setSearchInput('');
                       setAppliedSearch('');
+                      setProviderFilter('');
                       setPlatformFilter('');
                       setPayoutFilter('');
                     }}
@@ -909,6 +963,8 @@ export const BrandCampaignsScreen: React.FC = () => {
                         )}
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <p className="text-xs text-neutral-500 truncate">
+                            {campaign.providerName || 'UGC Africa'}
+                            <span aria-hidden="true"> · </span>
                             {campaign.brandName}
                             <span aria-hidden="true"> · </span>
                             {formatCampaignTypeLabel(campaign.campaignType)}
@@ -1071,6 +1127,8 @@ export const BrandCampaignsScreen: React.FC = () => {
                           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                             <div className="min-w-0 space-y-1">
                               <p className="text-xs text-neutral-500">
+                                {slot.providerName || 'UGC Africa'}
+                                <span aria-hidden="true"> · </span>
                                 {slot.brandName}
                                 <span aria-hidden="true"> · </span>
                                 <span className="text-black font-medium">
