@@ -7,6 +7,7 @@ import { InboxScreen } from '../screens/creatorx/InboxScreen';
 import { ProfileScreen } from '../screens/creatorx/ProfileScreen';
 import { ArenaScreen } from '../screens/creatorx/ArenaScreen';
 import { BrandCampaignsScreen } from '../screens/creatorx/BrandCampaignsScreen';
+import { MobileDataScreen } from '../screens/creatorx/MobileDataScreen';
 import { CreatorXBottomNav } from '../components/creatorx/BottomNav';
 import { SearchModal } from '../components/creatorx/SearchModal';
 import { CommentsDrawer } from '../components/creatorx/CommentsDrawer';
@@ -51,6 +52,8 @@ export const AppNavigator: React.FC = () => {
         return <ArenaScreen />;
       case 'campaigns':
         return <BrandCampaignsScreen />;
+      case 'mobile':
+        return <MobileDataScreen />;
       case 'about':
       case 'contact':
       case 'privacy':

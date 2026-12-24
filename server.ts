@@ -32,6 +32,15 @@ import {
   processUgcWebhookEvent,
   normalizeProviderId
 } from "./src/services/ugc-campaigns-backend";
+import {
+  getMobileDataStatus,
+  listMobileDataBundles,
+  listMyMobileOrders,
+  getMobileOrderByReference,
+  initiateMobileDataPurchase,
+  verifyMobileOrderStatus,
+  processMobileWebhookEvent
+} from "./src/services/mobile-backend";
 import AdmZip from "adm-zip";
 import { NATIVE_FILES } from "./src/nativeCodeData";
 import { CREATOR_GUIDES } from "./src/data/guidesData";
@@ -50,7 +59,11 @@ app.use(
   express.json({
     limit: "50mb",
     verify: (req: any, _res, buf) => {
-      if (req?.originalUrl && String(req.originalUrl).startsWith("/api/campaigns/webhook")) {
+      if (
+        req?.originalUrl &&
+        (String(req.originalUrl).startsWith("/api/campaigns/webhook") ||
+          String(req.originalUrl).startsWith("/api/mobile/webhook"))
+      ) {
         req.rawBody = Buffer.from(buf);
       }
     }
@@ -1376,6 +1389,75 @@ app.post("/api/campaigns/webhook", async (req: any, res) => {
       ? req.headers["x-ugc-event-id"]
       : undefined;
   const result = await processUgcWebhookEvent({
+    rawBody,
+    signatureHeader,
+    eventIdHeader
+  });
+  res.status(result.status).json(result);
+});
+
+// ============================================================================
+// Creator X Mobile — Prepaid Mobile Data Service Routes
+// ============================================================================
+app.get("/api/mobile/status", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(getMobileDataStatus());
+});
+
+app.get("/api/mobile/bundles", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const network = typeof req.query.network === "string" ? req.query.network : undefined;
+  const result = await listMobileDataBundles(network);
+  res.status(result.status).json(result);
+});
+
+app.get("/api/mobile/orders", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const statusFilter = typeof req.query.status === "string" ? req.query.status : undefined;
+  const result = await listMyMobileOrders(auth, statusFilter);
+  res.status(result.status).json(result);
+});
+
+app.get("/api/mobile/orders/:reference", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const result = await getMobileOrderByReference(req.params.reference, auth);
+  res.status(result.status).json(result);
+});
+
+app.post("/api/mobile/orders/:reference/verify", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const result = await verifyMobileOrderStatus(req.params.reference, auth);
+  res.status(result.status).json(result);
+});
+
+app.post("/api/mobile/checkout", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const result = await initiateMobileDataPurchase(req.body || {}, auth);
+  res.status(result.status).json(result);
+});
+
+app.post("/api/mobile/webhook", async (req: any, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const rawBody: Buffer = Buffer.isBuffer(req.rawBody)
+    ? req.rawBody
+    : Buffer.from(JSON.stringify(req.body || {}), "utf8");
+  const signatureHeader =
+    typeof req.headers["x-mobile-signature"] === "string"
+      ? req.headers["x-mobile-signature"]
+      : typeof req.headers["x-webhook-signature"] === "string"
+      ? req.headers["x-webhook-signature"]
+      : undefined;
+  const eventIdHeader =
+    typeof req.headers["x-mobile-event-id"] === "string"
+      ? req.headers["x-mobile-event-id"]
+      : typeof req.headers["x-webhook-event-id"] === "string"
+      ? req.headers["x-webhook-event-id"]
+      : undefined;
+  const result = await processMobileWebhookEvent({
     rawBody,
     signatureHeader,
     eventIdHeader
@@ -4107,6 +4189,14 @@ async function setupVite() {
       title: "Brand Campaigns | Creator X",
       description: "Discover brand campaigns, review requirements, apply for slots, and track verified earnings on Creator X."
     },
+    "/mobile": {
+      title: "Creator X Mobile | Affordable Mobile Data",
+      description: "Purchase affordable South African mobile data bundles for MTN, Vodacom, Cell C, and Telkom directly through Creator X."
+    },
+    "/creator-x-mobile": {
+      title: "Creator X Mobile | Affordable Mobile Data",
+      description: "Purchase affordable South African mobile data bundles for MTN, Vodacom, Cell C, and Telkom directly through Creator X."
+    },
     "/create": {
       title: "Create Video | Creator X",
       description: "Record or upload short-form videos and submit entries to live Creator X Arena tournaments."
@@ -4189,6 +4279,8 @@ async function setupVite() {
     "/tournaments",
     "/campaigns",
     "/brand-campaigns",
+    "/mobile",
+    "/creator-x-mobile",
     "/messages",
     "/chats",
     "/direct",

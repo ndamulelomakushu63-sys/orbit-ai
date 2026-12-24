@@ -24,7 +24,8 @@ import {
   Flag,
   Cookie,
   BookOpen,
-  Briefcase
+  Briefcase,
+  Smartphone
 } from 'lucide-react';
 import { useCreatorX, CreatorXTab } from '../../../services/creatorxState';
 import { VerifiedBadge } from '../VerifiedBadge';
@@ -143,8 +144,8 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
             </div>
           </div>
 
-          {/* Brand Campaigns Destination (visible to all users) */}
-          <div className="border-b border-neutral-100">
+          {/* Brand Campaigns & Creator X Mobile Destinations (visible to all users) */}
+          <div className="border-b border-neutral-100 divide-y divide-neutral-100">
             <button
               type="button"
               onClick={() => {
@@ -156,6 +157,20 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
               <div className="flex items-center gap-3.5 min-w-0">
                 <Briefcase className="w-[19px] h-[19px] text-black shrink-0 stroke-[1.75]" />
                 <span className="text-[14px] font-medium text-black truncate">Brand Campaigns</span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-black shrink-0" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                setCurrentTab('mobile');
+              }}
+              className="w-full min-h-[52px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <Smartphone className="w-[19px] h-[19px] text-black shrink-0 stroke-[1.75]" />
+                <span className="text-[14px] font-medium text-black truncate">Creator X Mobile</span>
               </div>
               <ChevronRight className="w-4 h-4 text-black shrink-0" />
             </button>
