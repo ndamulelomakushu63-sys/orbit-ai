@@ -30,6 +30,7 @@ export interface MobileDataBundle {
   network: MobileNetwork;
   name: string;
   dataAllowance: string;
+  additionalData?: string;
   validity: string;
   priceZar: number;
   currency: 'ZAR';
@@ -45,6 +46,12 @@ export interface MobileCatalogueResponse {
   bundles: MobileDataBundle[];
   dealsOfTheDay: MobileDataBundle[];
   supportedCategories: MobileOfferCategory[];
+  airtimeConfig?: {
+    minAmountZar: number;
+    maxAmountZar: number;
+    marginPercent: number;
+    markupZar: number;
+  };
 }
 
 export interface MobileDataOrder {
@@ -52,6 +59,8 @@ export interface MobileDataOrder {
   reference: string;
   provider: string;
   providerTransactionRef: string | null;
+  simcloudRequestId: number | null;
+  serviceType: MobileProductType;
   network: MobileNetwork;
   bundleCode: string;
   bundleName: string;
@@ -68,15 +77,62 @@ export interface MobileDataOrder {
   rawStatus: string | null;
   paymentStatus: string;
   paymentReference: string | null;
+  payfastPaymentId: string | null;
+  fulfillmentUncertain: boolean;
+  lastReconciledAt: string | null;
   failureReason: string | null;
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+export interface AdminMobileOrder extends MobileDataOrder {
+  userId: string;
+  supplierNetworkCode: string | null;
+  supplierCostZar: number | null;
+  grossMarginZar: number;
+  payfastAmountGross: number | null;
+  payfastAmountFee: number | null;
+  payfastAmountNet: number | null;
+  paymentVerifiedAt: string | null;
+}
+
+export interface SimcloudWalletBalance {
+  userId: number;
+  username: string | null;
+  name: string;
+  balanceZar: number;
+  updatedAt: string | null;
+}
+
+export interface AdminMobileLedgerResponse {
+  wallet: SimcloudWalletBalance | null;
+  walletError: string | null;
+  summary: {
+    totalOrders: number;
+    successfulCount: number;
+    processingCount: number;
+    failedCount: number;
+    uncertainCount: number;
+    awaitingPaymentCount: number;
+    totalSellingRevenueZar: number;
+    totalSupplierCostZar: number;
+    totalGrossMarginZar: number;
+  };
+  orders: AdminMobileOrder[];
+}
+
+export interface MobileCheckoutResponse {
+  order: MobileDataOrder;
+  payfastEndpoint?: string;
+  payfast?: Record<string, string>;
+}
+
 export interface MobileServiceStatus {
   provider: string;
   providerConfigured: boolean;
+  simcloudConfigured: boolean;
+  payfastConfigured: boolean;
   catalogueEndpointConfigured: boolean;
   purchaseEndpointConfigured: boolean;
   statusEndpointConfigured: boolean;
@@ -165,6 +221,15 @@ export function formatZarCurrency(amount?: number | null): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })}`;
+}
+
+export function formatTelecomPriceZar(amount?: number | null): string {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) return '—';
+  const rounded = Math.round(amount * 100) / 100;
+  if (Math.abs(rounded % 1) < 0.001) {
+    return `R${Math.round(rounded).toLocaleString('en-ZA')}`;
+  }
+  return `R${rounded.toFixed(2)}`;
 }
 
 /**
@@ -259,6 +324,8 @@ export async function fetchMobileServiceStatus(): Promise<MobileServiceStatus> {
   return {
     provider: String(data.provider || 'simcloud'),
     providerConfigured: Boolean(data.providerConfigured),
+    simcloudConfigured: Boolean(data.simcloudConfigured ?? data.providerConfigured),
+    payfastConfigured: Boolean(data.payfastConfigured),
     catalogueEndpointConfigured: Boolean(data.catalogueEndpointConfigured),
     purchaseEndpointConfigured: Boolean(data.purchaseEndpointConfigured),
     statusEndpointConfigured: Boolean(data.statusEndpointConfigured),
@@ -299,7 +366,8 @@ export async function fetchMobileDataBundles(network: MobileNetwork): Promise<Mo
   return {
     bundles,
     dealsOfTheDay,
-    supportedCategories
+    supportedCategories,
+    airtimeConfig: data.airtimeConfig
   };
 }
 
@@ -307,11 +375,13 @@ export async function initiateMobileDataPurchase(
   payload: {
     network: MobileNetwork;
     bundleCode: string;
+    serviceType?: MobileProductType;
+    airtimeAmountZar?: number;
     recipientNumber: string;
     recipientType?: RecipientType;
   },
   authToken?: string | null
-): Promise<MobileDataOrder> {
+): Promise<MobileCheckoutResponse> {
   const res = await fetch('/api/mobile/checkout', {
     method: 'POST',
     credentials: 'same-origin',
@@ -325,13 +395,35 @@ export async function initiateMobileDataPurchase(
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.success || !data?.order) {
     throw new MobileApiError(
-      data?.error || 'Unable to complete your mobile purchase.',
+      data?.error || 'Unable to start mobile purchase checkout.',
       res.status,
       data?.code || `HTTP_${res.status}`,
       data?.order
     );
   }
-  return data.order;
+  return {
+    order: data.order,
+    payfastEndpoint: data.payfastEndpoint,
+    payfast: data.payfast
+  };
+}
+
+export function submitPayfastMobileCheckout(
+  payfastEndpoint: string,
+  payfastFields: Record<string, string>
+): void {
+  const form = document.createElement('form');
+  form.method = 'POST';
+  form.action = payfastEndpoint;
+  Object.keys(payfastFields).forEach((key) => {
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = key;
+    input.value = String(payfastFields[key]);
+    form.appendChild(input);
+  });
+  document.body.appendChild(form);
+  form.submit();
 }
 
 export async function fetchMyMobileOrders(
@@ -395,6 +487,71 @@ export async function verifyMobileOrder(
   if (!res.ok || !data?.success || !data?.order) {
     throw new MobileApiError(
       data?.error || 'Unable to verify order status.',
+      res.status,
+      data?.code || `HTTP_${res.status}`,
+      data?.order
+    );
+  }
+  return data.order;
+}
+
+export async function fetchAdminMobileLedger(
+  authToken?: string | null,
+  filters?: {
+    status?: string;
+    serviceType?: string;
+    uncertainOnly?: boolean;
+    search?: string;
+  }
+): Promise<AdminMobileLedgerResponse> {
+  const qs = new URLSearchParams();
+  if (filters?.status && filters.status !== 'all') qs.set('status', filters.status);
+  if (filters?.serviceType && filters.serviceType !== 'all') qs.set('serviceType', filters.serviceType);
+  if (filters?.uncertainOnly) qs.set('uncertainOnly', 'true');
+  if (filters?.search?.trim()) qs.set('search', filters.search.trim());
+  const query = qs.toString();
+
+  const res = await fetch(`/api/mobile/admin/orders${query ? `?${query}` : ''}`, {
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: authHeaders(authToken)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    throw new MobileApiError(
+      data?.error || 'Unable to load admin mobile ledger.',
+      res.status,
+      data?.code || `HTTP_${res.status}`
+    );
+  }
+  return {
+    wallet: data.wallet || null,
+    walletError: data.walletError || null,
+    summary: data.summary,
+    orders: Array.isArray(data.orders) ? data.orders : []
+  };
+}
+
+export async function reconcileAdminMobileOrder(
+  reference: string,
+  options: { retryFulfillment?: boolean },
+  authToken?: string | null
+): Promise<AdminMobileOrder> {
+  const res = await fetch(`/api/mobile/admin/orders/${encodeURIComponent(reference)}/reconcile`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: {
+      ...authHeaders(authToken),
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ retryFulfillment: Boolean(options?.retryFulfillment) })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success || !data?.order) {
+    throw new MobileApiError(
+      data?.error || 'Unable to reconcile order with SIMcloud.',
       res.status,
       data?.code || `HTTP_${res.status}`,
       data?.order

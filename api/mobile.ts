@@ -2,10 +2,13 @@ import { resolveMusicAuth } from "../src/services/music-backend.js";
 import {
   getMobileDataStatus,
   listMobileDataBundles,
+  getSimcloudAirtimeCatalogue,
   listMyMobileOrders,
   getMobileOrderByReference,
   initiateMobileDataPurchase,
   verifyMobileOrderStatus,
+  getAdminMobileLedger,
+  adminReconcileMobileOrder,
   processMobileWebhookEvent
 } from "../src/services/mobile-backend.js";
 
@@ -53,6 +56,18 @@ function getQueryStringParam(req: any, searchParams: URLSearchParams, key: strin
   return typeof fromUrl === "string" ? fromUrl : undefined;
 }
 
+function resolveRequestOrigin(req: any): string {
+  const configured = (process.env.PUBLIC_SITE_URL || process.env.APP_URL || "").trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  const host = typeof req?.headers?.host === "string" ? req.headers.host.trim() : "";
+  const protoHeader = req?.headers?.["x-forwarded-proto"];
+  const proto =
+    typeof protoHeader === "string" && protoHeader.trim()
+      ? protoHeader.split(",")[0].trim()
+      : "https";
+  return host ? `${proto}://${host}` : "https://creatorx.app";
+}
+
 export default async function handler(req: any, res: any) {
   let parsedUrl: URL;
   try {
@@ -74,19 +89,26 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    // 1. Mobile data integration status
+    // 1. Mobile service status
     if (req.method === "GET" && (route === "status" || route === "")) {
       return res.status(200).json(getMobileDataStatus());
     }
 
-    // 2. Live mobile data bundles for selected network
+    // 2. Live mobile data bundles & airtime denominations for selected network
     if (req.method === "GET" && route === "bundles") {
       const network = getQueryStringParam(req, parsedUrl.searchParams, "network");
       const result = await listMobileDataBundles(network);
       return res.status(result.status).json(result);
     }
 
-    // 3. List signed-in user's mobile data orders
+    // 2b. Airtime service rules & denominations for selected network
+    if (req.method === "GET" && route === "airtime") {
+      const network = getQueryStringParam(req, parsedUrl.searchParams, "network");
+      const result = getSimcloudAirtimeCatalogue(network);
+      return res.status(result.status).json(result);
+    }
+
+    // 3. List signed-in user's mobile orders
     if (req.method === "GET" && route === "orders") {
       const auth = await resolveMusicAuth(req);
       const statusFilter = getQueryStringParam(req, parsedUrl.searchParams, "status");
@@ -110,15 +132,50 @@ export default async function handler(req: any, res: any) {
       return res.status(result.status).json(result);
     }
 
-    // 6. Initiate mobile data bundle purchase
-    if (req.method === "POST" && route === "checkout") {
+    // 6. Admin: Wallet balance, margin ledger & order overview
+    if (req.method === "GET" && route === "admin/orders") {
       const auth = await resolveMusicAuth(req);
-      const body = await readJsonBody(req);
-      const result = await initiateMobileDataPurchase(body, auth);
+      const status = getQueryStringParam(req, parsedUrl.searchParams, "status");
+      const serviceType = getQueryStringParam(req, parsedUrl.searchParams, "serviceType");
+      const uncertainOnly = getQueryStringParam(req, parsedUrl.searchParams, "uncertainOnly") === "true";
+      const search = getQueryStringParam(req, parsedUrl.searchParams, "search");
+      const result = await getAdminMobileLedger(auth, {
+        status,
+        serviceType,
+        uncertainOnly,
+        search
+      });
       return res.status(result.status).json(result);
     }
 
-    // 7. Provider async delivery webhook receiver
+    // 7. Admin: Reconcile (and optionally retry safely if verified not queued) an order
+    const adminReconcileMatch = route.match(/^admin\/orders\/([^/]+)\/reconcile$/);
+    if (req.method === "POST" && adminReconcileMatch) {
+      const auth = await resolveMusicAuth(req);
+      const body = await readJsonBody(req);
+      const result = await adminReconcileMobileOrder(
+        decodeURIComponent(adminReconcileMatch[1]),
+        { retryFulfillment: Boolean(body?.retryFulfillment) },
+        auth
+      );
+      return res.status(result.status).json(result);
+    }
+
+    // 8. Initiate PayFast-gated mobile data or airtime purchase
+    if (req.method === "POST" && route === "checkout") {
+      const auth = await resolveMusicAuth(req);
+      const body = await readJsonBody(req);
+      const result = await initiateMobileDataPurchase(
+        {
+          ...(body || {}),
+          origin: resolveRequestOrigin(req)
+        },
+        auth
+      );
+      return res.status(result.status).json(result);
+    }
+
+    // 9. Provider async delivery webhook receiver
     if (req.method === "POST" && route === "webhook") {
       const rawBody = await readRawBody(req);
       const signatureHeader =

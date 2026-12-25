@@ -40,6 +40,18 @@ CREATE TABLE IF NOT EXISTS public.mobile_data_orders (
     raw_status TEXT,
     payment_status TEXT NOT NULL DEFAULT 'pending',
     payment_reference TEXT,
+    service_type TEXT NOT NULL DEFAULT 'data',
+    simcloud_request_id BIGINT,
+    supplier_network_code TEXT,
+    supplier_cost_zar NUMERIC(12, 2),
+    gross_margin_zar NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    payfast_payment_id TEXT,
+    payfast_amount_gross NUMERIC(12, 2),
+    payfast_amount_fee NUMERIC(12, 2),
+    payfast_amount_net NUMERIC(12, 2),
+    payment_verified_at TIMESTAMPTZ,
+    fulfillment_uncertain BOOLEAN NOT NULL DEFAULT FALSE,
+    last_reconciled_at TIMESTAMPTZ,
     failure_reason TEXT,
     provider_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
     completed_at TIMESTAMPTZ,
@@ -49,8 +61,12 @@ CREATE TABLE IF NOT EXISTS public.mobile_data_orders (
         CHECK (network IN ('MTN', 'VODACOM', 'CELL_C', 'TELKOM')),
     CONSTRAINT mobile_data_orders_status_check
         CHECK (status IN ('pending', 'processing', 'successful', 'failed')),
+    CONSTRAINT mobile_data_orders_service_type_check
+        CHECK (service_type IN ('data', 'airtime')),
     CONSTRAINT mobile_data_orders_positive_amount_check
         CHECK (amount_zar > 0),
+    CONSTRAINT mobile_data_orders_nonneg_cost_check
+        CHECK (supplier_cost_zar IS NULL OR supplier_cost_zar >= 0),
     CONSTRAINT mobile_data_orders_payload_object_check
         CHECK (jsonb_typeof(provider_payload) = 'object')
 );
@@ -75,6 +91,18 @@ ALTER TABLE public.mobile_data_orders
     ADD COLUMN IF NOT EXISTS raw_status TEXT,
     ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending',
     ADD COLUMN IF NOT EXISTS payment_reference TEXT,
+    ADD COLUMN IF NOT EXISTS service_type TEXT NOT NULL DEFAULT 'data',
+    ADD COLUMN IF NOT EXISTS simcloud_request_id BIGINT,
+    ADD COLUMN IF NOT EXISTS supplier_network_code TEXT,
+    ADD COLUMN IF NOT EXISTS supplier_cost_zar NUMERIC(12, 2),
+    ADD COLUMN IF NOT EXISTS gross_margin_zar NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS payfast_payment_id TEXT,
+    ADD COLUMN IF NOT EXISTS payfast_amount_gross NUMERIC(12, 2),
+    ADD COLUMN IF NOT EXISTS payfast_amount_fee NUMERIC(12, 2),
+    ADD COLUMN IF NOT EXISTS payfast_amount_net NUMERIC(12, 2),
+    ADD COLUMN IF NOT EXISTS payment_verified_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS fulfillment_uncertain BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS last_reconciled_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS failure_reason TEXT,
     ADD COLUMN IF NOT EXISTS provider_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
     ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ,
@@ -87,6 +115,9 @@ ALTER TABLE public.mobile_data_orders
     ALTER COLUMN currency SET DEFAULT 'ZAR',
     ALTER COLUMN status SET DEFAULT 'pending',
     ALTER COLUMN payment_status SET DEFAULT 'pending',
+    ALTER COLUMN service_type SET DEFAULT 'data',
+    ALTER COLUMN gross_margin_zar SET DEFAULT 0,
+    ALTER COLUMN fulfillment_uncertain SET DEFAULT FALSE,
     ALTER COLUMN provider_payload SET DEFAULT '{}'::jsonb,
     ALTER COLUMN created_at SET DEFAULT NOW(),
     ALTER COLUMN updated_at SET DEFAULT NOW();
@@ -98,6 +129,26 @@ DECLARE
     v_has_fk BOOLEAN;
     v_bad_count BIGINT;
 BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.mobile_data_orders'::regclass
+          AND conname = 'mobile_data_orders_service_type_check'
+    ) THEN
+        ALTER TABLE public.mobile_data_orders
+            ADD CONSTRAINT mobile_data_orders_service_type_check
+            CHECK (service_type IN ('data', 'airtime'));
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.mobile_data_orders'::regclass
+          AND conname = 'mobile_data_orders_nonneg_cost_check'
+    ) THEN
+        ALTER TABLE public.mobile_data_orders
+            ADD CONSTRAINT mobile_data_orders_nonneg_cost_check
+            CHECK (supplier_cost_zar IS NULL OR supplier_cost_zar >= 0);
+    END IF;
+
     SELECT EXISTS (
         SELECT 1
         FROM pg_constraint c
@@ -153,6 +204,17 @@ CREATE INDEX IF NOT EXISTS idx_mobile_data_orders_user_status_created
 CREATE INDEX IF NOT EXISTS idx_mobile_data_orders_provider_ref
     ON public.mobile_data_orders (provider_transaction_ref)
     WHERE provider_transaction_ref IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_mobile_data_orders_simcloud_req
+    ON public.mobile_data_orders (simcloud_request_id)
+    WHERE simcloud_request_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_mobile_data_orders_dup_window
+    ON public.mobile_data_orders (recipient_msisdn, supplier_cost_zar, created_at DESC)
+    WHERE supplier_cost_zar IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_mobile_data_orders_payment_status
+    ON public.mobile_data_orders (payment_status, status, created_at DESC);
 
 -- Defense-in-depth trigger (SECURITY INVOKER, fixed search_path)
 CREATE OR REPLACE FUNCTION public.protect_mobile_order_server_fields()

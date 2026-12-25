@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
+import { handleMobileOrderPayfastItn } from "../../src/services/mobile-backend.js";
 
 function generatePayfastSignature(data: Record<string, any>, passphrase?: string): { pfParamString: string; signature: string } {
   let pfOutput = "";
@@ -105,6 +106,12 @@ export default async function handler(req: any, res: any) {
     const amountGross = Number(pfData.amount_gross || 0);
     const amountFee = Number(pfData.amount_fee || 0);
     const amountNet = Number(pfData.amount_net || (amountGross - amountFee));
+
+    // ROUTE 0: CREATOR X MOBILE DATA & AIRTIME FLOW (PayFast ITN-gated SIMcloud fulfillment)
+    if (plan === "mobile-order") {
+      const result = await handleMobileOrderPayfastItn(pfData);
+      return res.status(result.httpStatus).send(result.body);
+    }
 
     // ROUTE A: BUSINESS REGISTRATION FLOW
     if (plan === "business-registration") {

@@ -35,10 +35,14 @@ import {
 import {
   getMobileDataStatus,
   listMobileDataBundles,
+  getSimcloudAirtimeCatalogue,
   listMyMobileOrders,
   getMobileOrderByReference,
   initiateMobileDataPurchase,
   verifyMobileOrderStatus,
+  getAdminMobileLedger,
+  adminReconcileMobileOrder,
+  handleMobileOrderPayfastItn,
   processMobileWebhookEvent
 } from "./src/services/mobile-backend";
 import AdmZip from "adm-zip";
@@ -1411,6 +1415,13 @@ app.get("/api/mobile/bundles", async (req, res) => {
   res.status(result.status).json(result);
 });
 
+app.get("/api/mobile/airtime", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const network = typeof req.query.network === "string" ? req.query.network : undefined;
+  const result = getSimcloudAirtimeCatalogue(network);
+  res.status(result.status).json(result);
+});
+
 app.get("/api/mobile/orders", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const auth = await resolveMusicAuth(req, campaignAuthDeps);
@@ -1433,10 +1444,52 @@ app.post("/api/mobile/orders/:reference/verify", async (req, res) => {
   res.status(result.status).json(result);
 });
 
+app.get("/api/mobile/admin/orders", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const status = typeof req.query.status === "string" ? req.query.status : undefined;
+  const serviceType = typeof req.query.serviceType === "string" ? req.query.serviceType : undefined;
+  const uncertainOnly = req.query.uncertainOnly === "true";
+  const search = typeof req.query.search === "string" ? req.query.search : undefined;
+  const result = await getAdminMobileLedger(auth, {
+    status,
+    serviceType,
+    uncertainOnly,
+    search
+  });
+  res.status(result.status).json(result);
+});
+
+app.post("/api/mobile/admin/orders/:reference/reconcile", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = await resolveMusicAuth(req, campaignAuthDeps);
+  const result = await adminReconcileMobileOrder(
+    req.params.reference,
+    { retryFulfillment: Boolean(req.body?.retryFulfillment) },
+    auth
+  );
+  res.status(result.status).json(result);
+});
+
 app.post("/api/mobile/checkout", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const auth = await resolveMusicAuth(req, campaignAuthDeps);
-  const result = await initiateMobileDataPurchase(req.body || {}, auth);
+  const host = req.headers?.host;
+  const protoHeader = req.headers?.["x-forwarded-proto"];
+  const proto =
+    typeof protoHeader === "string" && protoHeader.trim()
+      ? protoHeader.split(",")[0].trim()
+      : req.protocol || "https";
+  const origin =
+    (process.env.PUBLIC_SITE_URL || process.env.APP_URL || "").trim() ||
+    (host ? `${proto}://${host}` : "https://creatorx.app");
+  const result = await initiateMobileDataPurchase(
+    {
+      ...(req.body || {}),
+      origin
+    },
+    auth
+  );
   res.status(result.status).json(result);
 });
 
@@ -1945,6 +1998,11 @@ app.post("/api/payfast/notify", async (req, res) => {
     const paymentStatus = pfData.payment_status;
     const pfPaymentId = pfData.pf_payment_id;
     const amountGross = Number(pfData.amount_gross || 0);
+
+    if (plan === "mobile-order") {
+      const result = await handleMobileOrderPayfastItn(pfData);
+      return res.status(result.httpStatus).send(result.body);
+    }
 
     if (paymentStatus === "COMPLETE") {
       if (plan === "business-registration") {

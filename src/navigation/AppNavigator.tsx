@@ -54,6 +54,8 @@ export const AppNavigator: React.FC = () => {
         return <BrandCampaignsScreen />;
       case 'mobile':
         return <MobileDataScreen />;
+      case 'mobile_admin':
+        return <MobileDataScreen adminMode />;
       case 'about':
       case 'contact':
       case 'privacy':

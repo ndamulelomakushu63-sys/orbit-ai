@@ -69,6 +69,7 @@ export type CreatorXTab =
   | 'arena'
   | 'campaigns'
   | 'mobile'
+  | 'mobile_admin'
   | 'discover'
   | 'about'
   | 'contact'
@@ -414,6 +415,9 @@ function resolveRouteFromPath(pathname: string): {
     case '/mobile':
     case '/creator-x-mobile':
       return { ...baseResult, tab: 'mobile' };
+    case '/admin/mobile':
+    case '/mobile/admin':
+      return { ...baseResult, tab: 'mobile_admin' };
     case '/create':
     case '/upload':
     case '/camera':
@@ -599,6 +603,8 @@ function getPathForState(
       return '/campaigns';
     case 'mobile':
       return '/mobile';
+    case 'mobile_admin':
+      return '/admin/mobile';
     case 'create':
       return '/create';
     case 'inbox':
@@ -656,6 +662,10 @@ const ROUTE_SEO_META: Record<string, { title: string; description: string }> = {
   mobile: {
     title: 'Creator X Mobile | Affordable Mobile Data',
     description: 'Purchase affordable South African mobile data bundles for MTN, Vodacom, Cell C, and Telkom directly through Creator X.'
+  },
+  mobile_admin: {
+    title: 'Creator X Mobile Administration | Creator X',
+    description: 'Protected administrative ledger and SIMcloud reconciliation for Creator X Mobile.'
   },
   create: {
     title: 'Create Video | Creator X',
