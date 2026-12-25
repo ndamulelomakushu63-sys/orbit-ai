@@ -201,7 +201,10 @@ function getSupabaseServiceRoleClient(): SupabaseClient | null {
 function getSupabaseClientForToken(userToken?: string): SupabaseClient | null {
   const url = getSupabaseUrl();
   const anonKey = getSupabaseAnonKey();
-  if (!url || !anonKey) return null;
+  if (!url) return null;
+  if (!anonKey) {
+    return getSupabaseServiceRoleClient();
+  }
   const headers = userToken ? { Authorization: `Bearer ${userToken}` } : undefined;
   return createClient(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -332,8 +335,10 @@ export async function resolveMusicAuth(
     return { authenticated: true, isAdmin: true, email: "admin@creatorx.app" };
   }
 
-  const sessionCandidate = bearer || cookies["cx_user_token"] || "";
-  if (sessionCandidate) {
+  const cookieToken = cookies["cx_user_token"] || "";
+  const candidates = Array.from(new Set([bearer, cookieToken].filter(Boolean)));
+
+  for (const sessionCandidate of candidates) {
     const localVerified = (deps.verifyUserSessionToken || defaultVerifySignedSessionToken)(sessionCandidate);
     if (localVerified) {
       return {
@@ -346,7 +351,7 @@ export async function resolveMusicAuth(
 
     if (sessionCandidate.length > 20) {
       try {
-        const sb = getSupabaseClientForToken(sessionCandidate);
+        const sb = getSupabaseClientForToken(sessionCandidate) || getSupabaseServiceRoleClient();
         if (sb) {
           const { data, error } = await sb.auth.getUser(sessionCandidate);
           if (!error && data?.user) {

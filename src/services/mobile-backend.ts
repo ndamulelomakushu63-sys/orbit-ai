@@ -1,3 +1,4 @@
+import "./env-sanitizer.js";
 import crypto from "crypto";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import type { MusicAuthIdentity } from "./music-backend.js";
@@ -117,16 +118,30 @@ export interface SimcloudWalletBalance {
   updatedAt: string | null;
 }
 
+export interface MobileFinancialBreakdown {
+  supplierCostZar: number;
+  sellingPriceZar: number;
+  grossMarginZar: number;
+  estimatedPayfastFeeZar: number;
+  expectedNetContributionZar: number;
+  isFinanciallySustainable: boolean;
+}
+
 export interface MobileServiceStatusResponse {
   success: true;
   provider: string;
   providerConfigured: boolean;
   simcloudConfigured: boolean;
   payfastConfigured: boolean;
+  payfastSandbox: boolean;
+  pricingMarginConfigured: boolean;
+  dataMarginConfigured: boolean;
+  airtimeMarginConfigured: boolean;
   catalogueEndpointConfigured: boolean;
   purchaseEndpointConfigured: boolean;
   statusEndpointConfigured: boolean;
   webhookConfigured: boolean;
+  cronConfigured: boolean;
   supabaseConfigured: boolean;
   paymentReady: boolean;
   supportedNetworks: MobileNetworkInfo[];
@@ -286,7 +301,17 @@ function getPayfastConfig(): {
   };
 }
 
-function generatePayfastSignature(
+export function encodePayfastValue(value: unknown): string {
+  return encodeURIComponent(String(value ?? "").trim())
+    .replace(/!/g, "%21")
+    .replace(/'/g, "%27")
+    .replace(/\(/g, "%28")
+    .replace(/\)/g, "%29")
+    .replace(/\*/g, "%2A")
+    .replace(/%20/g, "+");
+}
+
+export function generatePayfastSignature(
   data: Record<string, any>,
   passphrase?: string
 ): { pfParamString: string; signature: string } {
@@ -295,19 +320,37 @@ function generatePayfastSignature(
     if (Object.prototype.hasOwnProperty.call(data, key) && key !== "signature") {
       const val = data[key];
       if (val !== undefined && val !== null && String(val).trim() !== "") {
-        pfOutput += `${key}=${encodeURIComponent(String(val).trim()).replace(/%20/g, "+")}&`;
+        pfOutput += `${key}=${encodePayfastValue(val)}&`;
       }
     }
   }
 
   let pfParamString = pfOutput.slice(0, -1);
 
-  if (passphrase && passphrase.trim() !== "" && passphrase !== "null" && passphrase !== "undefined") {
-    pfParamString += `&passphrase=${encodeURIComponent(passphrase.trim()).replace(/%20/g, "+")}`;
+  const cleanPass = cleanEnvValue(passphrase);
+  if (cleanPass && cleanPass !== "null" && cleanPass !== "undefined") {
+    pfParamString += `&passphrase=${encodePayfastValue(cleanPass)}`;
   }
 
   const signature = crypto.createHash("md5").update(pfParamString).digest("hex");
   return { pfParamString, signature };
+}
+
+export function verifyPayfastSignature(
+  data: Record<string, any>,
+  receivedSignature?: string | null,
+  passphrase?: string
+): { valid: boolean; calculatedSignature: string } {
+  const cleanSig = String(receivedSignature || "").trim().toLowerCase();
+  const { signature: calculatedSignature } = generatePayfastSignature(data, passphrase);
+  if (!/^[a-f0-9]{32}$/.test(cleanSig)) {
+    return { valid: false, calculatedSignature };
+  }
+  const valid = crypto.timingSafeEqual(
+    Buffer.from(cleanSig, "utf8"),
+    Buffer.from(calculatedSignature.toLowerCase(), "utf8")
+  );
+  return { valid, calculatedSignature };
 }
 
 function isServiceRoleJwt(key: string): boolean {
@@ -550,6 +593,54 @@ export function calculateSellingPriceZar(
   return Math.max(roundCents(supplierCostZar), selling);
 }
 
+/**
+ * Computes wholesale cost, selling price, estimated PayFast South Africa fee
+ * (standard 3.5% + R2.00 + 15% VAT unless overridden), and expected net contribution.
+ */
+export function calculateMobileFinancialBreakdown(
+  supplierCostZar: number,
+  sellingPriceZar: number
+): MobileFinancialBreakdown {
+  const feePercent = parseBoundedNumber(process.env.PAYFAST_ESTIMATED_FEE_PERCENT, 3.5, 0, 25);
+  const flatFeeZar = parseBoundedNumber(process.env.PAYFAST_ESTIMATED_FLAT_FEE_ZAR, 2.0, 0, 50);
+  const vatMultiplier = 1.15;
+
+  const cleanCost = roundCents(supplierCostZar);
+  const cleanSelling = roundCents(sellingPriceZar);
+  const grossMarginZar = roundCents(cleanSelling - cleanCost);
+  const estimatedPayfastFeeZar = roundCents(
+    (cleanSelling * (feePercent / 100) + flatFeeZar) * vatMultiplier
+  );
+  const expectedNetContributionZar = roundCents(grossMarginZar - estimatedPayfastFeeZar);
+
+  return {
+    supplierCostZar: cleanCost,
+    sellingPriceZar: cleanSelling,
+    grossMarginZar,
+    estimatedPayfastFeeZar,
+    expectedNetContributionZar,
+    isFinanciallySustainable: expectedNetContributionZar > 0
+  };
+}
+
+function isPricingMarginConfigured(cfg: SimcloudConfig): {
+  dataMarginConfigured: boolean;
+  airtimeMarginConfigured: boolean;
+  anyConfigured: boolean;
+} {
+  const allowLossOverride = cleanEnvValue(process.env.MOBILE_ALLOW_LOSS_PRICING).toLowerCase() === "true";
+  if (allowLossOverride) {
+    return { dataMarginConfigured: true, airtimeMarginConfigured: true, anyConfigured: true };
+  }
+  const dataMarginConfigured = cfg.dataMarginPercent > 0 || cfg.dataMarkupZar > 0;
+  const airtimeMarginConfigured = cfg.airtimeMarginPercent > 0 || cfg.airtimeMarkupZar > 0;
+  return {
+    dataMarginConfigured,
+    airtimeMarginConfigured,
+    anyConfigured: dataMarginConfigured && airtimeMarginConfigured
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Upstream SIMcloud HTTP Helpers (Never log Authorization header)
 // ---------------------------------------------------------------------------
@@ -572,6 +663,10 @@ function buildMissingConfigList(
   if (!cfg.token) missing.push("SIMCLOUD_API_TOKEN");
   if (!supabaseConfigured) missing.push("SUPABASE_SERVICE_ROLE_KEY");
   if (!payfastConfigured) missing.push("PAYFAST_MERCHANT_ID", "PAYFAST_MERCHANT_KEY");
+  const marginState = isPricingMarginConfigured(cfg);
+  if (!marginState.dataMarginConfigured) missing.push("MOBILE_DATA_MARGIN_PERCENT / MOBILE_DATA_MARKUP_ZAR");
+  if (!marginState.airtimeMarginConfigured) missing.push("MOBILE_AIRTIME_MARGIN_PERCENT / MOBILE_AIRTIME_MARKUP_ZAR");
+  if (!cleanEnvValue(process.env.CRON_SECRET)) missing.push("CRON_SECRET");
   return missing;
 }
 
@@ -710,7 +805,13 @@ function normalizeSimcloudDataProduct(
 
   const rawSupplierNetwork = String(item.network ?? item.network_name ?? "").trim();
   const parsedNetwork = normalizeMobileNetwork(rawSupplierNetwork) || fallbackNetwork;
-  const supplierNetworkCode = rawSupplierNetwork || getSimcloudNetworkParam(parsedNetwork, "data");
+  const canonicalNetworkSlug = rawSupplierNetwork.toLowerCase().replace(/[\s_]+/g, "-");
+  const isKnownSimcloudSlug = /^(?:p-|pd-)?(?:vodacom|mtn|cellc|cell-c|heita|telkom)$/.test(
+    canonicalNetworkSlug
+  );
+  const supplierNetworkCode = isKnownSimcloudSlug
+    ? canonicalNetworkSlug
+    : getSimcloudNetworkParam(parsedNetwork, "data");
 
   const dataAllowance = extractDataAllowanceFromDescription(description);
   const additionalData = extractAdditionalDataFromDescription(description);
@@ -886,7 +987,13 @@ export function getMobileDataStatus(): MobileServiceStatusResponse {
   const dbReady = Boolean(getMobileSupabaseAdmin());
   const simcloudConfigured = Boolean(cfg.token && !cfg.baseUrlError);
   const payfastConfigured = Boolean(pf.merchantId && pf.merchantKey);
-  const paymentReady = Boolean(simcloudConfigured && payfastConfigured && dbReady);
+  const marginState = isPricingMarginConfigured(cfg);
+  const cronConfigured = Boolean(
+    cleanEnvValue(process.env.CRON_SECRET) && !isPlaceholderValue(cleanEnvValue(process.env.CRON_SECRET))
+  );
+  const paymentReady = Boolean(
+    simcloudConfigured && payfastConfigured && dbReady && marginState.anyConfigured
+  );
 
   return {
     success: true,
@@ -894,10 +1001,15 @@ export function getMobileDataStatus(): MobileServiceStatusResponse {
     providerConfigured: simcloudConfigured,
     simcloudConfigured,
     payfastConfigured,
+    payfastSandbox: pf.isSandbox,
+    pricingMarginConfigured: marginState.anyConfigured,
+    dataMarginConfigured: marginState.dataMarginConfigured,
+    airtimeMarginConfigured: marginState.airtimeMarginConfigured,
     catalogueEndpointConfigured: simcloudConfigured,
     purchaseEndpointConfigured: simcloudConfigured,
     statusEndpointConfigured: simcloudConfigured,
     webhookConfigured: Boolean(cfg.webhookSecret || payfastConfigured),
+    cronConfigured,
     supabaseConfigured: dbReady,
     paymentReady,
     supportedNetworks: MOBILE_NETWORKS.map((id) => MOBILE_NETWORK_CATALOGUE[id]),
@@ -977,6 +1089,7 @@ async function fetchSimcloudDataOffersInternal(
   deps?: MobileServiceDeps
 ): Promise<{
   status: number;
+  upstreamHttpStatus?: number;
   success: boolean;
   code?: string;
   offers?: InternalSimcloudDataOffer[];
@@ -1027,8 +1140,12 @@ async function fetchSimcloudDataOffersInternal(
     if (!upstream.ok || upstream.data?.status === "error") {
       return {
         status: upstream.status >= 400 && upstream.status < 500 ? 502 : 503,
+        upstreamHttpStatus: upstream.status,
         success: false,
-        code: "MOBILE_PROVIDER_UPSTREAM_ERROR",
+        code:
+          upstream.status === 401 || upstream.status === 403
+            ? "SIMCLOUD_UNAUTHORIZED"
+            : "MOBILE_PROVIDER_UPSTREAM_ERROR",
         error:
           upstream.data?.message ||
           upstream.data?.error ||
@@ -1061,7 +1178,7 @@ async function fetchSimcloudDataOffersInternal(
       status: 503,
       success: false,
       code: "MOBILE_PROVIDER_UNREACHABLE",
-      error: "SIMcloud is temporarily unreachable. Please try again shortly."
+      error: "SIMcloud data catalogue is temporarily unreachable."
     };
   }
 }
@@ -1078,6 +1195,9 @@ export async function listMobileDataBundles(
   bundles?: MobileDataBundle[];
   dealsOfTheDay?: MobileDataBundle[];
   supportedCategories?: MobileOfferCategory[];
+  dataAvailable?: boolean;
+  airtimeAvailable?: boolean;
+  dataError?: string;
   airtimeConfig?: {
     minAmountZar: number;
     maxAmountZar: number;
@@ -1098,20 +1218,49 @@ export async function listMobileDataBundles(
   }
 
   const cfg = getSimcloudConfig();
+  if (cfg.baseUrlError) {
+    return {
+      status: 503,
+      success: false,
+      code: "MOBILE_PROVIDER_MISCONFIGURED",
+      provider: "simcloud",
+      network,
+      error: cfg.baseUrlError
+    };
+  }
+  if (!cfg.token) {
+    const pf = getPayfastConfig();
+    return {
+      status: 503,
+      success: false,
+      code: "MOBILE_PROVIDER_NOT_CONFIGURED",
+      provider: "simcloud",
+      network,
+      error:
+        "SIMcloud API token is not configured yet. Live bundles and pricing will appear automatically once connected.",
+      missingConfiguration: buildMissingConfigList(
+        cfg,
+        Boolean(getMobileSupabaseAdmin(deps)),
+        Boolean(pf.merchantId && pf.merchantKey)
+      )
+    };
+  }
+
   const dataResult = await fetchSimcloudDataOffersInternal(network, deps);
-  if (!dataResult.success || !dataResult.offers) {
+  // Fail hard only on authentication/token rejection (401/403). For data.php downtime, keep airtime independent!
+  if (!dataResult.success && dataResult.code === "SIMCLOUD_UNAUTHORIZED") {
     return {
       status: dataResult.status,
       success: false,
       code: dataResult.code,
       provider: "simcloud",
       network,
-      error: dataResult.error,
-      missingConfiguration: dataResult.missingConfiguration
+      error: dataResult.error
     };
   }
 
-  const dataBundles = dataResult.offers.map((o) => o.bundle);
+  const dataAvailable = Boolean(dataResult.success && dataResult.offers);
+  const dataBundles = dataAvailable && dataResult.offers ? dataResult.offers.map((o) => o.bundle) : [];
   const airtimeBundles = buildAirtimeOffersForNetwork(network, cfg);
   const bundles = [...dataBundles, ...airtimeBundles];
   const dealsOfTheDay = dataBundles.filter((b) => b.isDealOfTheDay);
@@ -1128,6 +1277,9 @@ export async function listMobileDataBundles(
     bundles,
     dealsOfTheDay,
     supportedCategories,
+    dataAvailable,
+    airtimeAvailable: true,
+    dataError: dataAvailable ? undefined : dataResult.error,
     airtimeConfig: {
       minAmountZar: AIRTIME_MIN_AMOUNT_ZAR,
       maxAmountZar: AIRTIME_MAX_AMOUNT_ZAR,
@@ -1568,6 +1720,20 @@ export async function initiateMobileDataPurchase(
     supplierNetworkCode = found.supplierNetworkCode;
   }
 
+  // Financial safety: prevent transactions that would silently generate losses (0 margin minus PayFast fees)
+  const financials = calculateMobileFinancialBreakdown(supplierCostZar, matchedBundle.priceZar);
+  const allowLossPricing =
+    cleanEnvValue(process.env.MOBILE_ALLOW_LOSS_PRICING).toLowerCase() === "true";
+  if (!financials.isFinanciallySustainable && !allowLossPricing) {
+    return {
+      status: 503,
+      success: false,
+      code: "PRICING_MARGIN_NOT_CONFIGURED",
+      error:
+        "Checkout is temporarily paused until Creator X Mobile retail margins are configured above payment processing fees. No payment was taken."
+    };
+  }
+
   const nowMs = (deps?.now ? deps.now() : new Date()).getTime();
   const dupGuard = await checkLocalDuplicateWindow(admin, phoneCheck.e164, supplierCostZar, nowMs);
   if (dupGuard.blocked) {
@@ -1579,9 +1745,17 @@ export async function initiateMobileDataPurchase(
     };
   }
 
-  // Optional float pre-check: avoid accepting PayFast payment if SIMcloud wallet float is too low
+  // Float pre-check: avoid accepting PayFast payment if SIMcloud wallet float is too low or token unauthorized
   const walletCheck = await getSimcloudWalletBalance(deps);
-  if (walletCheck.success && walletCheck.wallet && walletCheck.wallet.balanceZar < supplierCostZar) {
+  if (!walletCheck.success) {
+    return {
+      status: walletCheck.status || 503,
+      success: false,
+      code: walletCheck.code || "SIMCLOUD_BALANCE_ERROR",
+      error: walletCheck.error || "Unable to verify supplier wallet balance right now. No payment was taken."
+    };
+  }
+  if (walletCheck.wallet && walletCheck.wallet.balanceZar < supplierCostZar) {
     return {
       status: 503,
       success: false,
@@ -1599,11 +1773,13 @@ export async function initiateMobileDataPurchase(
     .toString("hex")
     .toUpperCase()}`;
 
-  const grossMarginZar = roundCents(matchedBundle.priceZar - supplierCostZar);
+  const grossMarginZar = financials.grossMarginZar;
   const creatorxMeta = {
     category: matchedBundle.category,
     productType: serviceType,
-    recipientType
+    recipientType,
+    estimatedPayfastFeeZar: financials.estimatedPayfastFeeZar,
+    expectedNetContributionZar: financials.expectedNetContributionZar
   };
 
   const { data: insertedRow, error: insertError } = await admin
@@ -1736,9 +1912,14 @@ async function dispatchSimcloudOrder(
     orderRow.supplier_network_code ||
     getSimcloudNetworkParam(normalizeMobileNetwork(orderRow.network) || "VODACOM", serviceType);
   const costAmount = Number(orderRow.supplier_cost_zar ?? orderRow.amount_zar);
+  // Official SIMcloud curl examples for both airtime.php and data.php use 10-digit local SA numbers (e.g. 0821234567)
+  const localMsisdn =
+    cleanEnvValue(orderRow.recipient_local) ||
+    validateAndNormalizeSaMobileNumber(orderRow.recipient_msisdn).local ||
+    String(orderRow.recipient_msisdn);
 
   const requestBody = {
-    msisdn: String(orderRow.recipient_msisdn),
+    msisdn: localMsisdn,
     network: String(networkParam),
     amount: costAmount,
     reference: String(orderRow.reference)
@@ -1805,7 +1986,15 @@ async function dispatchSimcloudOrder(
           completed_at: nowIso,
           provider_payload: {
             ...existingPayload,
-            _dispatchRejection: { status: upstream.status, data: dataObj }
+            _dispatchRejection: { status: upstream.status, data: dataObj },
+            _refundEscalation: {
+              required: true,
+              status: "pending_admin_review",
+              reason,
+              payfastPaymentId: orderRow.payfast_payment_id || null,
+              payfastAmountGross: orderRow.payfast_amount_gross ?? orderRow.amount_zar,
+              detectedAt: nowIso
+            }
           }
         })
         .eq("id", orderRow.id)
@@ -1883,22 +2072,34 @@ export async function handleMobileOrderPayfastItn(
     return { httpStatus: 503, body: "Mobile database not configured" };
   }
 
-  const orderId = cleanEnvValue(pfData.custom_str2);
-  const orderRef = cleanEnvValue(pfData.custom_str3) || cleanEnvValue(pfData.m_payment_id);
+  const rawOrderId = cleanEnvValue(pfData.custom_str2);
+  const rawOrderRef = cleanEnvValue(pfData.custom_str3) || cleanEnvValue(pfData.m_payment_id);
+  const orderId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawOrderId)
+    ? rawOrderId
+    : "";
+  const orderRef = /^[A-Za-z0-9_-]{4,80}$/.test(rawOrderRef) ? rawOrderRef : "";
+
   if (!orderId && !orderRef) {
-    return { httpStatus: 400, body: "Missing mobile order identifier" };
+    return { httpStatus: 400, body: "Missing or invalid mobile order identifier" };
   }
 
-  let query = admin.from("mobile_data_orders").select("*");
-  if (orderId && orderRef) {
-    query = query.or(`id.eq.${orderId},reference.eq.${orderRef}`);
-  } else if (orderId) {
-    query = query.eq("id", orderId);
-  } else {
-    query = query.eq("reference", orderRef);
+  let orderRow: any = null;
+  let fetchErr: any = null;
+  if (orderId) {
+    const resById = await admin.from("mobile_data_orders").select("*").eq("id", orderId).maybeSingle();
+    orderRow = resById.data;
+    fetchErr = resById.error;
+  }
+  if (!orderRow && !fetchErr && orderRef) {
+    const resByRef = await admin
+      .from("mobile_data_orders")
+      .select("*")
+      .eq("reference", orderRef)
+      .maybeSingle();
+    orderRow = resByRef.data;
+    fetchErr = resByRef.error;
   }
 
-  const { data: orderRow, error: fetchErr } = await query.maybeSingle();
   if (fetchErr || !orderRow) {
     console.error("[PayFast ITN Mobile] Mobile order not found:", orderId || orderRef, fetchErr?.message);
     return { httpStatus: 404, body: "Mobile order not found" };
@@ -1926,14 +2127,16 @@ export async function handleMobileOrderPayfastItn(
 
   if (paymentStatus !== "COMPLETE") {
     const mappedPayStatus = paymentStatus ? paymentStatus.toLowerCase() : "failed";
+    const isTerminalNonComplete = mappedPayStatus === "cancelled" || mappedPayStatus === "failed";
     await admin
       .from("mobile_data_orders")
       .update({
         payment_status: mappedPayStatus,
         payfast_payment_id: pfPaymentId,
-        status: mappedPayStatus === "cancelled" || mappedPayStatus === "failed" ? "failed" : orderRow.status,
+        status: isTerminalNonComplete ? "failed" : orderRow.status,
         raw_status: `payfast_${mappedPayStatus}`,
-        failure_reason: `PayFast payment status: ${paymentStatus || "incomplete"}.`
+        failure_reason: `PayFast payment status: ${paymentStatus || "incomplete"}.`,
+        ...(isTerminalNonComplete ? { completed_at: nowIso } : {})
       })
       .eq("id", orderRow.id);
 
@@ -2109,50 +2312,70 @@ async function reconcileOrderAgainstSimcloud(
   }
 
   // Case B: No simcloud_request_id yet (e.g., uncertain 500/503/timeout dispatch) -> reconcile via transactions.php
-  const created = orderRow.created_at ? new Date(orderRow.created_at) : nowDate;
-  const fromDate = new Date(created.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const toDate = new Date(nowDate.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-  const txUrl = new URL(`${cfg.baseUrl}/transactions.php`);
-  txUrl.searchParams.set("date_from", fromDate);
-  txUrl.searchParams.set("date_to", toDate);
-  txUrl.searchParams.set("type", serviceType);
-  txUrl.searchParams.set("limit", "100");
+  // Respect SIMcloud's Africa/Johannesburg (UTC+2) date interpretation and 90-day maximum window
+  const saOffsetMs = 2 * 60 * 60 * 1000;
+  const createdMs = orderRow.created_at ? new Date(orderRow.created_at).getTime() : nowDate.getTime();
+  const minWindowStart = nowDate.getTime() - 88 * 24 * 60 * 60 * 1000;
+  const clampedStartMs = Math.max(createdMs - 24 * 60 * 60 * 1000, minWindowStart);
+  const fromDate = new Date(clampedStartMs + saOffsetMs).toISOString().slice(0, 10);
+  const toDate = new Date(nowDate.getTime() + 24 * 60 * 60 * 1000 + saOffsetMs).toISOString().slice(0, 10);
 
   try {
-    const txRes = await fetchJsonWithTimeout(
-      txUrl.toString(),
-      {
-        method: "GET",
-        headers: buildSimcloudHeaders(cfg.token)
-      },
-      15000,
-      deps?.fetchFn
-    );
+    let matchedTx: any = null;
+    let cursor: string | null = null;
+    for (let page = 0; page < 5; page++) {
+      const txUrl = new URL(`${cfg.baseUrl}/transactions.php`);
+      txUrl.searchParams.set("date_from", fromDate);
+      txUrl.searchParams.set("date_to", toDate);
+      txUrl.searchParams.set("type", serviceType);
+      txUrl.searchParams.set("limit", "100");
+      if (cursor) {
+        txUrl.searchParams.set("cursor", cursor);
+      }
 
-    if (!txRes.ok || txRes.data?.status === "error") {
-      return {
-        status: 502,
-        success: false,
-        code: "SIMCLOUD_HISTORY_UNAVAILABLE",
-        order: mapAdminOrderRow(orderRow),
-        error: txRes.data?.message || "Unable to reconcile against SIMcloud transaction history."
-      };
+      const txRes = await fetchJsonWithTimeout(
+        txUrl.toString(),
+        {
+          method: "GET",
+          headers: buildSimcloudHeaders(cfg.token)
+        },
+        15000,
+        deps?.fetchFn
+      );
+
+      if (!txRes.ok || txRes.data?.status === "error") {
+        return {
+          status: 502,
+          success: false,
+          code: "SIMCLOUD_HISTORY_UNAVAILABLE",
+          order: mapAdminOrderRow(orderRow),
+          error: txRes.data?.message || "Unable to reconcile against SIMcloud transaction history."
+        };
+      }
+
+      const txs = Array.isArray(txRes.data?.transactions) ? txRes.data.transactions : [];
+      matchedTx = txs.find(
+        (t: any) =>
+          t &&
+          (String(t.reference || "").trim() === String(orderRow.reference).trim() ||
+            (orderRow.provider_transaction_ref &&
+              String(t.request_id || t.id || "").trim() === String(orderRow.provider_transaction_ref).trim()))
+      );
+      if (matchedTx) break;
+
+      const nextCursor = txRes.data?.pagination?.next_cursor;
+      if (!nextCursor || typeof nextCursor !== "string") break;
+      cursor = nextCursor;
     }
-
-    const txs = Array.isArray(txRes.data?.transactions) ? txRes.data.transactions : [];
-    const matchedTx = txs.find(
-      (t: any) =>
-        t &&
-        (String(t.reference || "").trim() === String(orderRow.reference).trim() ||
-          (orderRow.provider_transaction_ref &&
-            String(t.request_id || t.id || "").trim() === String(orderRow.provider_transaction_ref).trim()))
-    );
 
     if (matchedTx) {
       const foundRequestId = matchedTx.request_id ? Number(matchedTx.request_id) : null;
       const txStatusRaw = String(matchedTx.status || matchedTx.final_order_status || "processing");
       const mappedStatus = mapProviderOrderStatus(txStatusRaw);
+      const failureReason =
+        mappedStatus === "failed"
+          ? String(matchedTx.error || matchedTx.message || "SIMcloud recorded failure during reconciliation.")
+          : null;
 
       const { data: updatedRow } = await admin
         .from("mobile_data_orders")
@@ -2163,15 +2386,24 @@ async function reconcileOrderAgainstSimcloud(
           raw_status: txStatusRaw,
           fulfillment_uncertain: false,
           last_reconciled_at: nowIso,
-          failure_reason:
-            mappedStatus === "failed"
-              ? String(matchedTx.error || "SIMcloud recorded failure during reconciliation.")
-              : null,
+          failure_reason: failureReason,
           completed_at:
             mappedStatus === "successful" || mappedStatus === "failed" ? nowIso : null,
           provider_payload: {
             ...existingPayload,
-            _reconciledTx: matchedTx
+            _reconciledTx: matchedTx,
+            ...(mappedStatus === "failed"
+              ? {
+                  _refundEscalation: {
+                    required: true,
+                    status: "pending_admin_review",
+                    reason: failureReason,
+                    payfastPaymentId: orderRow.payfast_payment_id || null,
+                    payfastAmountGross: orderRow.payfast_amount_gross ?? orderRow.amount_zar,
+                    detectedAt: nowIso
+                  }
+                }
+              : {})
           }
         })
         .eq("id", orderRow.id)
@@ -2186,15 +2418,27 @@ async function reconcileOrderAgainstSimcloud(
     }
 
     // Confirmed absent from SIMcloud transactions history -> clear uncertain flag safely
+    const absentMsg =
+      "Reconciled with SIMcloud transaction history: no supplier order was created for this payment. Safe for manual retry or refund.";
     const { data: reconciledAbsentRow } = await admin
       .from("mobile_data_orders")
       .update({
         fulfillment_uncertain: false,
         last_reconciled_at: nowIso,
-        status: orderRow.status === "processing" ? "failed" : orderRow.status,
+        status: orderRow.status === "processing" || orderRow.status === "pending" ? "failed" : orderRow.status,
         raw_status: "reconciled_not_queued",
-        failure_reason:
-          "Reconciled with SIMcloud transaction history: no supplier order was created for this payment. Safe for manual retry or refund."
+        failure_reason: absentMsg,
+        provider_payload: {
+          ...existingPayload,
+          _refundEscalation: {
+            required: true,
+            status: "pending_admin_review",
+            reason: absentMsg,
+            payfastPaymentId: orderRow.payfast_payment_id || null,
+            payfastAmountGross: orderRow.payfast_amount_gross ?? orderRow.amount_zar,
+            detectedAt: nowIso
+          }
+        }
       })
       .eq("id", orderRow.id)
       .select("*")
@@ -2308,10 +2552,19 @@ export async function getAdminMobileLedger(
     failedCount: number;
     uncertainCount: number;
     awaitingPaymentCount: number;
+    refundEscalationCount: number;
     totalSellingRevenueZar: number;
     totalSupplierCostZar: number;
     totalGrossMarginZar: number;
+    totalPayfastFeesZar: number;
+    totalNetContributionZar: number;
   };
+  alerts?: Array<{
+    code: string;
+    severity: "warning" | "critical";
+    message: string;
+    reference?: string;
+  }>;
   orders?: AdminMobileOrderRecord[];
   error?: string;
 }> {
@@ -2342,6 +2595,9 @@ export async function getAdminMobileLedger(
     };
   }
 
+  const cfg = getSimcloudConfig();
+  const marginState = isPricingMarginConfigured(cfg);
+
   const [walletRes, ordersRes] = await Promise.all([
     getSimcloudWalletBalance(deps),
     admin
@@ -2367,16 +2623,51 @@ export async function getAdminMobileLedger(
   let failedCount = 0;
   let uncertainCount = 0;
   let awaitingPaymentCount = 0;
+  let refundEscalationCount = 0;
   let totalSellingRevenueZar = 0;
   let totalSupplierCostZar = 0;
   let totalGrossMarginZar = 0;
+  let totalPayfastFeesZar = 0;
+
+  const alerts: Array<{
+    code: string;
+    severity: "warning" | "critical";
+    message: string;
+    reference?: string;
+  }> = [];
+
+  if (!marginState.dataMarginConfigured || !marginState.airtimeMarginConfigured) {
+    alerts.push({
+      code: "ZERO_MARGIN_CONFIGURED",
+      severity: "critical",
+      message:
+        "Retail pricing margins default to 0. Configure MOBILE_DATA_MARGIN_PERCENT/MARKUP and MOBILE_AIRTIME_MARGIN_PERCENT/MARKUP above PayFast fees to prevent losses."
+    });
+  }
 
   for (const o of allOrders) {
     if (o.status === "successful") successfulCount++;
     else if (o.status === "processing") processingCount++;
     else if (o.status === "failed") failedCount++;
-    if (o.fulfillmentUncertain) uncertainCount++;
+    if (o.fulfillmentUncertain) {
+      uncertainCount++;
+      alerts.push({
+        code: "UNCERTAIN_FULFILLMENT",
+        severity: "warning",
+        reference: o.reference,
+        message: `Order ${o.reference} (${o.recipientLocal}) requires SIMcloud reconciliation.`
+      });
+    }
     if (o.paymentStatus === "awaiting_payment" || o.paymentStatus === "pending") awaitingPaymentCount++;
+    if (o.paymentStatus === "paid" && o.status === "failed") {
+      refundEscalationCount++;
+      alerts.push({
+        code: "REFUND_OR_RETRY_REQUIRED",
+        severity: "critical",
+        reference: o.reference,
+        message: `Paid order ${o.reference} (R${o.amountZar.toFixed(2)}) failed SIMcloud fulfillment and requires admin review/refund.`
+      });
+    }
 
     if (o.paymentStatus === "paid" && o.status !== "failed") {
       totalSellingRevenueZar += o.amountZar;
@@ -2384,6 +2675,12 @@ export async function getAdminMobileLedger(
         totalSupplierCostZar += o.supplierCostZar;
       }
       totalGrossMarginZar += o.grossMarginZar;
+      const actualOrEstFee =
+        o.payfastAmountFee !== null
+          ? o.payfastAmountFee
+          : calculateMobileFinancialBreakdown(o.supplierCostZar ?? o.amountZar, o.amountZar)
+              .estimatedPayfastFeeZar;
+      totalPayfastFeesZar += actualOrEstFee;
     }
   }
 
@@ -2411,6 +2708,10 @@ export async function getAdminMobileLedger(
     );
   }
 
+  const totalNetContributionZar = roundCents(
+    totalSellingRevenueZar - totalSupplierCostZar - totalPayfastFeesZar
+  );
+
   return {
     status: 200,
     success: true,
@@ -2423,10 +2724,14 @@ export async function getAdminMobileLedger(
       failedCount,
       uncertainCount,
       awaitingPaymentCount,
+      refundEscalationCount,
       totalSellingRevenueZar: roundCents(totalSellingRevenueZar),
       totalSupplierCostZar: roundCents(totalSupplierCostZar),
-      totalGrossMarginZar: roundCents(totalGrossMarginZar)
+      totalGrossMarginZar: roundCents(totalGrossMarginZar),
+      totalPayfastFeesZar: roundCents(totalPayfastFeesZar),
+      totalNetContributionZar
     },
+    alerts,
     orders: filtered
   };
 }
@@ -2500,7 +2805,13 @@ export async function adminReconcileMobileOrder(
       .eq("id", afterReconcile.id)
       .single();
 
-    if (freshRow) {
+    const freshPayload =
+      freshRow?.provider_payload && typeof freshRow.provider_payload === "object"
+        ? freshRow.provider_payload
+        : {};
+    const alreadyRefunded = Boolean(freshPayload?._refundEscalation?.refundIssued);
+
+    if (freshRow && !alreadyRefunded) {
       const retryRes = await dispatchSimcloudOrder(freshRow, admin, deps);
       return {
         status: retryRes.dispatched ? 200 : retryRes.uncertain ? 503 : 422,
@@ -2515,6 +2826,256 @@ export async function adminReconcileMobileOrder(
     status: 200,
     success: true,
     order: afterReconcile
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Scheduled Automatic Order Reconciliation (Vercel Cron + CRON_SECRET)
+// ---------------------------------------------------------------------------
+
+export function verifyCronSecretAuthorization(req: {
+  headers?: Record<string, any>;
+}): { configured: boolean; authorized: boolean } {
+  const secret = cleanEnvValue(process.env.CRON_SECRET);
+  if (!secret || isPlaceholderValue(secret)) {
+    return { configured: false, authorized: false };
+  }
+
+  const authHeader =
+    typeof req?.headers?.authorization === "string" ? req.headers.authorization.trim() : "";
+  const bearer = authHeader.toLowerCase().startsWith("bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  const headerSecret =
+    typeof req?.headers?.["x-cron-secret"] === "string"
+      ? req.headers["x-cron-secret"].trim()
+      : "";
+  const candidate = bearer || headerSecret;
+
+  if (!candidate) {
+    return { configured: true, authorized: false };
+  }
+
+  const bufA = Buffer.from(candidate, "utf8");
+  const bufB = Buffer.from(secret, "utf8");
+  if (bufA.length !== bufB.length) {
+    return { configured: true, authorized: false };
+  }
+
+  return {
+    configured: true,
+    authorized: crypto.timingSafeEqual(bufA, bufB)
+  };
+}
+
+export async function runMobileOrdersCronReconciliation(
+  options?: { allowSafeRetry?: boolean; limit?: number },
+  deps?: MobileServiceDeps
+): Promise<{
+  status: number;
+  success: boolean;
+  code?: string;
+  checkedCount: number;
+  updatedToSuccessful: number;
+  updatedToFailed: number;
+  stillProcessing: number;
+  safeRetriedCount: number;
+  alerts: Array<{
+    code: string;
+    severity: "warning" | "critical";
+    reference: string;
+    message: string;
+  }>;
+  error?: string;
+}> {
+  const admin = getMobileSupabaseAdmin(deps);
+  if (!admin) {
+    return {
+      status: 503,
+      success: false,
+      code: "DB_UNAVAILABLE",
+      checkedCount: 0,
+      updatedToSuccessful: 0,
+      updatedToFailed: 0,
+      stillProcessing: 0,
+      safeRetriedCount: 0,
+      alerts: [],
+      error: "Database storage is not configured on the server."
+    };
+  }
+
+  const cfg = getSimcloudConfig();
+  if (!cfg.token || cfg.baseUrlError) {
+    return {
+      status: 503,
+      success: false,
+      code: "MOBILE_PROVIDER_NOT_CONFIGURED",
+      checkedCount: 0,
+      updatedToSuccessful: 0,
+      updatedToFailed: 0,
+      stillProcessing: 0,
+      safeRetriedCount: 0,
+      alerts: [],
+      error: cfg.baseUrlError || "SIMCLOUD_API_TOKEN is not configured on the server."
+    };
+  }
+
+  const maxLimit = Math.min(50, Math.max(1, Number(options?.limit || 25)));
+  const nowDate = deps?.now ? deps.now() : new Date();
+  const nowMs = nowDate.getTime();
+  const nowIso = nowDate.toISOString();
+  const minCooldownMs = 30 * 1000;
+
+  // Only inspect paid orders that are still processing/pending or flagged uncertain
+  const { data: rows, error: queryErr } = await admin
+    .from("mobile_data_orders")
+    .select("*")
+    .eq("payment_status", "paid")
+    .or("status.in.(processing,pending),fulfillment_uncertain.eq.true")
+    .order("created_at", { ascending: true })
+    .limit(maxLimit);
+
+  if (queryErr) {
+    return {
+      status: 500,
+      success: false,
+      code: "RECONCILE_QUERY_FAILED",
+      checkedCount: 0,
+      updatedToSuccessful: 0,
+      updatedToFailed: 0,
+      stillProcessing: 0,
+      safeRetriedCount: 0,
+      alerts: [],
+      error: "Failed to query paid orders pending reconciliation."
+    };
+  }
+
+  const candidates = Array.isArray(rows) ? rows : [];
+  let checkedCount = 0;
+  let updatedToSuccessful = 0;
+  let updatedToFailed = 0;
+  let stillProcessing = 0;
+  let safeRetriedCount = 0;
+  const alerts: Array<{
+    code: string;
+    severity: "warning" | "critical";
+    reference: string;
+    message: string;
+  }> = [];
+
+  for (const row of candidates) {
+    const lastRecMs = row.last_reconciled_at ? new Date(row.last_reconciled_at).getTime() : 0;
+    if (lastRecMs && nowMs - lastRecMs < minCooldownMs) {
+      continue;
+    }
+
+    checkedCount++;
+    const reconciled = await reconcileOrderAgainstSimcloud(row, admin, deps);
+    if (!reconciled.success) {
+      stillProcessing++;
+      alerts.push({
+        code: "RECONCILE_UPSTREAM_ERROR",
+        severity: "warning",
+        reference: String(row.reference),
+        message: reconciled.error || `Unable to reconcile ${row.reference} with SIMcloud.`
+      });
+      continue;
+    }
+
+    let finalOrder = reconciled.order;
+
+    // Safe Retry Gate: ONLY if explicitly confirmed absent from SIMcloud transactions.php,
+    // never retried before, no simcloud_request_id exists, not refunded, outside 5-min duplicate window,
+    // and sufficient wallet balance.
+    if (
+      options?.allowSafeRetry !== false &&
+      finalOrder.status === "failed" &&
+      finalOrder.rawStatus === "reconciled_not_queued" &&
+      !finalOrder.simcloudRequestId &&
+      !finalOrder.fulfillmentUncertain
+    ) {
+      const { data: freshRow } = await admin
+        .from("mobile_data_orders")
+        .select("*")
+        .eq("id", finalOrder.id)
+        .single();
+
+      const freshPayload =
+        freshRow?.provider_payload && typeof freshRow.provider_payload === "object"
+          ? freshRow.provider_payload
+          : {};
+      const alreadyRetried = Boolean(freshPayload?._creatorxMeta?.safeRetryAttempted);
+      const alreadyRefunded = Boolean(freshPayload?._refundEscalation?.refundIssued);
+      const costZar = Number(freshRow?.supplier_cost_zar ?? freshRow?.amount_zar ?? 0);
+      const createdMs = freshRow?.created_at ? new Date(freshRow.created_at).getTime() : 0;
+      const outsideDuplicateWindow = createdMs > 0 && nowMs - createdMs > DUPLICATE_WINDOW_MS;
+
+      if (freshRow && !alreadyRetried && !alreadyRefunded && outsideDuplicateWindow) {
+        const walletRes = await getSimcloudWalletBalance(deps);
+        if (walletRes.success && walletRes.wallet && walletRes.wallet.balanceZar >= costZar) {
+          // Persist retry marker BEFORE dispatching to guarantee at-most-once safe retry
+          await admin
+            .from("mobile_data_orders")
+            .update({
+              provider_payload: {
+                ...freshPayload,
+                _creatorxMeta: {
+                  ...(freshPayload._creatorxMeta || {}),
+                  safeRetryAttempted: true,
+                  safeRetryAttemptedAt: nowIso
+                }
+              }
+            })
+            .eq("id", freshRow.id);
+
+          const retryRes = await dispatchSimcloudOrder(freshRow, admin, deps);
+          safeRetriedCount++;
+          finalOrder = retryRes.order;
+        }
+      }
+    }
+
+    if (finalOrder.status === "successful") {
+      updatedToSuccessful++;
+    } else if (finalOrder.status === "failed") {
+      updatedToFailed++;
+      alerts.push({
+        code: "REFUND_ESCALATION_REQUIRED",
+        severity: "critical",
+        reference: finalOrder.reference,
+        message: `Paid order ${finalOrder.reference} (${finalOrder.recipientLocal}, R${finalOrder.amountZar.toFixed(2)}) failed supplier fulfillment and requires administrator refund/review.`
+      });
+    } else {
+      stillProcessing++;
+      const ageMinutes = finalOrder.createdAt
+        ? (nowMs - new Date(finalOrder.createdAt).getTime()) / 60000
+        : 0;
+      if (ageMinutes >= 15 || finalOrder.fulfillmentUncertain) {
+        alerts.push({
+          code: "STALE_PROCESSING_ORDER",
+          severity: "warning",
+          reference: finalOrder.reference,
+          message: `Paid order ${finalOrder.reference} has remained in ${finalOrder.status} for ${Math.round(ageMinutes)}m.`
+        });
+      }
+    }
+  }
+
+  if (alerts.length > 0) {
+    console.warn(
+      `[Creator X Mobile Cron] Reconciliation completed with ${alerts.length} admin alert(s).`
+    );
+  }
+
+  return {
+    status: 200,
+    success: true,
+    checkedCount,
+    updatedToSuccessful,
+    updatedToFailed,
+    stillProcessing,
+    safeRetriedCount,
+    alerts
   };
 }
 

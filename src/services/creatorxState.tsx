@@ -1605,6 +1605,19 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         const { data: initialData, error: initialErr } = await supabase.auth.getSession();
         let activeSession = initialData?.session || null;
+        if (
+          activeSession &&
+          (!activeSession.access_token ||
+            (typeof activeSession.expires_at === 'number' &&
+              activeSession.expires_at * 1000 <= Date.now() + 60_000))
+        ) {
+          const { data: refreshedInitial } = await supabase.auth.refreshSession().catch(() => ({
+            data: { session: null }
+          }));
+          if (refreshedInitial?.session) {
+            activeSession = refreshedInitial.session;
+          }
+        }
 
         if (!activeSession && cb.accessToken && cb.refreshToken) {
           const { data: setData, error: setErr } = await supabase.auth.setSession({
@@ -1657,7 +1670,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         if (activeSession?.access_token && active) {
-          setAuthSessionToken(prev => prev || activeSession!.access_token);
+          setAuthSessionToken(activeSession.access_token);
         }
         if (activeSession?.user && active) {
           await syncSupabaseUser(activeSession.user);
@@ -1854,25 +1867,52 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     let active = true;
     const initTimeout = setTimeout(() => {
       if (active) setIsAppInitializing(false);
-    }, 1400);
+    }, 4500);
 
     const bootstrap = async () => {
       try {
         const sbSessionRes = isSupabaseConfigured ? await supabase.auth.getSession().catch(() => null) : null;
-        const sbAccessToken = sbSessionRes?.data?.session?.access_token || null;
-        let resolvedToken: string | null = sbAccessToken;
-        let hydratedUid: string | null = sbSessionRes?.data?.session?.user?.id || null;
-
-        const sessionHeaders: Record<string, string> = {};
-        if (sbAccessToken) {
-          sessionHeaders['Authorization'] = `Bearer ${sbAccessToken}`;
+        let sbSession = sbSessionRes?.data?.session || null;
+        if (
+          sbSession &&
+          (!sbSession.access_token ||
+            (typeof sbSession.expires_at === 'number' &&
+              sbSession.expires_at * 1000 <= Date.now() + 60_000))
+        ) {
+          const refreshedRes = await supabase.auth.refreshSession().catch(() => null);
+          if (refreshedRes?.data?.session) {
+            sbSession = refreshedRes.data.session;
+          }
         }
 
-        const sessionRes = await fetch('/api/auth/session', {
-          method: 'GET',
-          credentials: 'same-origin',
-          headers: sessionHeaders
-        }).catch(() => null);
+        let sbAccessToken = sbSession?.access_token || null;
+        let resolvedToken: string | null = sbAccessToken;
+        let hydratedUid: string | null = sbSession?.user?.id || null;
+
+        const fetchServerSession = async (bearerToken: string | null) => {
+          const sessionHeaders: Record<string, string> = {};
+          if (bearerToken) {
+            sessionHeaders['Authorization'] = `Bearer ${bearerToken}`;
+          }
+          return fetch('/api/auth/session', {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: sessionHeaders
+          }).catch(() => null);
+        };
+
+        let sessionRes = await fetchServerSession(sbAccessToken);
+
+        if (sessionRes && sessionRes.status === 401 && isSupabaseConfigured && sbSession) {
+          const refreshedOn401 = await supabase.auth.refreshSession().catch(() => null);
+          if (refreshedOn401?.data?.session?.access_token) {
+            sbSession = refreshedOn401.data.session;
+            sbAccessToken = sbSession.access_token;
+            resolvedToken = sbAccessToken;
+            hydratedUid = sbSession.user?.id || hydratedUid;
+            sessionRes = await fetchServerSession(sbAccessToken);
+          }
+        }
 
         if (sessionRes && sessionRes.ok) {
           const data = await sessionRes.json().catch(() => null);
@@ -1892,11 +1932,15 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           active &&
           sessionRes &&
           sessionRes.status === 401 &&
-          !sbSessionRes?.data?.session &&
           !getAuthCallbackStateFromWindow().hasParams
         ) {
-          setCurrentUser(null);
-          setAuthSessionToken(null);
+          const latestSb = isSupabaseConfigured ? await supabase.auth.getSession().catch(() => null) : null;
+          if (!latestSb?.data?.session) {
+            setCurrentUser(null);
+            setAuthSessionToken(null);
+          } else if (latestSb.data.session.access_token) {
+            setAuthSessionToken(latestSb.data.session.access_token);
+          }
         }
 
         await Promise.allSettled([

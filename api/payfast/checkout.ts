@@ -1,20 +1,38 @@
 import crypto from "crypto";
 
+function cleanEnvValue(value?: string): string {
+  return String(value || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+}
+
+function encodePayfastValue(value: unknown): string {
+  return encodeURIComponent(String(value ?? "").trim())
+    .replace(/!/g, "%21")
+    .replace(/'/g, "%27")
+    .replace(/\(/g, "%28")
+    .replace(/\)/g, "%29")
+    .replace(/\*/g, "%2A")
+    .replace(/%20/g, "+");
+}
+
 function generatePayfastSignature(data: Record<string, any>, passphrase?: string): { pfParamString: string; signature: string } {
   let pfOutput = "";
   for (const key in data) {
     if (Object.prototype.hasOwnProperty.call(data, key) && key !== "signature") {
       const val = data[key];
       if (val !== undefined && val !== null && String(val).trim() !== "") {
-        pfOutput += `${key}=${encodeURIComponent(String(val).trim()).replace(/%20/g, "+")}&`;
+        pfOutput += `${key}=${encodePayfastValue(val)}&`;
       }
     }
   }
 
   let pfParamString = pfOutput.slice(0, -1);
 
-  if (passphrase && passphrase.trim() !== "" && passphrase !== "null" && passphrase !== "undefined") {
-    pfParamString += `&passphrase=${encodeURIComponent(passphrase.trim()).replace(/%20/g, "+")}`;
+  const cleanPass = cleanEnvValue(passphrase);
+  if (cleanPass && cleanPass !== "null" && cleanPass !== "undefined") {
+    pfParamString += `&passphrase=${encodePayfastValue(cleanPass)}`;
   }
 
   const signature = crypto.createHash("md5").update(pfParamString).digest("hex");
@@ -58,17 +76,13 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ error: "Please verify your email before purchasing." });
     }
 
-    const merchantId = process.env.PAYFAST_MERCHANT_ID;
-    const merchantKey = process.env.PAYFAST_MERCHANT_KEY;
-    const passphrase = process.env.PAYFAST_PASSPHRASE;
+    const merchantId = cleanEnvValue(process.env.PAYFAST_MERCHANT_ID);
+    const merchantKey = cleanEnvValue(process.env.PAYFAST_MERCHANT_KEY);
+    const passphrase = cleanEnvValue(process.env.PAYFAST_PASSPHRASE);
 
     if (!merchantId || !merchantKey) {
       return res.status(500).json({ error: "Server payment configuration error: PAYFAST_MERCHANT_ID and PAYFAST_MERCHANT_KEY environment variables are required." });
     }
-
-    console.log("[PayFast Config Debug] PAYFAST_MERCHANT_ID read:", merchantId ? `${merchantId.substring(0, 4)}*** (length: ${merchantId.length})` : "NOT_SET");
-    console.log("[PayFast Config Debug] PAYFAST_MERCHANT_KEY read:", merchantKey ? `${merchantKey.substring(0, 4)}*** (length: ${merchantKey.length})` : "NOT_SET");
-    console.log("[PayFast Config Debug] PAYFAST_PASSPHRASE exists:", passphrase ? "YES" : "NO");
 
     const host = req.headers?.host;
     const protocol = req.headers?.["x-forwarded-proto"] || "https";
@@ -116,40 +130,25 @@ export default async function handler(req: any, res: any) {
       data.custom_str2 = businessId;
     }
 
-    console.log("=== PAYFAST PAYLOAD LOG (checkout.ts) ===");
-    console.log("email_address:", data.email_address);
-    console.log("amount:", data.amount);
-    console.log("item_name:", data.item_name);
-    console.log("merchant_id:", data.merchant_id);
-    console.log("return_url:", data.return_url);
-    console.log("cancel_url:", data.cancel_url);
-    console.log("notify_url:", data.notify_url);
-    console.log("===========================");
-
-    const { pfParamString, signature } = generatePayfastSignature(data, passphrase);
-
-    console.log("[PayFast Checkout] Built pfParamString:", pfParamString.replace(merchantKey, "MASKED"));
-    console.log("[PayFast Checkout] Generated Signature:", signature);
+    const { signature } = generatePayfastSignature(data, passphrase);
 
     const queryParts: string[] = [];
     for (const key in data) {
-      if (data.hasOwnProperty(key) && data[key] !== undefined && data[key] !== null && String(data[key]).trim() !== "") {
-        const val = String(data[key]).trim();
-        queryParts.push(`${key}=${encodeURIComponent(val).replace(/%20/g, "+")}`);
+      if (Object.prototype.hasOwnProperty.call(data, key) && data[key] !== undefined && data[key] !== null && String(data[key]).trim() !== "") {
+        queryParts.push(`${key}=${encodePayfastValue(data[key])}`);
       }
     }
     queryParts.push(`signature=${signature}`);
     const queryString = queryParts.join("&");
 
-    const isSandbox = merchantId === "10000100" || process.env.PAYFAST_SANDBOX === "true";
+    const isSandbox = merchantId === "10000100" || cleanEnvValue(process.env.PAYFAST_SANDBOX).toLowerCase() === "true";
     const checkoutBaseUrl = isSandbox 
       ? "https://sandbox.payfast.co.za/eng/process" 
       : "https://www.payfast.co.za/eng/process";
 
     const checkoutUrl = `${checkoutBaseUrl}?${queryString}`;
 
-    console.log(`[PayFast Checkout] Initiated for User: ${userId}, Plan: ${plan}, Sandbox: ${isSandbox}`);
-    console.log(`[PayFast Checkout] Redirect URL: ${checkoutUrl}`);
+    console.log(`[PayFast Checkout] Initiated for Plan: ${plan}, Amount: ${amount}, Sandbox: ${isSandbox}`);
 
     return res.status(200).json({ checkoutUrl });
   } catch (error: any) {

@@ -232,8 +232,9 @@ export interface MobileDataScreenProps {
 }
 
 export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = false }) => {
-  const { currentUser, authSessionToken, openAuthModal, setCurrentTab } = useCreatorX();
+  const { currentUser, authSessionToken, isAppInitializing, openAuthModal, setCurrentTab } = useCreatorX();
   const isAuthenticated = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
+  const isAuthHydrating = isAppInitializing && (!isAuthenticated || !authSessionToken);
   const isAdminUser = isAuthenticated && isAuthorizedAdminEmailClient(currentUser?.email);
 
   const [activeTab, setActiveTab] = useState<MobileScreenTab>(adminMode ? 'admin' : 'buy');
@@ -268,6 +269,7 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
   const [customAirtimeInput, setCustomAirtimeInput] = useState<string>('');
   const [offersLoading, setOffersLoading] = useState<boolean>(true);
   const [offersError, setOffersError] = useState<{ message: string; code?: string } | null>(null);
+  const [dataCatalogueNotice, setDataCatalogueNotice] = useState<string | null>(null);
   const [selectedOffer, setSelectedOffer] = useState<MobileDataBundle | null>(null);
 
   // Step 5-8: Checkout & confirmation
@@ -309,6 +311,7 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
   const loadNetworkCatalogue = useCallback(async (network: MobileNetwork) => {
     setOffersLoading(true);
     setOffersError(null);
+    setDataCatalogueNotice(null);
     setSelectedOffer(null);
     setCustomAirtimeInput('');
     try {
@@ -323,6 +326,9 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
       setDealsOfTheDay(catalogue.dealsOfTheDay);
       setSupportedCategories(catalogue.supportedCategories);
       setAirtimeConfig(catalogue.airtimeConfig);
+      setDataCatalogueNotice(
+        catalogue.dataAvailable === false && catalogue.dataError ? catalogue.dataError : null
+      );
       setSelectedCategory((prev) =>
         prev === 'all' || catalogue.supportedCategories.includes(prev) ? prev : 'all'
       );
@@ -336,6 +342,7 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
       setDealsOfTheDay([]);
       setSupportedCategories([]);
       setAirtimeConfig(undefined);
+      setDataCatalogueNotice(null);
       setOffersError({ message, code });
       fetchMobileServiceStatus()
         .then((s) => setServiceStatus(s))
@@ -370,7 +377,7 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
 
   // Poll backend order verification when returning from PayFast or while processing
   useEffect(() => {
-    if (!returningRef || !isAuthenticated) return;
+    if (!returningRef || isAuthHydrating || !isAuthenticated) return;
     let cancelled = false;
     let attempts = 0;
 
@@ -378,6 +385,7 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
       try {
         const detail = await fetchMobileOrderDetail(returningRef, authSessionToken);
         if (cancelled) return;
+        setVerifyMessage(null);
         setConfirmationOrder(detail);
 
         if (detail.paymentStatus === 'paid' && (detail.status === 'processing' || detail.status === 'pending')) {
@@ -410,9 +418,10 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [returningRef, isAuthenticated, authSessionToken]);
+  }, [returningRef, isAuthHydrating, isAuthenticated, authSessionToken]);
 
   const loadOrderHistory = useCallback(async () => {
+    if (isAuthHydrating) return;
     if (!isAuthenticated) {
       setOrders([]);
       setOrdersError(null);
@@ -431,17 +440,17 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
     } finally {
       setOrdersLoading(false);
     }
-  }, [isAuthenticated, authSessionToken, historyFilter]);
+  }, [isAuthHydrating, isAuthenticated, authSessionToken, historyFilter]);
 
   useEffect(() => {
-    if (activeTab === 'history') {
+    if (activeTab === 'history' && !isAuthHydrating) {
       loadOrderHistory();
     }
-  }, [activeTab, loadOrderHistory]);
+  }, [activeTab, isAuthHydrating, loadOrderHistory]);
 
   const loadAdminLedger = useCallback(async () => {
-    if (!adminMode || !isAuthenticated || !isAdminUser) {
-      setAdminLedger(null);
+    if (!adminMode || isAuthHydrating || !isAuthenticated || !isAdminUser) {
+      if (!isAuthHydrating) setAdminLedger(null);
       return;
     }
     setAdminLoading(true);
@@ -466,13 +475,13 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
     } finally {
       setAdminLoading(false);
     }
-  }, [adminMode, isAuthenticated, isAdminUser, authSessionToken, adminStatusFilter, adminTypeFilter, adminUncertainOnly, adminSearch]);
+  }, [adminMode, isAuthHydrating, isAuthenticated, isAdminUser, authSessionToken, adminStatusFilter, adminTypeFilter, adminUncertainOnly, adminSearch]);
 
   useEffect(() => {
-    if (adminMode && activeTab === 'admin' && isAuthenticated && isAdminUser) {
+    if (adminMode && activeTab === 'admin' && !isAuthHydrating && isAuthenticated && isAdminUser) {
       loadAdminLedger();
     }
-  }, [adminMode, activeTab, isAuthenticated, isAdminUser, loadAdminLedger]);
+  }, [adminMode, activeTab, isAuthHydrating, isAuthenticated, isAdminUser, loadAdminLedger]);
 
   const handleAdminReconcile = async (reference: string, retryFulfillment: boolean) => {
     if (!adminMode || !isAuthenticated || !isAdminUser) return;
@@ -569,6 +578,7 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
 
   const handleConfirmPayment = async () => {
     if (!selectedOffer || !phoneValidation.valid || !phoneValidation.e164) return;
+    if (isAuthHydrating) return;
     if (!isAuthenticated) {
       openAuthModal('login');
       return;
@@ -601,7 +611,12 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
       setStage('confirmation');
       loadOrderHistory();
     } catch (err: any) {
-      if (err instanceof MobileApiError && err.order) {
+      if (err instanceof MobileApiError && (err.status === 401 || err.code === 'AUTH_REQUIRED')) {
+        setCheckoutError('Your session needs to be refreshed. Please sign in to continue.');
+        openAuthModal('login', {
+          error: 'Your Creator X session expired. Please sign in to continue to PayFast.'
+        });
+      } else if (err instanceof MobileApiError && err.order) {
         setConfirmationOrder(err.order);
         setStage('confirmation');
         loadOrderHistory();
@@ -1048,6 +1063,11 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                       </div>
                     ) : (
                       <div className="space-y-6">
+                        {dataCatalogueNotice && (
+                          <p className="text-[12px] font-medium text-[#DC2626]">
+                            Data bundles temporarily unavailable ({dataCatalogueNotice}). Airtime remains available below.
+                          </p>
+                        )}
                         {groupedOffers.map((group) => (
                           <div key={group.category.id}>
                             <div className="flex items-baseline justify-between mb-2.5">
@@ -1226,11 +1246,13 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                     <button
                       type="button"
                       onClick={handleConfirmPayment}
-                      disabled={checkoutBusy}
+                      disabled={checkoutBusy || isAuthHydrating}
                       className="min-h-[48px] px-6 py-3 rounded-lg bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-[14px] font-semibold transition-colors cursor-pointer"
                     >
                       {checkoutBusy
-                        ? 'Processing purchase...'
+                        ? 'Redirecting to PayFast...'
+                        : isAuthHydrating
+                        ? 'Verifying session...'
                         : isAuthenticated
                         ? `Confirm & Pay ${formatZarCurrency(selectedOffer.priceZar)}`
                         : 'Sign in to Confirm Payment'}
@@ -1250,14 +1272,16 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                           : `Checking order ${returningRef}...`}
                       </p>
                       <p className="text-[13px] text-neutral-600">
-                        {!isAuthenticated
+                        {isAuthHydrating
+                          ? 'Restoring your Creator X session and checking your payment status.'
+                          : !isAuthenticated
                           ? 'Sign in to view your live payment and SIMcloud delivery status.'
                           : returningCancelled
                           ? 'No mobile top-up was submitted because PayFast payment was not completed.'
                           : 'Confirming verified PayFast payment notification before dispatching your order.'}
                       </p>
                       <div className="flex flex-wrap gap-2">
-                        {!isAuthenticated && (
+                        {!isAuthHydrating && !isAuthenticated && (
                           <button
                             type="button"
                             onClick={() => openAuthModal('login')}
@@ -1418,7 +1442,13 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                 )}
               </div>
 
-              {!isAuthenticated ? (
+              {isAuthHydrating ? (
+                <div className="border border-[#DDE3EE] rounded-[10px] p-5 bg-white">
+                  <p className="text-[14px] font-medium text-neutral-700">
+                    Loading your Creator X account session...
+                  </p>
+                </div>
+              ) : !isAuthenticated ? (
                 <div className="border border-[#DDE3EE] rounded-[10px] p-5 bg-white">
                   <p className="text-[15px] font-semibold text-[#0A0A0A]">
                     Sign in to view your Creator X Mobile purchases
@@ -1707,6 +1737,19 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                 <p className="text-[13px] font-medium text-[#DC2626]">{adminError}</p>
               )}
 
+              {adminLedger?.alerts && adminLedger.alerts.length > 0 && (
+                <div className="border border-[#FECACA] bg-[#FEF2F2] rounded-[10px] p-4 space-y-1.5">
+                  <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-[#DC2626]">
+                    Action Required ({adminLedger.alerts.length})
+                  </p>
+                  {adminLedger.alerts.slice(0, 6).map((al, idx) => (
+                    <p key={`${al.code}-${al.reference || idx}`} className="text-[12.5px] text-[#0A0A0A]">
+                      {al.message}
+                    </p>
+                  ))}
+                </div>
+              )}
+
               {/* SIMcloud Wallet & Margin Overview */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="border border-[#DDE3EE] rounded-[10px] p-4 bg-white">
@@ -1739,9 +1782,14 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                     {adminLedger ? formatZarCurrency(adminLedger.summary.totalSupplierCostZar) : '—'}
                   </p>
                   <p className="mt-1 text-[11px] text-neutral-500 tabular-nums">
-                    Gross margin:{' '}
+                    Gross: {adminLedger ? formatZarCurrency(adminLedger.summary.totalGrossMarginZar) : '—'} · Net:{' '}
                     <span className="font-semibold text-[#2563EB]">
-                      {adminLedger ? formatZarCurrency(adminLedger.summary.totalGrossMarginZar) : '—'}
+                      {adminLedger
+                        ? formatZarCurrency(
+                            adminLedger.summary.totalNetContributionZar ??
+                              adminLedger.summary.totalGrossMarginZar
+                          )
+                        : '—'}
                     </span>
                   </p>
                 </div>
@@ -1753,7 +1801,13 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                       : '—'}
                   </p>
                   <p className="mt-1 text-[11px] text-neutral-500 tabular-nums">
-                    {adminLedger ? `${adminLedger.summary.awaitingPaymentCount} awaiting PayFast` : '—'}
+                    {adminLedger
+                      ? `${adminLedger.summary.awaitingPaymentCount} awaiting PayFast${
+                          adminLedger.summary.refundEscalationCount
+                            ? ` · ${adminLedger.summary.refundEscalationCount} refund review`
+                            : ''
+                        }`
+                      : '—'}
                   </p>
                 </div>
               </div>

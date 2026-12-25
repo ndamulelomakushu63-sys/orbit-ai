@@ -1,3 +1,4 @@
+import "../src/services/env-sanitizer.js";
 import { resolveMusicAuth } from "../src/services/music-backend.js";
 import {
   getMobileDataStatus,
@@ -9,6 +10,8 @@ import {
   verifyMobileOrderStatus,
   getAdminMobileLedger,
   adminReconcileMobileOrder,
+  verifyCronSecretAuthorization,
+  runMobileOrdersCronReconciliation,
   processMobileWebhookEvent
 } from "../src/services/mobile-backend.js";
 
@@ -57,15 +60,26 @@ function getQueryStringParam(req: any, searchParams: URLSearchParams, key: strin
 }
 
 function resolveRequestOrigin(req: any): string {
-  const configured = (process.env.PUBLIC_SITE_URL || process.env.APP_URL || "").trim();
-  if (configured) return configured.replace(/\/+$/, "");
-  const host = typeof req?.headers?.host === "string" ? req.headers.host.trim() : "";
+  const configured = (process.env.PUBLIC_SITE_URL || process.env.APP_URL || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured.replace(/\/+$/, "");
+  }
+  const forwardedHost = req?.headers?.["x-forwarded-host"];
+  const rawHost =
+    typeof forwardedHost === "string" && forwardedHost.trim()
+      ? forwardedHost.split(",")[0].trim()
+      : typeof req?.headers?.host === "string"
+      ? req.headers.host.trim()
+      : "";
   const protoHeader = req?.headers?.["x-forwarded-proto"];
   const proto =
     typeof protoHeader === "string" && protoHeader.trim()
       ? protoHeader.split(",")[0].trim()
       : "https";
-  return host ? `${proto}://${host}` : "https://creatorx.app";
+  return rawHost ? `${proto}://${rawHost}` : "https://creatorx.app";
 }
 
 export default async function handler(req: any, res: any) {
@@ -172,6 +186,29 @@ export default async function handler(req: any, res: any) {
         },
         auth
       );
+      return res.status(result.status).json(result);
+    }
+
+    // 8b. Scheduled automatic reconciliation (Vercel Cron + CRON_SECRET)
+    if ((req.method === "GET" || req.method === "POST") && route === "cron/reconcile") {
+      const authCheck = verifyCronSecretAuthorization(req);
+      if (!authCheck.configured) {
+        return res.status(503).json({
+          success: false,
+          code: "CRON_SECRET_NOT_CONFIGURED",
+          error: "CRON_SECRET is not configured on the server."
+        });
+      }
+      if (!authCheck.authorized) {
+        return res.status(401).json({
+          success: false,
+          code: "UNAUTHORIZED",
+          error: "Invalid or missing cron authorization."
+        });
+      }
+      const allowSafeRetry =
+        getQueryStringParam(req, parsedUrl.searchParams, "allowSafeRetry") !== "false";
+      const result = await runMobileOrdersCronReconciliation({ allowSafeRetry });
       return res.status(result.status).json(result);
     }
 

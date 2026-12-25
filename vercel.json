@@ -76,5 +76,11 @@
       "source": "/((?!api/|assets/|favicon\\.svg$|og-creatorx\\.svg$|avatar-default\\.svg$|robots\\.txt$|sitemap\\.xml$|google[a-z0-9]+\\.html$|.*\\.js$|.*\\.mjs$|.*\\.cjs$|.*\\.css$|.*\\.map$|.*\\.json$|.*\\.png$|.*\\.jpg$|.*\\.jpeg$|.*\\.webp$|.*\\.gif$|.*\\.ico$|.*\\.svg$|.*\\.woff$|.*\\.woff2$|.*\\.ttf$|.*\\.eot$|.*\\.mp4$|.*\\.webm$|.*\\.mov$|.*\\.mp3$|.*\\.wav$|.*\\.ogg$|.*\\.m4a$).*)",
       "destination": "/index.html"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/mobile/cron/reconcile",
+      "schedule": "0 3 * * *"
+    }
   ]
 }

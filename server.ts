@@ -42,8 +42,13 @@ import {
   verifyMobileOrderStatus,
   getAdminMobileLedger,
   adminReconcileMobileOrder,
+  verifyCronSecretAuthorization,
+  runMobileOrdersCronReconciliation,
   handleMobileOrderPayfastItn,
-  processMobileWebhookEvent
+  processMobileWebhookEvent,
+  encodePayfastValue,
+  generatePayfastSignature,
+  verifyPayfastSignature
 } from "./src/services/mobile-backend";
 import AdmZip from "adm-zip";
 import { NATIVE_FILES } from "./src/nativeCodeData";
@@ -1493,6 +1498,31 @@ app.post("/api/mobile/checkout", async (req, res) => {
   res.status(result.status).json(result);
 });
 
+app.all("/api/mobile/cron/reconcile", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "GET" && req.method !== "POST") {
+    return res.status(405).json({ success: false, error: "Method not allowed." });
+  }
+  const authCheck = verifyCronSecretAuthorization(req);
+  if (!authCheck.configured) {
+    return res.status(503).json({
+      success: false,
+      code: "CRON_SECRET_NOT_CONFIGURED",
+      error: "CRON_SECRET is not configured on the server."
+    });
+  }
+  if (!authCheck.authorized) {
+    return res.status(401).json({
+      success: false,
+      code: "UNAUTHORIZED",
+      error: "Invalid or missing cron authorization."
+    });
+  }
+  const allowSafeRetry = req.query?.allowSafeRetry !== "false";
+  const result = await runMobileOrdersCronReconciliation({ allowSafeRetry });
+  return res.status(result.status).json(result);
+});
+
 app.post("/api/mobile/webhook", async (req: any, res) => {
   res.setHeader("Cache-Control", "no-store");
   const rawBody: Buffer = Buffer.isBuffer(req.rawBody)
@@ -1768,27 +1798,7 @@ When asked "Who built you?", "Who created Creator X?", "Who is your founder?", "
   }
 });
 
-// Helper function to generate PayFast MD5 signature according to PayFast official documentation specs
-function generatePayfastSignature(data: Record<string, any>, passphrase?: string): { pfParamString: string; signature: string } {
-  let pfOutput = "";
-  for (const key in data) {
-    if (Object.prototype.hasOwnProperty.call(data, key) && key !== "signature") {
-      const val = data[key];
-      if (val !== undefined && val !== null && String(val).trim() !== "") {
-        pfOutput += `${key}=${encodeURIComponent(String(val).trim()).replace(/%20/g, "+")}&`;
-      }
-    }
-  }
-
-  let pfParamString = pfOutput.slice(0, -1);
-
-  if (passphrase && passphrase.trim() !== "" && passphrase !== "null" && passphrase !== "undefined") {
-    pfParamString += `&passphrase=${encodeURIComponent(passphrase.trim()).replace(/%20/g, "+")}`;
-  }
-
-  const signature = crypto.createHash("md5").update(pfParamString).digest("hex");
-  return { pfParamString, signature };
-}
+// PayFast MD5 signature generation & verification imported from mobile-backend.ts (RFC-1738/PHP parity)
 
 // Real PayFast Payment Initiation Checkout Endpoint
 app.post("/api/payfast/checkout", async (req, res) => {
@@ -1823,18 +1833,15 @@ app.post("/api/payfast/checkout", async (req, res) => {
       return res.status(400).json({ error: "Please verify your email before purchasing." });
     }
 
-    // 1. Log and verify Merchant ID and Merchant Key are being read correctly from Environment Variables
-    const merchantId = process.env.PAYFAST_MERCHANT_ID;
-    const merchantKey = process.env.PAYFAST_MERCHANT_KEY;
-    const passphrase = process.env.PAYFAST_PASSPHRASE;
+    // Read PayFast credentials cleanly from server environment variables
+    const cleanEnv = (v?: string) => String(v || "").trim().replace(/^["']+|["']+$/g, "").trim();
+    const merchantId = cleanEnv(process.env.PAYFAST_MERCHANT_ID);
+    const merchantKey = cleanEnv(process.env.PAYFAST_MERCHANT_KEY);
+    const passphrase = cleanEnv(process.env.PAYFAST_PASSPHRASE);
 
     if (!merchantId || !merchantKey) {
       return res.status(500).json({ error: "Server payment configuration error: PAYFAST_MERCHANT_ID and PAYFAST_MERCHANT_KEY environment variables are required." });
     }
-
-    console.log("[PayFast Config Debug] PAYFAST_MERCHANT_ID read:", merchantId ? `${merchantId.substring(0, 4)}*** (length: ${merchantId.length})` : "NOT_SET");
-    console.log("[PayFast Config Debug] PAYFAST_MERCHANT_KEY read:", merchantKey ? `${merchantKey.substring(0, 4)}*** (length: ${merchantKey.length})` : "NOT_SET");
-    console.log("[PayFast Config Debug] PAYFAST_PASSPHRASE exists:", passphrase ? "YES" : "NO");
 
     const host = req.get('host');
     const protocol = req.headers['x-forwarded-proto'] || req.protocol;
@@ -1891,47 +1898,31 @@ app.post("/api/payfast/checkout", async (req, res) => {
       data.custom_str2 = req.body.orderId;
     }
 
-    // Log the exact payload being sent to PayFast
-    console.log("=== PAYFAST PAYLOAD LOG (server.ts) ===");
-    console.log("email_address:", data.email_address);
-    console.log("amount:", data.amount);
-    console.log("item_name:", data.item_name);
-    console.log("merchant_id:", data.merchant_id);
-    console.log("return_url:", data.return_url);
-    console.log("cancel_url:", data.cancel_url);
-    console.log("notify_url:", data.notify_url);
-    console.log("===========================");
-
-    // Generate MD5 signature using official PayFast URL-encoding rules
-    const { pfParamString, signature } = generatePayfastSignature(data, passphrase);
-
-    console.log("[PayFast Checkout] Built pfParamString:", pfParamString.replace(merchantKey, "MASKED"));
-    console.log("[PayFast Checkout] Generated Signature:", signature);
+    // Generate MD5 signature using official PayFast PHP-compatible URL-encoding rules
+    const { signature } = generatePayfastSignature(data, passphrase);
 
     // Build redirect URL with matching URL-encoded parameters (spaces as '+')
     const queryParts: string[] = [];
     for (const key in data) {
-      if (data.hasOwnProperty(key) && data[key] !== undefined && data[key] !== null && String(data[key]).trim() !== "") {
-        const val = String(data[key]).trim();
-        queryParts.push(`${key}=${encodeURIComponent(val).replace(/%20/g, "+")}`);
+      if (Object.prototype.hasOwnProperty.call(data, key) && data[key] !== undefined && data[key] !== null && String(data[key]).trim() !== "") {
+        queryParts.push(`${key}=${encodePayfastValue(data[key])}`);
       }
     }
     queryParts.push(`signature=${signature}`);
     const queryString = queryParts.join("&");
 
-    const isSandbox = merchantId === "10000100" || process.env.PAYFAST_SANDBOX === "true";
+    const isSandbox = merchantId === "10000100" || cleanEnv(process.env.PAYFAST_SANDBOX).toLowerCase() === "true";
     const checkoutBaseUrl = isSandbox 
       ? "https://sandbox.payfast.co.za/eng/process" 
       : "https://www.payfast.co.za/eng/process";
 
     const checkoutUrl = `${checkoutBaseUrl}?${queryString}`;
 
-    console.log(`[PayFast Checkout] Initiated for User: ${userId}, Plan: ${plan}, Sandbox: ${isSandbox}`);
-    console.log(`[PayFast Checkout] Redirect URL: ${checkoutUrl}`);
+    console.log(`[PayFast Checkout] Initiated for Plan: ${plan}, Amount: ${amount}, Sandbox: ${isSandbox}`);
 
     res.json({ checkoutUrl });
   } catch (error: any) {
-    console.error("[PayFast Checkout Error] Exact server failure stack:", error);
+    console.error("[PayFast Checkout Error] Server checkout initiation failed:", error?.message || error);
     res.status(500).json({ 
       error: error.message || "Failed to initiate PayFast checkout session due to server error" 
     });
@@ -1941,31 +1932,40 @@ app.post("/api/payfast/checkout", async (req, res) => {
 // Real PayFast Instant Transaction Notification (ITN / Webhook) Endpoint
 app.post("/api/payfast/notify", async (req, res) => {
   try {
-    console.log("=== PAYFAST ITN WEBHOOK RECEIVED ===");
-    console.log("ITN Body:", req.body);
-
-    const pfData = { ...req.body };
+    const cleanEnv = (v?: string) => String(v || "").trim().replace(/^["']+|["']+$/g, "").trim();
+    const pfData = { ...(req.body || {}) };
     const pfSignature = pfData.signature;
+    console.log("=== PAYFAST ITN WEBHOOK RECEIVED ===", {
+      m_payment_id: pfData.m_payment_id || null,
+      pf_payment_id: pfData.pf_payment_id || null,
+      payment_status: pfData.payment_status || null,
+      custom_str1: pfData.custom_str1 || null
+    });
 
-    // 1. Signature Verification using PayFast official MD5 algorithm
-    const passphrase = process.env.PAYFAST_PASSPHRASE;
-    const { pfParamString, signature: calculatedSignature } = generatePayfastSignature(pfData, passphrase);
+    if (!pfSignature) {
+      console.error("[PayFast ITN] Missing signature in notification payload");
+      return res.status(400).send("Missing signature");
+    }
 
-    if (calculatedSignature !== pfSignature) {
-      console.error("[PayFast ITN] Signature Mismatch! Calculated:", calculatedSignature, "Received:", pfSignature);
+    // 1. Timing-safe, case-insensitive MD5 signature verification
+    const passphrase = cleanEnv(process.env.PAYFAST_PASSPHRASE);
+    const sigCheck = verifyPayfastSignature(pfData, pfSignature, passphrase);
+
+    if (!sigCheck.valid) {
+      console.error("[PayFast ITN] Signature verification failed.");
       return res.status(400).send("Signature verification failed");
     }
 
     console.log("[PayFast ITN] Signature Verification Succeeded!");
 
     // 2. Validate against configured PayFast environment and merchant ID
-    const configuredMerchantId = process.env.PAYFAST_MERCHANT_ID?.trim() || "";
-    if (!configuredMerchantId || String(pfData.merchant_id || "") !== configuredMerchantId) {
+    const configuredMerchantId = cleanEnv(process.env.PAYFAST_MERCHANT_ID);
+    if (!configuredMerchantId || String(pfData.merchant_id || "").trim() !== configuredMerchantId) {
       console.error("[PayFast ITN] Merchant ID mismatch.");
       return res.status(400).send("Invalid merchant ID");
     }
 
-    const isSandbox = process.env.PAYFAST_SANDBOX === "true" || configuredMerchantId === "10000100";
+    const isSandbox = cleanEnv(process.env.PAYFAST_SANDBOX).toLowerCase() === "true" || configuredMerchantId === "10000100";
     const validateUrl = isSandbox 
       ? "https://sandbox.payfast.co.za/eng/query/validate" 
       : "https://www.payfast.co.za/eng/query/validate";

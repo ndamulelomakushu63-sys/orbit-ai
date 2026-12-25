@@ -1,6 +1,24 @@
+import "../../src/services/env-sanitizer.js";
 import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { handleMobileOrderPayfastItn } from "../../src/services/mobile-backend.js";
+
+function cleanEnvValue(value?: string): string {
+  return String(value || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+}
+
+function encodePayfastValue(value: unknown): string {
+  return encodeURIComponent(String(value ?? "").trim())
+    .replace(/!/g, "%21")
+    .replace(/'/g, "%27")
+    .replace(/\(/g, "%28")
+    .replace(/\)/g, "%29")
+    .replace(/\*/g, "%2A")
+    .replace(/%20/g, "+");
+}
 
 function generatePayfastSignature(data: Record<string, any>, passphrase?: string): { pfParamString: string; signature: string } {
   let pfOutput = "";
@@ -8,15 +26,16 @@ function generatePayfastSignature(data: Record<string, any>, passphrase?: string
     if (Object.prototype.hasOwnProperty.call(data, key) && key !== "signature") {
       const val = data[key];
       if (val !== undefined && val !== null && String(val).trim() !== "") {
-        pfOutput += `${key}=${encodeURIComponent(String(val).trim()).replace(/%20/g, "+")}&`;
+        pfOutput += `${key}=${encodePayfastValue(val)}&`;
       }
     }
   }
 
   let pfParamString = pfOutput.slice(0, -1);
 
-  if (passphrase && passphrase.trim() !== "" && passphrase !== "null" && passphrase !== "undefined") {
-    pfParamString += `&passphrase=${encodeURIComponent(passphrase.trim()).replace(/%20/g, "+")}`;
+  const cleanPass = cleanEnvValue(passphrase);
+  if (cleanPass && cleanPass !== "null" && cleanPass !== "undefined") {
+    pfParamString += `&passphrase=${encodePayfastValue(cleanPass)}`;
   }
 
   const signature = crypto.createHash("md5").update(pfParamString).digest("hex");
@@ -24,8 +43,11 @@ function generatePayfastSignature(data: Record<string, any>, passphrase?: string
 }
 
 function getSupabaseServerClient() {
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const supabaseUrl =
+    cleanEnvValue(process.env.SUPABASE_URL) ||
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL) ||
+    cleanEnvValue(process.env.VITE_SUPABASE_URL);
+  const supabaseKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
   if (!supabaseUrl || !supabaseKey) {
     throw new Error("Server configuration error: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for privileged webhook operations.");
@@ -41,11 +63,29 @@ export default async function handler(req: any, res: any) {
 
   try {
     const supabase = getSupabaseServerClient();
-    console.log("=== PAYFAST ITN WEBHOOK RECEIVED (VERCEL SERVERLESS) ===");
-    console.log("ITN Body:", req.body);
+    let rawObj: Record<string, any> = {};
+    if (typeof req.body === "string") {
+      const parsed = new URLSearchParams(req.body);
+      parsed.forEach((v, k) => {
+        rawObj[k] = v;
+      });
+    } else if (Buffer.isBuffer(req.body)) {
+      const parsed = new URLSearchParams(req.body.toString("utf8"));
+      parsed.forEach((v, k) => {
+        rawObj[k] = v;
+      });
+    } else if (req.body && typeof req.body === "object") {
+      rawObj = req.body;
+    }
 
-    const pfData = { ...req.body };
+    const pfData = { ...rawObj };
     const pfSignature = pfData.signature;
+    console.log("=== PAYFAST ITN WEBHOOK RECEIVED (VERCEL SERVERLESS) ===", {
+      m_payment_id: pfData.m_payment_id || null,
+      pf_payment_id: pfData.pf_payment_id || null,
+      payment_status: pfData.payment_status || null,
+      custom_str1: pfData.custom_str1 || null
+    });
 
     if (!pfSignature) {
       console.error("[PayFast ITN] Missing signature in notification payload");
@@ -53,31 +93,40 @@ export default async function handler(req: any, res: any) {
     }
 
     // 1. Signature Verification using official PayFast MD5 algorithm & Passphrase
-    const passphrase = process.env.PAYFAST_PASSPHRASE;
-    const { calculatedSignature } = { calculatedSignature: generatePayfastSignature(pfData, passphrase).signature };
+    const passphrase = cleanEnvValue(process.env.PAYFAST_PASSPHRASE);
+    const { signature: calculatedSignature } = generatePayfastSignature(pfData, passphrase);
+    const cleanReceivedSig = String(pfSignature).trim().toLowerCase();
 
-    if (calculatedSignature.toLowerCase() !== String(pfSignature).trim().toLowerCase()) {
-      console.error("[PayFast ITN] Signature Mismatch! Calculated:", calculatedSignature, "Received:", pfSignature);
+    if (
+      !/^[a-f0-9]{32}$/.test(cleanReceivedSig) ||
+      !crypto.timingSafeEqual(
+        Buffer.from(cleanReceivedSig, "utf8"),
+        Buffer.from(calculatedSignature.toLowerCase(), "utf8")
+      )
+    ) {
+      console.error("[PayFast ITN] Signature verification failed.");
       return res.status(400).send("Signature verification failed");
     }
 
     console.log("[PayFast ITN] Signature Verification Succeeded!");
 
     // 2. Validate against PayFast server (Postback) & configured Merchant ID
-    const configuredMerchantId = process.env.PAYFAST_MERCHANT_ID?.trim() || "";
-    if (!configuredMerchantId || String(pfData.merchant_id || "") !== configuredMerchantId) {
+    const configuredMerchantId = cleanEnvValue(process.env.PAYFAST_MERCHANT_ID);
+    if (!configuredMerchantId || String(pfData.merchant_id || "").trim() !== configuredMerchantId) {
       console.error("[PayFast ITN] Merchant ID mismatch.");
       return res.status(400).send("Invalid merchant ID");
     }
-    const isSandbox = process.env.PAYFAST_SANDBOX === "true" || configuredMerchantId === "10000100";
-    const validateUrl = isSandbox 
-      ? "https://sandbox.payfast.co.za/eng/query/validate" 
+    const isSandbox =
+      cleanEnvValue(process.env.PAYFAST_SANDBOX).toLowerCase() === "true" ||
+      configuredMerchantId === "10000100";
+    const validateUrl = isSandbox
+      ? "https://sandbox.payfast.co.za/eng/query/validate"
       : "https://www.payfast.co.za/eng/query/validate";
 
     const searchParams = new URLSearchParams();
-    for (const key in req.body) {
-      if (Object.prototype.hasOwnProperty.call(req.body, key)) {
-        searchParams.append(key, String(req.body[key]));
+    for (const key in rawObj) {
+      if (Object.prototype.hasOwnProperty.call(rawObj, key)) {
+        searchParams.append(key, String(rawObj[key]));
       }
     }
 

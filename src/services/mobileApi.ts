@@ -1,3 +1,5 @@
+import { isSupabaseConfigured, supabase } from './supabase';
+
 export type MobileNetwork = 'VODACOM' | 'MTN' | 'CELL_C' | 'TELKOM';
 
 export type MobileOrderStatus = 'pending' | 'processing' | 'successful' | 'failed';
@@ -46,6 +48,9 @@ export interface MobileCatalogueResponse {
   bundles: MobileDataBundle[];
   dealsOfTheDay: MobileDataBundle[];
   supportedCategories: MobileOfferCategory[];
+  dataAvailable?: boolean;
+  airtimeAvailable?: boolean;
+  dataError?: string;
   airtimeConfig?: {
     minAmountZar: number;
     maxAmountZar: number;
@@ -115,10 +120,19 @@ export interface AdminMobileLedgerResponse {
     failedCount: number;
     uncertainCount: number;
     awaitingPaymentCount: number;
+    refundEscalationCount?: number;
     totalSellingRevenueZar: number;
     totalSupplierCostZar: number;
     totalGrossMarginZar: number;
+    totalPayfastFeesZar?: number;
+    totalNetContributionZar?: number;
   };
+  alerts?: Array<{
+    code: string;
+    severity: 'warning' | 'critical';
+    message: string;
+    reference?: string;
+  }>;
   orders: AdminMobileOrder[];
 }
 
@@ -133,10 +147,15 @@ export interface MobileServiceStatus {
   providerConfigured: boolean;
   simcloudConfigured: boolean;
   payfastConfigured: boolean;
+  payfastSandbox?: boolean;
+  pricingMarginConfigured?: boolean;
+  dataMarginConfigured?: boolean;
+  airtimeMarginConfigured?: boolean;
   catalogueEndpointConfigured: boolean;
   purchaseEndpointConfigured: boolean;
   statusEndpointConfigured: boolean;
   webhookConfigured: boolean;
+  cronConfigured?: boolean;
   supabaseConfigured: boolean;
   paymentReady: boolean;
   supportedNetworks: MobileNetworkOption[];
@@ -168,6 +187,75 @@ function authHeaders(token?: string | null): Record<string, string> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (token) headers['Authorization'] = `Bearer ${token}`;
   return headers;
+}
+
+export async function resolveLiveMobileAuthToken(
+  explicitToken?: string | null,
+  forceRefresh = false
+): Promise<string | null> {
+  if (isSupabaseConfigured) {
+    try {
+      if (forceRefresh) {
+        const { data: refreshed } = await supabase.auth.refreshSession();
+        if (refreshed?.session?.access_token) {
+          return refreshed.session.access_token;
+        }
+      }
+      const { data } = await supabase.auth.getSession();
+      const session = data?.session;
+      if (session?.access_token) {
+        const isExpiringSoon =
+          typeof session.expires_at === 'number' && session.expires_at * 1000 <= Date.now() + 45_000;
+        if (isExpiringSoon && !forceRefresh) {
+          const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({
+            data: { session: null }
+          }));
+          if (refreshed?.session?.access_token) {
+            return refreshed.session.access_token;
+          }
+        }
+        return session.access_token;
+      }
+    } catch {
+      // Fallback to explicit session token below if Supabase browser storage is unavailable
+    }
+  }
+  return explicitToken || null;
+}
+
+async function fetchMobileWithAuth(
+  url: string,
+  init: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> },
+  explicitToken?: string | null
+): Promise<{ res: Response; data: any }> {
+  const token = await resolveLiveMobileAuthToken(explicitToken, false);
+  let res = await fetch(url, {
+    ...init,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: {
+      ...authHeaders(token),
+      ...(init.headers || {})
+    }
+  });
+
+  if (res.status === 401 && isSupabaseConfigured) {
+    const refreshedToken = await resolveLiveMobileAuthToken(explicitToken, true);
+    if (refreshedToken && refreshedToken !== token) {
+      res = await fetch(url, {
+        ...init,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          ...authHeaders(refreshedToken),
+          ...(init.headers || {})
+        }
+      });
+    }
+  }
+
+  const data = await res.json().catch(() => ({}));
+  return { res, data };
 }
 
 export function formatMobileNetworkLabel(network?: string): string {
@@ -326,10 +414,15 @@ export async function fetchMobileServiceStatus(): Promise<MobileServiceStatus> {
     providerConfigured: Boolean(data.providerConfigured),
     simcloudConfigured: Boolean(data.simcloudConfigured ?? data.providerConfigured),
     payfastConfigured: Boolean(data.payfastConfigured),
+    payfastSandbox: Boolean(data.payfastSandbox),
+    pricingMarginConfigured: data.pricingMarginConfigured !== undefined ? Boolean(data.pricingMarginConfigured) : undefined,
+    dataMarginConfigured: data.dataMarginConfigured !== undefined ? Boolean(data.dataMarginConfigured) : undefined,
+    airtimeMarginConfigured: data.airtimeMarginConfigured !== undefined ? Boolean(data.airtimeMarginConfigured) : undefined,
     catalogueEndpointConfigured: Boolean(data.catalogueEndpointConfigured),
     purchaseEndpointConfigured: Boolean(data.purchaseEndpointConfigured),
     statusEndpointConfigured: Boolean(data.statusEndpointConfigured),
     webhookConfigured: Boolean(data.webhookConfigured),
+    cronConfigured: data.cronConfigured !== undefined ? Boolean(data.cronConfigured) : undefined,
     supabaseConfigured: Boolean(data.supabaseConfigured),
     paymentReady: Boolean(data.paymentReady),
     supportedNetworks: Array.isArray(data.supportedNetworks)
@@ -367,6 +460,9 @@ export async function fetchMobileDataBundles(network: MobileNetwork): Promise<Mo
     bundles,
     dealsOfTheDay,
     supportedCategories,
+    dataAvailable: data.dataAvailable !== undefined ? Boolean(data.dataAvailable) : undefined,
+    airtimeAvailable: data.airtimeAvailable !== undefined ? Boolean(data.airtimeAvailable) : undefined,
+    dataError: typeof data.dataError === 'string' ? data.dataError : undefined,
     airtimeConfig: data.airtimeConfig
   };
 }
@@ -382,17 +478,17 @@ export async function initiateMobileDataPurchase(
   },
   authToken?: string | null
 ): Promise<MobileCheckoutResponse> {
-  const res = await fetch('/api/mobile/checkout', {
-    method: 'POST',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: {
-      ...authHeaders(authToken),
-      'Content-Type': 'application/json'
+  const { res, data } = await fetchMobileWithAuth(
+    '/api/mobile/checkout',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(payload)
     },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({}));
+    authToken
+  );
   if (!res.ok || !data?.success || !data?.order) {
     throw new MobileApiError(
       data?.error || 'Unable to start mobile purchase checkout.',
@@ -435,13 +531,11 @@ export async function fetchMyMobileOrders(
     qs.set('status', statusFilter);
   }
   const query = qs.toString();
-  const res = await fetch(`/api/mobile/orders${query ? `?${query}` : ''}`, {
-    method: 'GET',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: authHeaders(authToken)
-  });
-  const data = await res.json().catch(() => ({}));
+  const { res, data } = await fetchMobileWithAuth(
+    `/api/mobile/orders${query ? `?${query}` : ''}`,
+    { method: 'GET' },
+    authToken
+  );
   if (!res.ok || !data?.success) {
     throw new MobileApiError(
       data?.error || 'Unable to load purchase history.',
@@ -456,13 +550,11 @@ export async function fetchMobileOrderDetail(
   reference: string,
   authToken?: string | null
 ): Promise<MobileDataOrder> {
-  const res = await fetch(`/api/mobile/orders/${encodeURIComponent(reference)}`, {
-    method: 'GET',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: authHeaders(authToken)
-  });
-  const data = await res.json().catch(() => ({}));
+  const { res, data } = await fetchMobileWithAuth(
+    `/api/mobile/orders/${encodeURIComponent(reference)}`,
+    { method: 'GET' },
+    authToken
+  );
   if (!res.ok || !data?.success || !data?.order) {
     throw new MobileApiError(
       data?.error || 'Unable to load transaction details.',
@@ -477,13 +569,11 @@ export async function verifyMobileOrder(
   reference: string,
   authToken?: string | null
 ): Promise<MobileDataOrder> {
-  const res = await fetch(`/api/mobile/orders/${encodeURIComponent(reference)}/verify`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: authHeaders(authToken)
-  });
-  const data = await res.json().catch(() => ({}));
+  const { res, data } = await fetchMobileWithAuth(
+    `/api/mobile/orders/${encodeURIComponent(reference)}/verify`,
+    { method: 'POST' },
+    authToken
+  );
   if (!res.ok || !data?.success || !data?.order) {
     throw new MobileApiError(
       data?.error || 'Unable to verify order status.',
@@ -511,13 +601,11 @@ export async function fetchAdminMobileLedger(
   if (filters?.search?.trim()) qs.set('search', filters.search.trim());
   const query = qs.toString();
 
-  const res = await fetch(`/api/mobile/admin/orders${query ? `?${query}` : ''}`, {
-    method: 'GET',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: authHeaders(authToken)
-  });
-  const data = await res.json().catch(() => ({}));
+  const { res, data } = await fetchMobileWithAuth(
+    `/api/mobile/admin/orders${query ? `?${query}` : ''}`,
+    { method: 'GET' },
+    authToken
+  );
   if (!res.ok || !data?.success) {
     throw new MobileApiError(
       data?.error || 'Unable to load admin mobile ledger.',
@@ -529,6 +617,7 @@ export async function fetchAdminMobileLedger(
     wallet: data.wallet || null,
     walletError: data.walletError || null,
     summary: data.summary,
+    alerts: Array.isArray(data.alerts) ? data.alerts : [],
     orders: Array.isArray(data.orders) ? data.orders : []
   };
 }
@@ -538,17 +627,17 @@ export async function reconcileAdminMobileOrder(
   options: { retryFulfillment?: boolean },
   authToken?: string | null
 ): Promise<AdminMobileOrder> {
-  const res = await fetch(`/api/mobile/admin/orders/${encodeURIComponent(reference)}/reconcile`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: {
-      ...authHeaders(authToken),
-      'Content-Type': 'application/json'
+  const { res, data } = await fetchMobileWithAuth(
+    `/api/mobile/admin/orders/${encodeURIComponent(reference)}/reconcile`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ retryFulfillment: Boolean(options?.retryFulfillment) })
     },
-    body: JSON.stringify({ retryFulfillment: Boolean(options?.retryFulfillment) })
-  });
-  const data = await res.json().catch(() => ({}));
+    authToken
+  );
   if (!res.ok || !data?.success || !data?.order) {
     throw new MobileApiError(
       data?.error || 'Unable to reconcile order with SIMcloud.',
