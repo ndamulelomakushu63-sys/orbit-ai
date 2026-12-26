@@ -647,6 +647,13 @@ export const VideoItem: React.FC<VideoItemProps> = ({
           </button>
         </div>
 
+        {/* Video Caption / Description */}
+        {video.caption && video.caption.trim().length > 0 && (
+          <p className="text-xs sm:text-[13px] text-white/95 leading-snug line-clamp-2 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] max-w-[280px] sm:max-w-[320px]">
+            {video.caption.trim()}
+          </p>
+        )}
+
         {/* Original Audio / Song Attribution */}
         <button
           onClick={handleOpenSound}

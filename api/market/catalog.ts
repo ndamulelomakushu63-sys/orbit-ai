@@ -389,7 +389,7 @@ async function handleCheckoutInit(req: any, res: any) {
 
     const host = req.headers?.host;
     const protocol = req.headers?.["x-forwarded-proto"] || "https";
-    const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creatorx.app");
+    const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creator-x-eosin.vercel.app");
 
     const returnUrl = `${origin}?payment_success=true&plan=market-order&order_id=${orderId}&order_number=${orderNumber}`;
     const cancelUrl = `${origin}?payment_cancelled=true&plan=market-order&order_id=${orderId}`;

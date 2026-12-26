@@ -36,6 +36,7 @@ import { VerifiedBadge } from '../../components/creatorx/VerifiedBadge';
 import { ProfilePhotoModal, AvatarDisplayShape } from '../../components/creatorx/profile/ProfilePhotoModal';
 import { AdminMusicModal } from '../../components/creatorx/profile/AdminMusicModal';
 import { SignedOutWelcomeView } from '../../components/creatorx/SignedOutWelcomeView';
+import { deriveCreatorCategories } from '../../utils/publicContent';
 
 const FALLBACK_AVATAR = '/avatar-default.svg';
 
@@ -224,6 +225,7 @@ export const ProfileScreen: React.FC = () => {
     : videos.filter((v) => !v.isSample && (v.creatorId === targetCreator?.id || v.creatorUsername === targetCreator?.username));
 
   const realTotalLikes = creatorVideos.reduce((acc, v) => acc + (v.likesCount || 0), 0);
+  const creatorCategories = deriveCreatorCategories(creatorVideos);
   const savedVideos = videos.filter((v) => savedVideoIds.includes(v.id));
   const likedVideos = videos.filter((v) => likedVideoIds.includes(v.id));
 
@@ -286,7 +288,11 @@ export const ProfileScreen: React.FC = () => {
   };
 
   const handleShareProfile = () => {
-    const url = `https://creatorx.app/@${username}`;
+    const origin =
+      typeof window !== 'undefined' && window.location.origin
+        ? window.location.origin
+        : 'https://creator-x-eosin.vercel.app';
+    const url = `${origin}/@${username}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(url).catch(() => {});
     }
@@ -564,6 +570,11 @@ export const ProfileScreen: React.FC = () => {
                   {bio}
                 </p>
               )}
+              {creatorCategories.length > 0 && (
+                <p className="mt-1.5 text-[11px] font-medium text-neutral-600 px-2">
+                  {creatorCategories.join(' · ')}
+                </p>
+              )}
               {isBlockedCreator && targetCreator && (
                 <div className="mt-3 px-3 py-2 rounded-xl bg-neutral-100 text-xs text-neutral-900 flex items-center gap-2">
                   <span>You blocked @{targetCreator.username}.</span>
@@ -676,7 +687,12 @@ export const ProfileScreen: React.FC = () => {
               {creatorVideos.length === 0 ? (
                 <div className="py-16 px-6 text-center space-y-2.5">
                   <VideoIcon className="w-7 h-7 text-neutral-900 mx-auto" />
-                  <p className="text-sm font-semibold text-black">No videos yet</p>
+                  <p className="text-sm font-semibold text-black">No public videos yet</p>
+                  <p className="text-xs text-neutral-600 max-w-xs mx-auto leading-relaxed">
+                    {isViewingSelf
+                      ? 'Videos you publish publicly will appear here and on your shareable profile link.'
+                      : `@${username} has not published any public videos yet.`}
+                  </p>
                   {isViewingSelf && (
                     <button
                       onClick={() => openCreatePicker()}
@@ -689,16 +705,20 @@ export const ProfileScreen: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-3 gap-[1.5px]">
                   {creatorVideos.map((vid) => (
-                    <button
+                    <a
                       key={vid.id}
-                      type="button"
-                      onClick={() => playVideoById(vid.id)}
-                      className="relative aspect-[3/4] bg-neutral-100 cursor-pointer overflow-hidden group text-left"
+                      href={`/video/${encodeURIComponent(vid.id)}`}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        e.preventDefault();
+                        playVideoById(vid.id);
+                      }}
+                      className="relative aspect-[3/4] bg-neutral-100 cursor-pointer overflow-hidden group text-left block"
                     >
                       <GridVideoPreview
                         thumbnailUrl={vid.thumbnailUrl}
                         videoUrl={vid.videoUrl}
-                        alt={vid.caption}
+                        alt={vid.caption ? `${vid.caption} by @${username}` : `Public video by @${username}`}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                       />
                       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent px-1.5 py-1.5 flex items-center gap-1">
@@ -707,7 +727,7 @@ export const ProfileScreen: React.FC = () => {
                           {formatCompactCount(vid.viewsCount || 0)}
                         </span>
                       </div>
-                    </button>
+                    </a>
                   ))}
                 </div>
               )}

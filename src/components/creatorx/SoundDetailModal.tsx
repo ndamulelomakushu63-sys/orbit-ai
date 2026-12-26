@@ -96,7 +96,7 @@ export const SoundDetailModal: React.FC<SoundDetailModalProps> = ({ sound, isOpe
     const soundUrl =
       typeof window !== 'undefined'
         ? `${window.location.origin}/?sound=${encodeURIComponent(sound.id)}`
-        : `https://creatorx.app/?sound=${encodeURIComponent(sound.id)}`;
+        : `https://creator-x-eosin.vercel.app/?sound=${encodeURIComponent(sound.id)}`;
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {

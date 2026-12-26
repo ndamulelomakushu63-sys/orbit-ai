@@ -481,7 +481,7 @@ function resolveRequestRedirectOrigin(req: any): string {
 
   return getValidUrl(
     process.env.PUBLIC_SITE_URL || process.env.APP_URL,
-    'https://creatorx.app'
+    'https://creator-x-eosin.vercel.app'
   ).replace(/\/+$/, '');
 }
 
@@ -587,7 +587,7 @@ function mapProfileToCreator(row: any) {
     displayName: String(row.name || row.displayName || handle),
     username: handle,
     avatar: String(row.avatar_url || row.avatarUrl || row.avatar || ''),
-    bio: String(row.bio || 'Creator on Creator X'),
+    bio: String(row.bio || ''),
     followersCount: Number(row.followers_count || 0),
     followingCount: Number(row.following_count || 0),
     likesTotal: Number(row.total_likes || row.likes_total || 0),
@@ -1494,7 +1494,15 @@ async function handleArenaVote(req: any, res: any) {
     });
   }
 
-  const { voterKey, verifiedUid } = await resolveVoterIdentity(req);
+  const { verifiedUid } = await resolveVoterIdentity(req);
+  if (!verifiedUid) {
+    return res.status(401).json({
+      success: false,
+      code: 'AUTH_REQUIRED',
+      error: 'Sign in or create an account to vote in Creator X Arena.'
+    });
+  }
+
   if (!supabase) {
     return res.status(503).json({
       success: false,
@@ -1502,9 +1510,29 @@ async function handleArenaVote(req: any, res: any) {
     });
   }
 
-  const voterIdToStore = verifiedUid || voterKey;
+  const voterIdToStore = verifiedUid;
 
   try {
+    const { data: targetEntry } = await supabase
+      .from('competition_entries')
+      .select('id, creator_id, competition_id, votes_count')
+      .eq('id', entryId)
+      .maybeSingle();
+
+    if (!targetEntry) {
+      return res.status(404).json({
+        success: false,
+        error: 'Competition entry not found.'
+      });
+    }
+
+    if (targetEntry.creator_id && targetEntry.creator_id === verifiedUid) {
+      return res.status(403).json({
+        success: false,
+        error: 'You cannot vote for your own entry.'
+      });
+    }
+
     const { data: existing } = await supabase
       .from('competition_votes')
       .select('entry_id')
@@ -1539,20 +1567,11 @@ async function handleArenaVote(req: any, res: any) {
       });
     }
 
-    let nextTotal = 1;
-    const { data: entryRow } = await supabase
+    const nextTotal = Math.max(0, Number(targetEntry.votes_count || 0)) + 1;
+    await supabase
       .from('competition_entries')
-      .select('votes_count')
-      .eq('id', entryId)
-      .maybeSingle();
-
-    if (entryRow) {
-      nextTotal = Number(entryRow.votes_count || 0) + 1;
-      await supabase
-        .from('competition_entries')
-        .update({ votes_count: nextTotal })
-        .eq('id', entryId);
-    }
+      .update({ votes_count: nextTotal })
+      .eq('id', entryId);
 
     return res.json({
       success: true,
@@ -1563,6 +1582,50 @@ async function handleArenaVote(req: any, res: any) {
     });
   } catch {
     return res.status(500).json({ success: false, error: 'Could not record vote.' });
+  }
+}
+
+async function handlePublicVideoLookup(req: any, res: any) {
+  if (req.method !== 'GET') {
+    return res.status(405).json({ success: false, error: 'Method not allowed.' });
+  }
+  if (!supabase) {
+    return res.status(503).json({ success: false, error: 'Creator database service is not configured.' });
+  }
+  const rawId = typeof req.query?.id === 'string' ? req.query.id.trim() : '';
+  if (!rawId || rawId.length > 160) {
+    return res.status(400).json({ success: false, error: 'Valid video id is required.' });
+  }
+  try {
+    const { data, error } = await supabase
+      .from('creator_videos')
+      .select('*')
+      .eq('id', rawId)
+      .eq('visibility', 'public')
+      .eq('is_sample', false)
+      .maybeSingle();
+    if (error) {
+      return res.status(500).json({ success: false, error: 'Could not look up video.' });
+    }
+    if (!data) {
+      return res.status(404).json({ success: false, error: 'Video not found.' });
+    }
+    const { data: relatedRows } = await supabase
+      .from('creator_videos')
+      .select('*')
+      .eq('visibility', 'public')
+      .eq('is_sample', false)
+      .neq('id', rawId)
+      .order('created_at', { ascending: false })
+      .limit(6);
+
+    return res.json({
+      success: true,
+      video: mapVideoRow(data),
+      related: (relatedRows || []).filter((r: any) => !r.is_sample).map(mapVideoRow)
+    });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Could not look up video.' });
   }
 }
 
@@ -1582,6 +1645,7 @@ async function handleCreatorContent(req: any, res: any) {
         .from('creator_videos')
         .select('*')
         .eq('visibility', 'public')
+        .eq('is_sample', false)
         .order('created_at', { ascending: false })
         .limit(80);
 
@@ -1783,51 +1847,98 @@ async function handleCreatorContent(req: any, res: any) {
           await dbClient.from('competition_entries').update(patch).eq('creator_id', authenticatedUid);
         }
       } else if (action === 'like_video') {
-        const likeId = `like_${item.id}_${authenticatedUid}`;
+        const videoId = typeof item.id === 'string' ? item.id.trim() : '';
+        if (!videoId) {
+          return res.status(400).json({ success: false, error: 'Valid video ID is required.' });
+        }
+        const { data: vidRow } = await supabase
+          .from('creator_videos')
+          .select('id, visibility, is_sample, creator_id, likes_count')
+          .eq('id', videoId)
+          .maybeSingle();
+        if (
+          !vidRow ||
+          vidRow.is_sample ||
+          (vidRow.visibility === 'private' && vidRow.creator_id !== authenticatedUid)
+        ) {
+          return res.status(404).json({ success: false, error: 'Video not found or unavailable.' });
+        }
+
+        const likeId = `like_${videoId}_${authenticatedUid}`;
         const { data: existingLike } = await dbClient
           .from('video_likes')
           .select('id')
-          .eq('video_id', item.id)
+          .eq('video_id', videoId)
           .eq('user_id', authenticatedUid)
           .maybeSingle();
 
         const wantLike = Boolean(item.liked);
         if (wantLike && !existingLike) {
-          await dbClient.from('video_likes').upsert({
+          const { error: likeInsertErr } = await dbClient.from('video_likes').insert({
             id: likeId,
-            video_id: item.id,
+            video_id: videoId,
             user_id: authenticatedUid,
             created_at: new Date().toISOString()
           });
-          const { data: vidRow } = await supabase.from('creator_videos').select('likes_count').eq('id', item.id).maybeSingle();
-          if (vidRow) {
-            await supabase.from('creator_videos').update({ likes_count: Math.max(0, Number(vidRow.likes_count || 0) + 1) }).eq('id', item.id);
+          if (!likeInsertErr) {
+            await supabase
+              .from('creator_videos')
+              .update({ likes_count: Math.max(0, Number(vidRow.likes_count || 0) + 1) })
+              .eq('id', videoId);
           }
         } else if (!wantLike && existingLike) {
-          await dbClient.from('video_likes').delete().eq('video_id', item.id).eq('user_id', authenticatedUid);
-          const { data: vidRow } = await supabase.from('creator_videos').select('likes_count').eq('id', item.id).maybeSingle();
-          if (vidRow) {
-            await supabase.from('creator_videos').update({ likes_count: Math.max(0, Number(vidRow.likes_count || 0) - 1) }).eq('id', item.id);
+          const { data: deletedRows, error: likeDelErr } = await dbClient
+            .from('video_likes')
+            .delete()
+            .eq('video_id', videoId)
+            .eq('user_id', authenticatedUid)
+            .select('id');
+          if (!likeDelErr && Array.isArray(deletedRows) && deletedRows.length > 0) {
+            await supabase
+              .from('creator_videos')
+              .update({ likes_count: Math.max(0, Number(vidRow.likes_count || 0) - 1) })
+              .eq('id', videoId);
           }
         }
       } else if (action === 'add_comment') {
+        const videoId = typeof item.id === 'string' ? item.id.trim() : '';
         const commentText = typeof item.text === 'string' ? item.text.trim().slice(0, 1000) : '';
-        if (commentText) {
-          await dbClient.from('video_comments').insert({
-            id: item.commentId || `cmt_${Date.now()}`,
-            video_id: item.id,
-            user_id: authenticatedUid,
-            user_name: item.userName || 'Creator',
-            user_avatar: item.userAvatar || '',
-            comment_text: commentText,
-            likes_count: 0,
-            created_at: new Date().toISOString()
-          });
-          const { data: vidRow } = await supabase.from('creator_videos').select('comments_count').eq('id', item.id).maybeSingle();
-          if (vidRow) {
-            await supabase.from('creator_videos').update({ comments_count: Math.max(0, Number(vidRow.comments_count || 0) + 1) }).eq('id', item.id);
-          }
+        if (!videoId || !commentText) {
+          return res.status(400).json({ success: false, error: 'Video ID and comment text are required.' });
         }
+        const { data: vidRow } = await supabase
+          .from('creator_videos')
+          .select('id, visibility, is_sample, creator_id, allow_comments, comments_count')
+          .eq('id', videoId)
+          .maybeSingle();
+        if (
+          !vidRow ||
+          vidRow.is_sample ||
+          (vidRow.visibility === 'private' && vidRow.creator_id !== authenticatedUid)
+        ) {
+          return res.status(404).json({ success: false, error: 'Video not found or unavailable.' });
+        }
+        if (vidRow.allow_comments === false) {
+          return res.status(403).json({ success: false, error: 'Comments are turned off for this post.' });
+        }
+
+        const { error: commentErr } = await dbClient.from('video_comments').insert({
+          id: item.commentId || `cmt_${Date.now()}`,
+          video_id: videoId,
+          user_id: authenticatedUid,
+          user_name: typeof item.userName === 'string' && item.userName.trim() ? item.userName.trim().slice(0, 80) : 'Creator',
+          user_avatar: typeof item.userAvatar === 'string' ? item.userAvatar.trim() : '',
+          comment_text: commentText,
+          likes_count: 0,
+          created_at: new Date().toISOString()
+        });
+        if (commentErr) {
+          return res.status(500).json({ success: false, error: 'Could not save comment.' });
+        }
+        await supabase
+          .from('creator_videos')
+          .update({ comments_count: Math.max(0, Number(vidRow.comments_count || 0) + 1) })
+          .eq('id', videoId);
       } else if (action === 'share_video') {
         const { data: vidRow } = await supabase.from('creator_videos').select('shares_count').eq('id', item.id).maybeSingle();
         if (vidRow) {
@@ -2105,14 +2216,55 @@ async function handleVerification(req: any, res: any) {
   return res.status(405).json({ success: false, error: 'Method not allowed' });
 }
 
+function isAllowedCorsOrigin(origin: string, req: any): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  const normalized = parsed.origin.toLowerCase();
+  if (normalized === 'https://creator-x-eosin.vercel.app') {
+    return true;
+  }
+  const envOrigins = [
+    process.env.APP_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : ''
+  ];
+  for (const candidate of envOrigins) {
+    if (!candidate) continue;
+    try {
+      if (new URL(candidate).origin.toLowerCase() === normalized) {
+        return true;
+      }
+    } catch {}
+  }
+  const reqHost = typeof req.headers?.host === 'string' ? req.headers.host.trim().toLowerCase() : '';
+  if (reqHost && parsed.host.toLowerCase() === reqHost) {
+    return true;
+  }
+  if (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export default async function handler(req: any, res: any) {
-  const origin = typeof req.headers?.origin === 'string' ? req.headers.origin : '';
+  const origin = typeof req.headers?.origin === 'string' ? req.headers.origin.trim() : '';
   if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Guest-Id');
+    if (isAllowedCorsOrigin(origin, req)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Guest-Id');
+    } else if (req.method === 'OPTIONS') {
+      return res.status(403).end();
+    }
   }
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
@@ -2181,6 +2333,9 @@ export default async function handler(req: any, res: any) {
     }
     if (route === 'verification' || url.includes('/api/creator/verification')) {
       return await handleVerification(req, res);
+    }
+    if (route === 'video' || url.includes('/api/creator/video')) {
+      return await handlePublicVideoLookup(req, res);
     }
     if (route === 'content' || url.includes('/api/creator/content')) {
       return await handleCreatorContent(req, res);

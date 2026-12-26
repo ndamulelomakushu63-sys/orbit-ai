@@ -48,6 +48,7 @@ import {
 } from 'lucide-react';
 import { useCreatorX } from '../../../services/creatorxState';
 import { supabase } from '../../../services/supabase';
+import { isCmpRequiredRegion, saveConsentDecision } from '../../../services/adSenseManager';
 
 export type SettingsSubScreen =
   | 'index'
@@ -257,7 +258,11 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 
   const handleShareProfile = () => {
     const handle = currentUser?.username || 'creator_x';
-    const url = `https://creatorx.app/@${handle}`;
+    const origin =
+      typeof window !== 'undefined' && window.location.origin
+        ? window.location.origin
+        : 'https://creator-x-eosin.vercel.app';
+    const url = `${origin}/@${handle}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(url).catch(() => {});
     }
@@ -1526,8 +1531,10 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
         return (
           <div className="divide-y divide-neutral-100">
             <div>
-              {renderToggleRow('Personalized ads', privacySettings.personalizedAds !== false, () => {
-                updatePrivacySettings({ personalizedAds: privacySettings.personalizedAds === false });
+              {renderToggleRow('Personalized ads', Boolean(privacySettings.personalizedAds), () => {
+                const next = !privacySettings.personalizedAds && !isCmpRequiredRegion();
+                saveConsentDecision(next ? 'granted' : 'essential', next);
+                updatePrivacySettings({ personalizedAds: next });
               })}
             </div>
             <div className="py-4 flex items-center justify-between gap-3">

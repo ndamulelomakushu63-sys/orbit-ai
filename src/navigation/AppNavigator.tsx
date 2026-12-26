@@ -17,6 +17,7 @@ import { AuthModal } from '../components/creatorx/AuthModal';
 import { PublicPagesScreen, NotFoundScreen } from '../screens/creatorx/PublicPagesScreen';
 import { CreatorXLoader } from '../components/creatorx/CreatorXLoader';
 import { CookieConsentBanner } from '../components/creatorx/CookieConsentBanner';
+import { AdSenseRouteGuard } from '../components/creatorx/AdSenseRouteGuard';
 
 export const AppNavigator: React.FC = () => {
   const { currentTab, setCurrentTab, isAppInitializing, finishAppInitializing } = useCreatorX();
@@ -85,15 +86,20 @@ export const AppNavigator: React.FC = () => {
       {/* Global Bottom Navigation on Core App Views (hidden in full-screen Create workflow) */}
       {!isPublicInfoPage && currentTab !== 'create' && <CreatorXBottomNav />}
 
-      {/* Global Modals & Action Drawers */}
+      {/* Global Modals, Consent Banner & Controlled AdSense Route Guard */}
+      <AdSenseRouteGuard />
       <CookieConsentBanner />
       <CommentsDrawer />
       <ShareModal />
       <ReportModal />
       <AuthModal />
 
-      {/* Branded Startup Loader with Bounded Timeout Recovery */}
-      {isAppInitializing && (
+      {/* Branded Startup Loader with Bounded Timeout Recovery (never blocks public editorial/discovery routes) */}
+      {isAppInitializing &&
+        !isPublicInfoPage &&
+        currentTab !== 'community' &&
+        currentTab !== 'discover' &&
+        currentTab !== 'arena' && (
         <CreatorXLoader
           variant="fullscreen"
           theme={currentTab === 'home' ? 'dark' : 'light'}

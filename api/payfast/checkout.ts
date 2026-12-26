@@ -86,7 +86,7 @@ export default async function handler(req: any, res: any) {
 
     const host = req.headers?.host;
     const protocol = req.headers?.["x-forwarded-proto"] || "https";
-    const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creatorx.app");
+    const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creator-x-eosin.vercel.app");
 
     let returnUrl = `${origin}?payment_success=true`;
     let cancelUrl = `${origin}?payment_cancelled=true`;

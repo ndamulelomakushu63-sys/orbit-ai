@@ -239,7 +239,11 @@ export const AuthModal: React.FC = () => {
       setPassword('');
       setConfirmPassword('');
       setErrorMsg(authModalNotice?.type === 'error' ? authModalNotice.message : null);
-      setSuccessMsg(authModalNotice?.type === 'success' ? authModalNotice.message : null);
+      setSuccessMsg(
+        authModalNotice?.type === 'success' || authModalNotice?.type === 'info'
+          ? authModalNotice.message
+          : null
+      );
       setShowPassword(false);
     }
   }, [authModalOpen, authModalMode, authModalPrefillEmail, authModalNotice]);
@@ -315,7 +319,7 @@ export const AuthModal: React.FC = () => {
           setErrorMsg(apiData?.error || 'Could not send recovery email. Please try again.');
         } else if (diag.configured && isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
           clearLastSupabaseAuthHttpError();
-          const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creatorx.app';
+          const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creator-x-eosin.vercel.app';
           const { error: sbErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
             redirectTo: `${origin}/auth/callback?type=recovery`
           });
@@ -473,7 +477,7 @@ export const AuthModal: React.FC = () => {
           setErrorMsg(apiData?.error || 'Could not create your account. Please verify your details.');
         } else if (diag.configured && isApiTransportOrFallbackNeeded(apiFetchErr, apiRes?.status, apiData)) {
           clearLastSupabaseAuthHttpError();
-          const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creatorx.app';
+          const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creator-x-eosin.vercel.app';
           const { data: sbData, error: sbErr } = await supabase.auth.signUp({
             email: cleanEmail,
             password,

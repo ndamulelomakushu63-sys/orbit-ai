@@ -9,29 +9,32 @@
     <link rel="apple-touch-icon" href="/favicon.svg" />
     <title>Creator X | Short-Form Video Platform &amp; Live Creator Arena</title>
     <meta name="description" content="Creator X is an independent short-form video creation, music discovery, and fair creator competition platform built in South Africa." />
-    <link rel="canonical" href="https://creatorx.app/" />
+    <link rel="canonical" href="https://creator-x-eosin.vercel.app/" />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://creatorx.app/" />
+    <meta property="og:url" content="https://creator-x-eosin.vercel.app/" />
     <meta property="og:site_name" content="Creator X" />
     <meta property="og:title" content="Creator X | Short-Form Video Platform &amp; Live Creator Arena" />
     <meta property="og:description" content="Discover original short videos, mix creator audio, and compete in community-voted Arena tournaments on Creator X." />
-    <meta property="og:image" content="https://creatorx.app/og-creatorx.svg" />
+    <meta property="og:image" content="https://creator-x-eosin.vercel.app/og-creatorx.svg" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Creator X | Short-Form Video Platform &amp; Live Creator Arena" />
     <meta name="twitter:description" content="Discover original short videos, mix creator audio, and compete in community-voted Arena tournaments on Creator X." />
-    <meta name="twitter:image" content="https://creatorx.app/og-creatorx.svg" />
-    <!--
-      =========================================================================
-      GOOGLE ADSENSE VERIFICATION SLOT
-      =========================================================================
-      When your new Google AdSense account issues a verification snippet or
-      publisher meta tag, paste ONLY the exact script/meta tag provided by
-      Google AdSense directly below this comment. No legacy AdSense code remains
-      on this site.
-      =========================================================================
-    -->
-    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4390078695601187"
-     crossorigin="anonymous"></script>
+    <meta name="twitter:image" content="https://creator-x-eosin.vercel.app/og-creatorx.svg" />
+    <!-- Google Consent Mode v2 defaults (strictly denied until consent; AdSense loads conditionally via adSenseManager.ts) -->
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){window.dataLayer.push(arguments);}
+      gtag('consent', 'default', {
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied',
+        analytics_storage: 'denied',
+        wait_for_update: 500
+      });
+      window.adsbygoogle = window.adsbygoogle || [];
+      window.adsbygoogle.pauseAdRequests = 1;
+      window.adsbygoogle.requestNonPersonalizedAds = 1;
+    </script>
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -39,20 +42,20 @@
         {
           "@type": "WebSite",
           "name": "Creator X",
-          "url": "https://creatorx.app/",
+          "url": "https://creator-x-eosin.vercel.app/",
           "description": "Short-form video creation studio, original music discovery, and community-voted creator Arena competitions."
         },
         {
           "@type": "Organization",
           "name": "Creator X",
-          "url": "https://creatorx.app/",
-          "logo": "https://creatorx.app/og-creatorx.svg",
+          "url": "https://creator-x-eosin.vercel.app/",
+          "logo": "https://creator-x-eosin.vercel.app/og-creatorx.svg",
           "email": "ndamulelomakushu63@gmail.com"
         },
         {
           "@type": "WebApplication",
           "name": "Creator X Studio & Arena",
-          "url": "https://creatorx.app/",
+          "url": "https://creator-x-eosin.vercel.app/",
           "applicationCategory": "MultimediaApplication",
           "operatingSystem": "Web"
         }
@@ -62,6 +65,7 @@
   </head>
   <body>
     <div id="root">
+      <!-- PRERENDER_ROOT_START -->
       <main style="font-family:'Inter',system-ui,-apple-system,sans-serif;max-width:800px;margin:48px auto;padding:0 20px;color:#0a0a0a;line-height:1.65;">
         <header style="border-bottom:1px solid #e5e5e5;padding-bottom:18px;margin-bottom:24px;">
           <p style="font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;margin:0 0 8px;">CREATOR <span style="color:#dc2626;">X</span></p>
@@ -71,14 +75,13 @@
         <section style="margin-bottom:24px;">
           <h2 style="font-size:18px;font-weight:700;letter-spacing:-0.01em;margin:0 0 8px;">How Creator X Works</h2>
           <p style="font-size:14px;color:#404040;margin:0 0 10px;">Creators can record directly in the browser studio or import videos and photos, apply aspect-ratio framing and visual adjustments, balance original microphone audio with approved backing music, and publish to Community discovery feeds or live Arena brackets.</p>
-          <p style="font-size:14px;color:#404040;margin:0 0 14px;">Public feeds, Creator Community directories, Search, and Arena leaderboards are accessible without requiring an account. Brand discovery, creator monetization milestones, and verified Arena voting operate under strict transparency and community safety rules.</p>
+          <p style="font-size:14px;color:#404040;margin:0 0 14px;">Public feeds, Creator Community directories, Arena leaderboards, and the Creator Handbook are accessible without requiring an account.</p>
         </section>
         <footer style="border-top:1px solid #e5e5e5;padding-top:16px;">
           <nav aria-label="Creator X Public Navigation" style="display:flex;flex-wrap:wrap;gap:14px;font-size:13px;font-weight:600;">
             <a href="/community" style="color:#2563eb;">Community</a>
             <a href="/arena" style="color:#2563eb;">Arena Competitions</a>
             <a href="/guides" style="color:#2563eb;">Creator Handbook</a>
-            <a href="/search" style="color:#2563eb;">Search</a>
             <a href="/about" style="color:#2563eb;">About Creator X</a>
             <a href="/contact" style="color:#2563eb;">Contact</a>
             <a href="/privacy" style="color:#2563eb;">Privacy Policy</a>
@@ -90,6 +93,7 @@
           </nav>
         </footer>
       </main>
+      <!-- PRERENDER_ROOT_END -->
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

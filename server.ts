@@ -22,6 +22,13 @@ import { registerStudioServerRoutes } from "./src/services/studio-server";
 import { registerSocialAvatarOAuthRoutes } from "./src/services/social-avatar-oauth";
 import { resolveMusicAuth } from "./src/services/music-backend";
 import {
+  PRIMARY_PRODUCTION_ORIGIN,
+  ADS_TXT_RECORD,
+  NOINDEX_SPA_ROUTES,
+  buildRobotsTxt,
+  buildSitemapXml
+} from "./src/data/seoConfig";
+import {
   getBrandCampaignsStatus,
   discoverBrandCampaigns,
   listMyBrandCampaignSlots,
@@ -361,47 +368,30 @@ function getPublicSiteOrigin(req: express.Request): string {
   if (host && !host.startsWith("0.0.0.0") && !host.startsWith("localhost")) {
     return `${proto}://${host}`;
   }
-  return "https://creatorx.app";
+  return PRIMARY_PRODUCTION_ORIGIN;
 }
+
+// Authorized digital sellers endpoint (AdSense ads.txt)
+app.get("/ads.txt", (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.type("text/plain; charset=utf-8");
+  res.send(ADS_TXT_RECORD);
+});
 
 // Robots.txt endpoint for Search Crawlers
 app.get("/robots.txt", (req, res) => {
   const origin = getPublicSiteOrigin(req);
-  res.type("text/plain");
-  res.send(
-    `User-agent: Mediapartners-Google\nAllow: /\nDisallow: /api/\nDisallow: /admin/\nDisallow: /inbox\nDisallow: /create\nDisallow: /profile\n\nUser-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin/\nDisallow: /inbox\nDisallow: /create\nDisallow: /profile\n\nSitemap: ${origin}/sitemap.xml\n`
-  );
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.type("text/plain; charset=utf-8");
+  res.send(buildRobotsTxt(origin));
 });
 
 // Sitemap.xml endpoint
 app.get("/sitemap.xml", (req, res) => {
   const origin = getPublicSiteOrigin(req);
-  const routes = [
-    { path: "/", freq: "daily", priority: "1.0" },
-    { path: "/community", freq: "daily", priority: "0.9" },
-    { path: "/search", freq: "daily", priority: "0.8" },
-    { path: "/arena", freq: "daily", priority: "0.9" },
-    { path: "/arena/epic-fail-arena", freq: "daily", priority: "0.8" },
-    { path: "/arena/creator-x-star-search", freq: "daily", priority: "0.8" },
-    { path: "/guides", freq: "weekly", priority: "0.8" },
-    ...CREATOR_GUIDES.map((g) => ({ path: `/guides/${g.slug}`, freq: "monthly", priority: "0.7" })),
-    { path: "/about", freq: "monthly", priority: "0.8" },
-    { path: "/contact", freq: "monthly", priority: "0.7" },
-    { path: "/privacy", freq: "monthly", priority: "0.6" },
-    { path: "/terms", freq: "monthly", priority: "0.6" },
-    { path: "/guidelines", freq: "monthly", priority: "0.7" },
-    { path: "/copyright", freq: "monthly", priority: "0.6" },
-    { path: "/reporting", freq: "monthly", priority: "0.6" },
-    { path: "/cookies", freq: "monthly", priority: "0.6" }
-  ];
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${routes
-    .map(
-      (r) =>
-        `  <url>\n    <loc>${origin}${r.path}</loc>\n    <lastmod>2026-12-14</lastmod>\n    <changefreq>${r.freq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`
-    )
-    .join("\n")}\n</urlset>\n`;
-  res.type("application/xml");
-  res.send(xml);
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.type("application/xml; charset=utf-8");
+  res.send(buildSitemapXml(origin));
 });
 
 // Admin login API endpoint
@@ -1032,10 +1022,10 @@ app.post("/api/auth/forgot-password", async (req, res) => {
     }
 
     const originHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
-    const rawRedirect = process.env.PUBLIC_SITE_URL || process.env.APP_URL || originHeader || "https://creatorx.app";
+    const rawRedirect = process.env.PUBLIC_SITE_URL || process.env.APP_URL || originHeader || PRIMARY_PRODUCTION_ORIGIN;
     const redirectOrigin = (rawRedirect.startsWith("http://") || rawRedirect.startsWith("https://")
       ? rawRedirect
-      : "https://creatorx.app"
+      : PRIMARY_PRODUCTION_ORIGIN
     ).replace(/\/+$/, "");
 
     const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
@@ -1491,7 +1481,7 @@ app.post("/api/mobile/checkout", async (req, res) => {
       : req.protocol || "https";
   const origin =
     (process.env.PUBLIC_SITE_URL || process.env.APP_URL || "").trim() ||
-    (host ? `${proto}://${host}` : "https://creatorx.app");
+    (host ? `${proto}://${host}` : PRIMARY_PRODUCTION_ORIGIN);
   const result = await initiateMobileDataPurchase(
     {
       ...(req.body || {}),
@@ -1849,7 +1839,7 @@ app.post("/api/payfast/checkout", async (req, res) => {
 
     const host = req.get('host');
     const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-    const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creatorx.app");
+    const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : PRIMARY_PRODUCTION_ORIGIN);
 
     let returnUrl = `${origin}?payment_success=true`;
     let cancelUrl = `${origin}?payment_cancelled=true`;
@@ -3476,7 +3466,7 @@ async function setupVite() {
 
       const host = req.get('host');
       const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-      const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : "https://creatorx.app");
+      const origin = process.env.PUBLIC_SITE_URL || process.env.APP_URL || (host ? `${protocol}://${host}` : PRIMARY_PRODUCTION_ORIGIN);
 
       const returnUrl = `${origin}?payment_success=true&plan=market-order&order_id=${orderId}&order_number=${orderNumber}`;
       const cancelUrl = `${origin}?payment_cancelled=true&plan=market-order&order_id=${orderId}`;
@@ -4377,41 +4367,7 @@ async function setupVite() {
     "/payment-failed"
   ]);
 
-  const PRIVATE_ACCOUNT_SPA_ROUTES = new Set([
-    "/inbox",
-    "/messages",
-    "/chats",
-    "/direct",
-    "/dm",
-    "/notifications",
-    "/activity",
-    "/create",
-    "/upload",
-    "/camera",
-    "/profile",
-    "/me",
-    "/settings",
-    "/settings/privacy",
-    "/account",
-    "/privacy-settings",
-    "/wallet",
-    "/earnings",
-    "/monetization",
-    "/rewards",
-    "/payouts",
-    "/analytics",
-    "/studio",
-    "/creator-studio",
-    "/dashboard",
-    "/login",
-    "/signin",
-    "/signup",
-    "/register",
-    "/forgot-password",
-    "/reset-password",
-    "/payment-success",
-    "/payment-failed"
-  ]);
+  const PRIVATE_ACCOUNT_SPA_ROUTES = new Set<string>(NOINDEX_SPA_ROUTES);
 
   const STATIC_ASSET_EXT_RE = /\.(?:js|mjs|cjs|css|map|svg|png|jpg|jpeg|webp|gif|ico|json|xml|txt|html?|woff2?|ttf|eot|mp4|webm|mov|mp3|wav|ogg|m4a|pdf|zip|gz|tar)$/i;
 
@@ -4446,13 +4402,152 @@ async function setupVite() {
     return false;
   }
 
-  function injectRouteSeoHtml(html: string, reqPath: string, origin: string, isNotFound = false): string {
+  function extractVideoRouteId(reqPath: string): string | null {
+    const rawClean = (reqPath || "/").split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
+    const lower = rawClean.toLowerCase();
+    for (const prefix of ["/video/", "/watch/", "/v/", "/post/"]) {
+      if (lower.startsWith(prefix) && rawClean.length > prefix.length) {
+        try {
+          const id = decodeURIComponent(rawClean.slice(prefix.length).split("/")[0]).trim();
+          return id && id.length <= 160 ? id : null;
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
+  interface SsrPublicVideoMeta {
+    id: string;
+    title: string;
+    description: string;
+    imageUrl?: string;
+    creatorUsername?: string;
+    video?: Record<string, any>;
+  }
+
+  async function lookupPublicVideoForSsr(
+    videoId: string
+  ): Promise<
+    | { status: "found"; video: SsrPublicVideoMeta }
+    | { status: "not_found" }
+    | { status: "unreachable" }
+  > {
+    if (!isSupabaseConfigured || !supabaseUrl || !supabaseAnonKey || !videoId) {
+      return { status: "unreachable" };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const endpoint =
+        `${supabaseUrl}/rest/v1/creator_videos` +
+        `?id=eq.${encodeURIComponent(videoId)}` +
+        `&visibility=eq.public` +
+        `&is_sample=eq.false` +
+        `&select=*&limit=1`;
+      const resp = await fetch(endpoint, {
+        method: "GET",
+        headers: {
+          apikey: supabaseAnonKey,
+          Authorization: `Bearer ${supabaseAnonKey}`,
+          Accept: "application/json"
+        },
+        signal: controller.signal
+      });
+      if (!resp.ok) {
+        return { status: "unreachable" };
+      }
+      const rows = await resp.json();
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return { status: "not_found" };
+      }
+      const row = rows[0];
+      if (!row || row.visibility !== "public" || row.is_sample === true) {
+        return { status: "not_found" };
+      }
+      const caption = String(row.caption || "").replace(/\s+/g, " ").trim();
+      const shortCap = caption.length > 60 ? `${caption.slice(0, 57).trimEnd()}...` : caption;
+      const username = String(row.creator_username || "").trim();
+      const displayName = String(row.creator_name || username || "Creator").trim();
+      const authorLabel = username ? `@${username}` : displayName;
+      return {
+        status: "found",
+        video: {
+          id: String(row.id),
+          title: shortCap
+            ? `${shortCap} — ${authorLabel} | Creator X`
+            : `Video by ${authorLabel} | Creator X`,
+          description: caption
+            ? `Watch "${caption.slice(0, 140)}" published by ${displayName} on Creator X.`
+            : `Watch this public video published by ${displayName} on Creator X.`,
+          imageUrl: row.thumbnail_url ? String(row.thumbnail_url) : undefined,
+          creatorUsername: username || undefined,
+          video: {
+            id: String(row.id),
+            creatorId: String(row.creator_id || ""),
+            creatorUsername: username || "creator",
+            creatorName: displayName,
+            creatorAvatar: String(row.creator_avatar || ""),
+            videoUrl: String(row.video_url || ""),
+            thumbnailUrl: String(row.thumbnail_url || "/og-creatorx.svg"),
+            caption: String(row.caption || ""),
+            hashtags: Array.isArray(row.hashtags) ? row.hashtags : [],
+            category: String(row.category || "general"),
+            visibility: "public",
+            isSample: false,
+            likesCount: Number(row.likes_count || 0),
+            commentsCount: Number(row.comments_count || 0),
+            sharesCount: Number(row.shares_count || 0),
+            viewsCount: Number(row.views_count || 0),
+            durationSeconds: Number(row.duration_seconds || 15),
+            aspectRatio: String(row.aspect_ratio || "9:16"),
+            createdAt: String(row.created_at || new Date().toISOString())
+          }
+        }
+      };
+    } catch {
+      return { status: "unreachable" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  app.get("/api/creator/video", async (req, res) => {
+    const rawId = typeof req.query?.id === "string" ? req.query.id.trim() : "";
+    if (!rawId || rawId.length > 160) {
+      return res.status(400).json({ success: false, error: "Valid video id is required." });
+    }
+    const result = await lookupPublicVideoForSsr(rawId);
+    if (result.status === "not_found") {
+      return res.status(404).json({ success: false, error: "Video not found." });
+    }
+    if (result.status === "unreachable") {
+      return res.status(503).json({ success: false, error: "Unable to verify video availability right now." });
+    }
+    return res.json({ success: true, video: result.video.video, related: [] });
+  });
+
+  function injectRouteSeoHtml(
+    html: string,
+    reqPath: string,
+    origin: string,
+    isNotFound = false,
+    videoOverride?: SsrPublicVideoMeta | null
+  ): string {
     const rawClean = (reqPath || "/").split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
     const cleanPath = normalizeSpaPath(reqPath);
     const meta = isNotFound
       ? {
-          title: "Page Not Found (404) | Creator X",
-          description: "The requested Creator X page could not be found."
+          title: videoOverride ? "Video Not Found | Creator X" : "Page Not Found (404) | Creator X",
+          description: videoOverride
+            ? "This video could not be found. It may have been removed or set to private."
+            : "The requested Creator X page could not be found."
+        }
+      : videoOverride
+      ? {
+          title: videoOverride.title,
+          description: videoOverride.description
         }
       : ROUTE_META_MAP[cleanPath] ||
         (cleanPath.startsWith("/arena/")
@@ -4496,10 +4591,33 @@ async function setupVite() {
       .replace(/<meta name="twitter:title" content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${escapeAttr(meta.title)}" />`)
       .replace(/<meta name="twitter:description" content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${escapeAttr(meta.description)}" />`);
 
+    if (!isNotFound && videoOverride?.imageUrl) {
+      out = out
+        .replace(/<meta property="og:image" content="[^"]*"\s*\/?>/i, `<meta property="og:image" content="${escapeAttr(videoOverride.imageUrl)}" />`)
+        .replace(/<meta name="twitter:image" content="[^"]*"\s*\/?>/i, `<meta name="twitter:image" content="${escapeAttr(videoOverride.imageUrl)}" />`);
+    }
+
     const shouldNoIndex =
       isNotFound ||
       cleanPath.startsWith("/auth") ||
+      cleanPath.startsWith("/admin") ||
+      cleanPath.startsWith("/@") ||
+      cleanPath.startsWith("/u/") ||
+      cleanPath.startsWith("/user/") ||
+      cleanPath.startsWith("/creator/") ||
+      cleanPath.startsWith("/creators/") ||
+      cleanPath.startsWith("/profile/") ||
+      (!videoOverride &&
+        (cleanPath.startsWith("/video/") ||
+          cleanPath.startsWith("/watch/") ||
+          cleanPath.startsWith("/v/") ||
+          cleanPath.startsWith("/post/"))) ||
       PRIVATE_ACCOUNT_SPA_ROUTES.has(cleanPath);
+    // Never serve unconditional adsbygoogle.js in HTML; controlled client eligibility & consent manager handles loading
+    out = out.replace(
+      /\s*<script[^>]*pagead2\.googlesyndication\.com\/pagead\/js\/adsbygoogle\.js[^>]*>\s*<\/script>/gi,
+      ""
+    );
     if (shouldNoIndex) {
       if (/<meta name="robots"/i.test(out)) {
         out = out.replace(/<meta name="robots" content="[^"]*"\s*\/?>/i, `<meta name="robots" content="noindex, nofollow" />`);
@@ -4556,11 +4674,22 @@ async function setupVite() {
         return next();
       }
 
-      const known = isKnownSpaRoute(cleanPath);
+      let known = isKnownSpaRoute(cleanPath);
+      let videoOverride: SsrPublicVideoMeta | null = null;
+      const vidId = extractVideoRouteId(cleanPath);
+      if (vidId) {
+        const lookup = await lookupPublicVideoForSsr(vidId);
+        if (lookup.status === "not_found") {
+          known = false;
+        } else if (lookup.status === "found") {
+          videoOverride = lookup.video;
+        }
+      }
       try {
         const rawIndex = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf-8");
-        const seoIndex = injectRouteSeoHtml(rawIndex, rawUrl, getPublicSiteOrigin(req), !known);
+        const seoIndex = injectRouteSeoHtml(rawIndex, rawUrl, getPublicSiteOrigin(req), !known, videoOverride);
         const transformedIndex = await vite.transformIndexHtml(rawUrl, seoIndex);
+        if (!known) res.setHeader("X-Robots-Tag", "noindex, nofollow");
         return res.status(known ? 200 : 404).set({ "Content-Type": "text/html" }).end(transformedIndex);
       } catch (e: any) {
         vite.ssrFixStacktrace?.(e);
@@ -4610,22 +4739,116 @@ async function setupVite() {
     }
 
     app.use(express.static(distPath, { index: false }));
-    app.get('*', (req, res) => {
-      const cleanPath = (req.originalUrl || "/").split("?")[0].replace(/\/+$/, "") || "/";
+    app.get('*', async (req, res) => {
+      const rawPath = (req.originalUrl || "/").split("?")[0].replace(/\/+$/, "") || "/";
+      const cleanPath = normalizeSpaPath(rawPath);
       if (
         cleanPath.startsWith("/api/") ||
         (STATIC_ASSET_EXT_RE.test(cleanPath) && cleanPath.toLowerCase() !== "/index.html")
       ) {
         return res.status(404).json({ success: false, error: "Not found" });
       }
+      const isNoIndexRoute =
+        cleanPath.startsWith("/auth") ||
+        cleanPath.startsWith("/admin") ||
+        PRIVATE_ACCOUNT_SPA_ROUTES.has(cleanPath);
+      if (isNoIndexRoute) {
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      }
+
+      // Serve prerendered static HTML directly when present (mirrors Vercel cleanUrls: true)
+      const aliasMap: Record<string, string> = {
+        "/home": "index.html",
+        "/feed": "index.html",
+        "/for-you": "index.html",
+        "/foryou": "index.html",
+        "/following": "index.html",
+        "/live": "index.html",
+        "/discover": "community.html",
+        "/competitions": "arena.html",
+        "/tournaments": "arena.html",
+        "/community-guidelines": "guidelines.html",
+        "/content-removal": "reporting.html"
+      };
+      const candidateRel =
+        cleanPath === "/"
+          ? "index.html"
+          : aliasMap[cleanPath] || `${cleanPath.slice(1)}.html`;
+      const resolvedCandidate = path.resolve(distPath, candidateRel);
+      if (
+        resolvedCandidate.startsWith(distPath + path.sep) &&
+        fs.existsSync(resolvedCandidate) &&
+        fs.statSync(resolvedCandidate).isFile()
+      ) {
+        return res
+          .status(200)
+          .set({ "Content-Type": "text/html; charset=utf-8" })
+          .send(fs.readFileSync(resolvedCandidate, "utf-8"));
+      }
+
+      const vidId = extractVideoRouteId(cleanPath);
+      if (vidId) {
+        const lookup = await lookupPublicVideoForSsr(vidId);
+        const videoShell = path.join(distPath, "video-view.html");
+        if (lookup.status === "not_found") {
+          res.setHeader("X-Robots-Tag", "noindex, nofollow");
+          const notFoundPath = path.join(distPath, "404.html");
+          if (fs.existsSync(notFoundPath)) {
+            return res
+              .status(404)
+              .set({ "Content-Type": "text/html; charset=utf-8" })
+              .send(fs.readFileSync(notFoundPath, "utf-8"));
+          }
+          if (fs.existsSync(videoShell)) {
+            const html = injectRouteSeoHtml(fs.readFileSync(videoShell, "utf-8"), req.originalUrl, getPublicSiteOrigin(req), true);
+            return res.status(404).set({ "Content-Type": "text/html; charset=utf-8" }).send(html);
+          }
+        }
+        if (fs.existsSync(videoShell)) {
+          const baseHtml = fs.readFileSync(videoShell, "utf-8");
+          if (lookup.status === "found") {
+            const html = injectRouteSeoHtml(baseHtml, req.originalUrl, getPublicSiteOrigin(req), false, lookup.video);
+            return res.status(200).set({ "Content-Type": "text/html; charset=utf-8" }).send(html);
+          }
+          res.setHeader("X-Robots-Tag", "noindex, nofollow");
+          return res.status(200).set({ "Content-Type": "text/html; charset=utf-8" }).send(baseHtml);
+        }
+      }
+
+      const dynamicShell =
+        cleanPath.startsWith("/@") ||
+        cleanPath.startsWith("/u/") ||
+        cleanPath.startsWith("/user/") ||
+        cleanPath.startsWith("/creator/") ||
+        cleanPath.startsWith("/creators/") ||
+        cleanPath.startsWith("/profile/")
+          ? path.join(distPath, "creator-profile.html")
+          : null;
+      if (dynamicShell && fs.existsSync(dynamicShell)) {
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        return res
+          .status(200)
+          .set({ "Content-Type": "text/html; charset=utf-8" })
+          .send(fs.readFileSync(dynamicShell, "utf-8"));
+      }
+
       const known = isKnownSpaRoute(cleanPath);
+      const notFoundPath = path.join(distPath, "404.html");
+      if (!known && fs.existsSync(notFoundPath)) {
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        return res
+          .status(404)
+          .set({ "Content-Type": "text/html; charset=utf-8" })
+          .send(fs.readFileSync(notFoundPath, "utf-8"));
+      }
+
       const indexPath = path.join(distPath, "index.html");
       if (fs.existsSync(indexPath)) {
         const rawHtml = fs.readFileSync(indexPath, "utf-8");
         const seoHtml = injectRouteSeoHtml(rawHtml, req.originalUrl, getPublicSiteOrigin(req), !known);
-        res.status(known ? 200 : 404).set({ "Content-Type": "text/html" }).send(seoHtml);
-      } else {
-        res.status(404).send(`
+        return res.status(known ? 200 : 404).set({ "Content-Type": "text/html; charset=utf-8" }).send(seoHtml);
+      }
+      return res.status(404).send(`
           <html>
             <head><title>Page Not Found (404) | Creator X</title><meta name="robots" content="noindex, nofollow" /></head>
             <body style="font-family: sans-serif; text-align: center; padding: 50px;">
@@ -4634,7 +4857,6 @@ async function setupVite() {
             </body>
           </html>
         `);
-      }
     });
   }
 

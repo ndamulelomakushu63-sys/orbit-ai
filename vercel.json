@@ -3,6 +3,7 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "cleanUrls": true,
   "trailingSlash": false,
   "headers": [
     {
@@ -28,6 +29,72 @@
         {
           "key": "Cache-Control",
           "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/ads.txt",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
+      ]
+    },
+    {
+      "source": "/robots.txt",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
+      ]
+    },
+    {
+      "source": "/sitemap.xml",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/xml; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
+      ]
+    },
+    {
+      "source": "/(login|signin|signup|register|forgot-password|reset-password|inbox|messages|chats|direct|dm|notifications|activity|create|upload|camera|profile|me|settings|account|privacy-settings|wallet|earnings|monetization|rewards|payouts|analytics|studio|creator-studio|dashboard|search|explore|mobile|creator-x-mobile|campaigns|brand-campaigns|payment-success|payment-failed)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/(admin|auth|settings)/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/admin",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
         }
       ]
     }
@@ -63,6 +130,7 @@
     { "source": "/api/creator/engagement", "destination": "/api/creator?route=engagement" },
     { "source": "/api/creator/monetization", "destination": "/api/creator?route=monetization" },
     { "source": "/api/creator/verification", "destination": "/api/creator?route=verification" },
+    { "source": "/api/creator/video", "destination": "/api/creator?route=video" },
     { "source": "/api/creator/content", "destination": "/api/creator?route=content" },
     { "source": "/api/side-hustles", "destination": "/api/chat?action=side-hustles" },
     { "source": "/api/side-hustles/(.*)", "destination": "/api/chat?action=side-hustles" },
@@ -72,10 +140,29 @@
     { "source": "/api/generate-image/(.*)", "destination": "/api/chat?action=generate-image" },
     { "source": "/api/debug-openai", "destination": "/api/chat?action=debug" },
     { "source": "/api/debug-openai/(.*)", "destination": "/api/chat?action=debug" },
-    {
-      "source": "/((?!api/|assets/|favicon\\.svg$|og-creatorx\\.svg$|avatar-default\\.svg$|robots\\.txt$|sitemap\\.xml$|google[a-z0-9]+\\.html$|.*\\.js$|.*\\.mjs$|.*\\.cjs$|.*\\.css$|.*\\.map$|.*\\.json$|.*\\.png$|.*\\.jpg$|.*\\.jpeg$|.*\\.webp$|.*\\.gif$|.*\\.ico$|.*\\.svg$|.*\\.woff$|.*\\.woff2$|.*\\.ttf$|.*\\.eot$|.*\\.mp4$|.*\\.webm$|.*\\.mov$|.*\\.mp3$|.*\\.wav$|.*\\.ogg$|.*\\.m4a$).*)",
-      "destination": "/index.html"
-    }
+    { "source": "/home", "destination": "/index.html" },
+    { "source": "/feed", "destination": "/index.html" },
+    { "source": "/for-you", "destination": "/index.html" },
+    { "source": "/foryou", "destination": "/index.html" },
+    { "source": "/following", "destination": "/index.html" },
+    { "source": "/live", "destination": "/index.html" },
+    { "source": "/discover", "destination": "/community.html" },
+    { "source": "/competitions", "destination": "/arena.html" },
+    { "source": "/tournaments", "destination": "/arena.html" },
+    { "source": "/community-guidelines", "destination": "/guidelines.html" },
+    { "source": "/content-removal", "destination": "/reporting.html" },
+    { "source": "/@(.*)", "destination": "/creator-profile.html" },
+    { "source": "/u/(.*)", "destination": "/creator-profile.html" },
+    { "source": "/user/(.*)", "destination": "/creator-profile.html" },
+    { "source": "/creator/(.*)", "destination": "/creator-profile.html" },
+    { "source": "/creators/(.*)", "destination": "/creator-profile.html" },
+    { "source": "/profile/(.*)", "destination": "/creator-profile.html" },
+    { "source": "/video/(.*)", "destination": "/video-view.html" },
+    { "source": "/watch/(.*)", "destination": "/video-view.html" },
+    { "source": "/v/(.*)", "destination": "/video-view.html" },
+    { "source": "/post/(.*)", "destination": "/video-view.html" },
+    { "source": "/admin/(.*)", "destination": "/admin.html" },
+    { "source": "/auth/(.*)", "destination": "/auth.html" }
   ],
   "crons": [
     {

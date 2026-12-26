@@ -17,7 +17,7 @@ export const ShareModal: React.FC = () => {
   const shareUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/?video=${encodeURIComponent(activeShareVideo.id)}`
-      : `https://creatorx.app/?video=${encodeURIComponent(activeShareVideo.id)}`;
+      : `https://creator-x-eosin.vercel.app/?video=${encodeURIComponent(activeShareVideo.id)}`;
 
   const shareTitle = activeShareVideo.caption
     ? `${activeShareVideo.caption.slice(0, 60)} — Creator X`

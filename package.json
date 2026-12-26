@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build",
+    "build": "vite build && tsx scripts/prerender.ts",
     "start": "tsx server.ts",
     "lint": "echo 'no-op lint'"
   },

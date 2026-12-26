@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import { ChevronUp, ChevronDown, Video as VideoIcon } from 'lucide-react';
+import { ChevronUp, ChevronDown, RefreshCw } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
 import { VideoItem } from '../../components/creatorx/VideoItem';
 import { HomeTopBar } from '../../components/creatorx/HomeTopBar';
@@ -17,7 +17,10 @@ export const FeedScreen: React.FC = () => {
     setActiveSound,
     feedLoading,
     feedError,
-    refreshFeed
+    refreshFeed,
+    requestedVideoId,
+    clearRequestedVideo,
+    setCurrentTab
   } = useCreatorX();
 
   const touchStartX = useRef<number>(0);
@@ -34,13 +37,20 @@ export const FeedScreen: React.FC = () => {
   }, [feedFilter, setFeedFilter]);
 
   const displayedVideos = videos;
+  const hasMissingRequestedVideo = Boolean(
+    requestedVideoId &&
+      !feedLoading &&
+      !feedError &&
+      !displayedVideos.some((v) => v.id === requestedVideoId)
+  );
+  const showEmptyIntro = !feedLoading && !feedError && displayedVideos.length === 0 && !hasMissingRequestedVideo;
 
   // Safe active video index bounds
   const safeIndex = Math.min(activeVideoIndex, Math.max(0, displayedVideos.length - 1));
 
   // Wheel listener for desktop scrolling (vertical video feed only)
   useEffect(() => {
-    if (displayedVideos.length === 0) return;
+    if (displayedVideos.length === 0 || hasMissingRequestedVideo) return;
 
     const handleWheel = (e: WheelEvent) => {
       if (activeSound) return;
@@ -72,11 +82,11 @@ export const FeedScreen: React.FC = () => {
         container.removeEventListener('wheel', handleWheel);
       }
     };
-  }, [safeIndex, displayedVideos.length, setActiveVideoIndex, activeSound]);
+  }, [safeIndex, displayedVideos.length, setActiveVideoIndex, activeSound, hasMissingRequestedVideo]);
 
   // Keyboard navigation (Vertical Arrow keys)
   useEffect(() => {
-    if (displayedVideos.length === 0) return;
+    if (displayedVideos.length === 0 || hasMissingRequestedVideo) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (activeSound) return;
@@ -94,11 +104,11 @@ export const FeedScreen: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [safeIndex, displayedVideos.length, setActiveVideoIndex, activeSound]);
+  }, [safeIndex, displayedVideos.length, setActiveVideoIndex, activeSound, hasMissingRequestedVideo]);
 
   // Touch handlers for vertical video swipe
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (displayedVideos.length === 0) return;
+    if (displayedVideos.length === 0 || hasMissingRequestedVideo) return;
     touchStartX.current = e.touches[0].clientX;
     touchStartY.current = e.touches[0].clientY;
     touchEndX.current = e.touches[0].clientX;
@@ -106,13 +116,13 @@ export const FeedScreen: React.FC = () => {
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (displayedVideos.length === 0) return;
+    if (displayedVideos.length === 0 || hasMissingRequestedVideo) return;
     touchEndX.current = e.touches[0].clientX;
     touchEndY.current = e.touches[0].clientY;
   };
 
   const handleTouchEnd = () => {
-    if (displayedVideos.length === 0) return;
+    if (displayedVideos.length === 0 || hasMissingRequestedVideo) return;
     const distanceX = touchStartX.current - touchEndX.current;
     const distanceY = touchStartY.current - touchEndY.current;
     const absX = Math.abs(distanceX);
@@ -151,7 +161,26 @@ export const FeedScreen: React.FC = () => {
         {/* ============================================================ */}
         {/* VIEWPORT CONTENT                                             */}
         {/* ============================================================ */}
-        {(feedLoading || feedError) && displayedVideos.length === 0 ? (
+        {hasMissingRequestedVideo ? (
+          <div className="h-full w-full bg-black text-white flex flex-col items-center justify-center text-center px-6 pb-16 space-y-3">
+            <h1 className="text-base font-semibold text-white">
+              Video not found
+            </h1>
+            <p className="text-xs text-neutral-400 leading-relaxed max-w-[30ch]">
+              This video may have been deleted, set to private, or the link is unavailable.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                clearRequestedVideo();
+                setCurrentTab('home');
+              }}
+              className="mt-1 px-4 py-2 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 transition-colors cursor-pointer"
+            >
+              Return home
+            </button>
+          </div>
+        ) : (feedLoading || feedError) && displayedVideos.length === 0 ? (
           <div className="h-full w-full bg-black text-white flex flex-col items-center justify-center p-6">
             <CreatorXLoader
               variant="inline"
@@ -163,13 +192,22 @@ export const FeedScreen: React.FC = () => {
               onRetry={() => refreshFeed()}
             />
           </div>
-        ) : displayedVideos.length === 0 ? (
-          <div className="h-full w-full bg-black text-white flex flex-col items-center justify-center p-6 text-center space-y-2">
-            <VideoIcon className="w-8 h-8 text-neutral-400 stroke-[1.5]" />
-            <p className="text-sm font-semibold text-white">No Videos Available</p>
-            <p className="text-xs text-neutral-400 max-w-xs">
-              Videos published by creators will appear here.
+        ) : showEmptyIntro ? (
+          <div className="h-full w-full bg-black text-white flex flex-col items-center justify-center text-center px-6 pb-16">
+            <p className="text-sm font-medium text-white/90">
+              No public videos yet
             </p>
+            <p className="mt-1.5 text-xs text-neutral-400 max-w-[28ch] leading-relaxed">
+              Published videos will appear here automatically.
+            </p>
+            <button
+              type="button"
+              onClick={() => refreshFeed()}
+              className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-neutral-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Refresh</span>
+            </button>
           </div>
         ) : (
           /* VERTICAL VIDEO PLAYER */

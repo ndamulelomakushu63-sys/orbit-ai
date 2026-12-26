@@ -1,0 +1,392 @@
+/**
+ * Centralized Google AdSense Route & Content Eligibility Service.
+ *
+ * Fail-closed design: if eligibility, content sufficiency, or consent cannot be
+ * conclusively established, advertising remains disabled.
+ *
+ * IMPORTANT: Ordinary AdSense display advertisements must NEVER be used as
+ * incentivized rewards or placed on private, authentication, creation, admin,
+ * transactional, utility/policy, search, loading, empty, error, or 404 screens.
+ */
+
+export type AdConsentDecision = 'unset' | 'essential' | 'granted';
+
+export interface AdConsentState {
+  decision: AdConsentDecision;
+  personalizedAds: boolean;
+  /** True when visitor appears to be in EEA, UK, Switzerland, or region cannot be safely determined. */
+  cmpRequiredRegion: boolean;
+  /** True only when a Google-certified CMP (e.g., TCF v2.2 __tcfapi) confirms valid consent. */
+  hasCertifiedCmpConsent: boolean;
+}
+
+export interface AdGuideSummary {
+  slug: string;
+  sectionsCount: number;
+  wordCount: number;
+}
+
+export interface AdEligibilityInput {
+  pathname: string;
+  currentTab?: string | null;
+  isAuthModalOpen?: boolean;
+  isAppInitializing?: boolean;
+  isContentLoading?: boolean;
+  contentError?: string | null;
+  httpStatus?: number;
+  isPrivateProfile?: boolean;
+  publicVideosCount?: number;
+  communityItemsCount?: number;
+  activeCompetitionsCount?: number;
+  selectedCompetitionStatus?: string | null;
+  selectedCompetitionHasEntries?: boolean;
+  guidesCount?: number;
+  selectedGuide?: AdGuideSummary | null;
+  hasGenuinePublisherContent?: boolean;
+  consentState?: AdConsentState | null;
+}
+
+export type AdRouteCategory = 'editorial' | 'discovery' | 'restricted' | 'utility' | 'error' | 'unknown';
+
+export interface AdEligibilityDecision {
+  eligible: boolean;
+  contentEligible: boolean;
+  consentEligible: boolean;
+  allowAdScriptLoad: boolean;
+  allowPersonalizedAds: boolean;
+  routeCategory: AdRouteCategory;
+  reason: string;
+}
+
+export const STRICT_BLOCKED_TABS = new Set<string>([
+  'login',
+  'signin',
+  'signup',
+  'register',
+  'forgot_password',
+  'reset_password',
+  'auth',
+  'inbox',
+  'messages',
+  'notifications',
+  'create',
+  'upload',
+  'camera',
+  'profile',
+  'settings',
+  'wallet',
+  'earnings',
+  'monetization',
+  'rewards',
+  'payouts',
+  'admin',
+  'mobile_admin',
+  'mobile',
+  'campaigns',
+  'search',
+  'error',
+  'not_found'
+]);
+
+/** Utility, support, and legal pages kept ad-free to avoid ads on navigation/policy screens. */
+export const UTILITY_POLICY_PATHS = new Set<string>([
+  '/contact',
+  '/privacy',
+  '/terms',
+  '/guidelines',
+  '/copyright',
+  '/reporting',
+  '/cookies'
+]);
+
+export const UTILITY_POLICY_TABS = new Set<string>([
+  'contact',
+  'privacy',
+  'terms',
+  'guidelines',
+  'copyright',
+  'reporting',
+  'cookies'
+]);
+
+export const STRICT_BLOCKED_PATH_PREFIXES: string[] = [
+  '/login',
+  '/signin',
+  '/signup',
+  '/register',
+  '/forgot-password',
+  '/reset-password',
+  '/auth',
+  '/inbox',
+  '/messages',
+  '/chats',
+  '/direct',
+  '/dm',
+  '/notifications',
+  '/activity',
+  '/create',
+  '/upload',
+  '/camera',
+  '/edit',
+  '/studio',
+  '/creator-studio',
+  '/profile',
+  '/me',
+  '/settings',
+  '/account',
+  '/privacy-settings',
+  '/wallet',
+  '/earnings',
+  '/monetization',
+  '/rewards',
+  '/payouts',
+  '/analytics',
+  '/dashboard',
+  '/admin',
+  '/mobile',
+  '/creator-x-mobile',
+  '/checkout',
+  '/payment',
+  '/payment-success',
+  '/payment-failed',
+  '/campaigns',
+  '/brand-campaigns',
+  '/search',
+  '/explore',
+  '/error',
+  '/404',
+  '/api',
+  // Dynamic user/video shells default to blocked unless dedicated verified publisher rendering is added
+  '/@',
+  '/u/',
+  '/user/',
+  '/creator/',
+  '/creators/',
+  '/video/',
+  '/watch/',
+  '/v/',
+  '/post/'
+];
+
+export const MIN_GUIDE_WORDS = 150;
+
+function blockedDecision(
+  reason: string,
+  routeCategory: AdRouteCategory,
+  contentEligible = false,
+  consentEligible = false
+): AdEligibilityDecision {
+  return {
+    eligible: false,
+    contentEligible,
+    consentEligible,
+    allowAdScriptLoad: false,
+    allowPersonalizedAds: false,
+    routeCategory,
+    reason
+  };
+}
+
+export function normalizeEligibilityPath(rawPath: string): string {
+  const withoutQuery = String(rawPath || '/').split('?')[0].split('#')[0].trim();
+  if (!withoutQuery) return '/';
+  const withLeadingSlash = withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`;
+  const lower = withLeadingSlash.toLowerCase();
+  if (lower.length > 1 && lower.endsWith('/')) {
+    return lower.replace(/\/+$/, '') || '/';
+  }
+  return lower;
+}
+
+export function isStrictlyBlockedPath(pathname: string): boolean {
+  const normalized = normalizeEligibilityPath(pathname);
+  return STRICT_BLOCKED_PATH_PREFIXES.some(
+    (prefix) =>
+      normalized === prefix ||
+      (prefix.endsWith('/') ? normalized.startsWith(prefix) : normalized.startsWith(`${prefix}/`)) ||
+      (prefix === '/@' && normalized.startsWith('/@'))
+  );
+}
+
+export function countWords(text: string): number {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).filter(Boolean).length;
+}
+
+export function evaluateConsentEligibility(consentState?: AdConsentState | null): {
+  consentEligible: boolean;
+  allowPersonalizedAds: boolean;
+  reason: string;
+} {
+  if (!consentState || typeof consentState !== 'object') {
+    return { consentEligible: false, allowPersonalizedAds: false, reason: 'blocked_consent_unavailable' };
+  }
+
+  // Google-certified CMP enforcement for EEA, UK, Switzerland (or unknown region):
+  // A custom banner does NOT satisfy Google's certified CMP requirement.
+  if (consentState.cmpRequiredRegion && !consentState.hasCertifiedCmpConsent) {
+    return { consentEligible: false, allowPersonalizedAds: false, reason: 'blocked_cmp_required' };
+  }
+
+  if (consentState.decision === 'unset') {
+    return { consentEligible: false, allowPersonalizedAds: false, reason: 'blocked_consent_unset' };
+  }
+
+  if (consentState.decision !== 'granted') {
+    return { consentEligible: false, allowPersonalizedAds: false, reason: 'blocked_consent_denied' };
+  }
+
+  return {
+    consentEligible: true,
+    allowPersonalizedAds: Boolean(consentState.personalizedAds),
+    reason: 'consent_granted'
+  };
+}
+
+/**
+ * Evaluate whether Google AdSense script loading and display ads are permitted
+ * on the current route & content state. Always fails closed on uncertainty or error.
+ */
+export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityDecision {
+  try {
+    if (!input || typeof input !== 'object') {
+      return blockedDecision('blocked_invalid_input', 'unknown');
+    }
+
+    // 1. Hard error / loading / overlay gates
+    if (typeof input.httpStatus === 'number' && input.httpStatus >= 400) {
+      return blockedDecision('blocked_http_error', 'error');
+    }
+    if (input.isAppInitializing) {
+      return blockedDecision('blocked_app_initializing', 'restricted');
+    }
+    if (input.isAuthModalOpen) {
+      return blockedDecision('blocked_auth_modal_open', 'restricted');
+    }
+    if (input.isContentLoading) {
+      return blockedDecision('blocked_content_loading', 'restricted');
+    }
+    if (input.contentError && String(input.contentError).trim().length > 0) {
+      return blockedDecision('blocked_content_error', 'error');
+    }
+    if (input.isPrivateProfile) {
+      return blockedDecision('blocked_private_profile', 'restricted');
+    }
+
+    const tab = String(input.currentTab || '').toLowerCase().trim();
+    const pathname = normalizeEligibilityPath(input.pathname || '/');
+
+    // 2. Hard route & tab exclusions
+    if (tab && STRICT_BLOCKED_TABS.has(tab)) {
+      const cat: AdRouteCategory = tab === 'not_found' || tab === 'error' ? 'error' : 'restricted';
+      return blockedDecision(`blocked_tab_${tab}`, cat);
+    }
+
+    if (isStrictlyBlockedPath(pathname)) {
+      const isErr = pathname === '/404' || pathname.startsWith('/error');
+      return blockedDecision(`blocked_path_${pathname}`, isErr ? 'error' : 'restricted');
+    }
+
+    // 3. Utility, support, and policy pages (kept ad-free)
+    if ((tab && UTILITY_POLICY_TABS.has(tab)) || UTILITY_POLICY_PATHS.has(pathname)) {
+      return blockedDecision('blocked_utility_or_policy_page', 'utility');
+    }
+
+    // 4. Content-based eligibility verification on approved public routes
+    let contentEligible = false;
+    let routeCategory: AdRouteCategory = 'unknown';
+    let contentReason = 'blocked_unknown_route';
+
+    if (pathname === '/' && (!tab || tab === 'home')) {
+      routeCategory = 'discovery';
+      const videoCount = typeof input.publicVideosCount === 'number' ? input.publicVideosCount : 0;
+      if (videoCount > 0 || input.hasGenuinePublisherContent === true) {
+        contentEligible = true;
+        contentReason = 'eligible_home_feed';
+      } else {
+        return blockedDecision('blocked_empty_feed', routeCategory);
+      }
+    } else if (pathname === '/guides' || (tab === 'guides' && !input.selectedGuide && !pathname.startsWith('/guides/'))) {
+      routeCategory = 'editorial';
+      const count = typeof input.guidesCount === 'number' ? input.guidesCount : 0;
+      if (count > 0) {
+        contentEligible = true;
+        contentReason = 'eligible_guides_hub';
+      } else {
+        return blockedDecision('blocked_empty_guides', routeCategory);
+      }
+    } else if (pathname.startsWith('/guides/') || (tab === 'guides' && input.selectedGuide)) {
+      routeCategory = 'editorial';
+      const guide = input.selectedGuide;
+      if (!guide || guide.sectionsCount < 1 || guide.wordCount < MIN_GUIDE_WORDS) {
+        return blockedDecision('blocked_insufficient_guide_content', routeCategory);
+      }
+      contentEligible = true;
+      contentReason = 'eligible_guide_article';
+    } else if (pathname === '/about' || tab === 'about') {
+      routeCategory = 'editorial';
+      if (input.hasGenuinePublisherContent === false) {
+        return blockedDecision('blocked_empty_about', routeCategory);
+      }
+      contentEligible = true;
+      contentReason = 'eligible_about_editorial';
+    } else if (
+      pathname === '/community' ||
+      pathname === '/discover' ||
+      tab === 'community' ||
+      tab === 'discover'
+    ) {
+      routeCategory = 'discovery';
+      const items = typeof input.communityItemsCount === 'number' ? input.communityItemsCount : 0;
+      if (items > 0) {
+        contentEligible = true;
+        contentReason = 'eligible_community_discovery';
+      } else {
+        return blockedDecision('blocked_empty_community', routeCategory);
+      }
+    } else if (pathname === '/arena' && (!tab || tab === 'arena')) {
+      routeCategory = 'discovery';
+      const activeCount =
+        typeof input.activeCompetitionsCount === 'number' ? input.activeCompetitionsCount : 0;
+      if (activeCount > 0) {
+        contentEligible = true;
+        contentReason = 'eligible_arena_hub';
+      } else {
+        return blockedDecision('blocked_empty_arena', routeCategory);
+      }
+    } else if (pathname.startsWith('/arena/')) {
+      routeCategory = 'discovery';
+      const status = String(input.selectedCompetitionStatus || '').toLowerCase();
+      if (status === 'upcoming') {
+        return blockedDecision('blocked_upcoming_competition', routeCategory);
+      }
+      if ((status === 'live' || status === 'completed') && input.selectedCompetitionHasEntries === true) {
+        contentEligible = true;
+        contentReason = 'eligible_arena_detail';
+      } else {
+        return blockedDecision('blocked_empty_competition', routeCategory);
+      }
+    } else {
+      return blockedDecision('blocked_unknown_route', 'unknown');
+    }
+
+    // 5. Consent & Google-certified CMP verification
+    const consentResult = evaluateConsentEligibility(input.consentState);
+    if (!consentResult.consentEligible) {
+      return blockedDecision(consentResult.reason, routeCategory, contentEligible, false);
+    }
+
+    return {
+      eligible: true,
+      contentEligible: true,
+      consentEligible: true,
+      allowAdScriptLoad: true,
+      allowPersonalizedAds: consentResult.allowPersonalizedAds,
+      routeCategory,
+      reason: contentReason
+    };
+  } catch {
+    return blockedDecision('blocked_evaluation_error', 'error');
+  }
+}

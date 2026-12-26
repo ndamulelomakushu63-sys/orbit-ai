@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Cookie } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
-
-const CONSENT_STORAGE_KEY = 'creatorx_cookie_consent';
+import {
+  isCmpRequiredRegion,
+  readStoredConsentDecision,
+  saveConsentDecision
+} from '../../services/adSenseManager';
 
 export const CookieConsentBanner: React.FC = () => {
   const { currentTab, authModalOpen, updatePrivacySettings, setCurrentTab } = useCreatorX();
@@ -10,8 +13,8 @@ export const CookieConsentBanner: React.FC = () => {
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(CONSENT_STORAGE_KEY);
-      if (!saved) {
+      const saved = readStoredConsentDecision();
+      if (saved === 'unset') {
         setVisible(true);
       }
     } catch {
@@ -19,12 +22,17 @@ export const CookieConsentBanner: React.FC = () => {
     }
   }, []);
 
+  const isAdminPath =
+    typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/admin');
+
   if (
     !visible ||
     authModalOpen ||
     currentTab === 'home' ||
     currentTab === 'inbox' ||
     currentTab === 'create' ||
+    isAdminPath ||
+    currentTab === 'mobile_admin' ||
     currentTab === 'not_found'
   ) {
     return null;
@@ -41,11 +49,12 @@ export const CookieConsentBanner: React.FC = () => {
     currentTab === 'cookies' ||
     currentTab === 'guides';
 
-  const handleChoice = (mode: 'all' | 'essential') => {
-    try {
-      localStorage.setItem(CONSENT_STORAGE_KEY, mode);
-    } catch {}
-    updatePrivacySettings({ personalizedAds: mode === 'all' });
+  const cmpRestricted = isCmpRequiredRegion();
+
+  const handleChoice = (mode: 'granted' | 'essential') => {
+    const allowPersonalized = mode === 'granted' && !cmpRestricted;
+    saveConsentDecision(mode, allowPersonalized);
+    updatePrivacySettings({ personalizedAds: allowPersonalized });
     setVisible(false);
   };
 
@@ -60,7 +69,8 @@ export const CookieConsentBanner: React.FC = () => {
         <div className="flex items-start gap-2.5 min-w-0">
           <Cookie className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
           <p className="text-xs text-neutral-900 leading-relaxed">
-            Creator X currently uses only essential browser storage and cookies for sign-in, security, and Arena voting integrity. No third-party advertising cookies are active right now; you can pre-select your preference for future public-page ads.{' '}
+            Creator X uses essential browser storage for sign-in, security, and Arena voting integrity. Google AdSense cookies are denied by default and load only on eligible public content pages after consent
+            {cmpRestricted ? ' (disabled in EEA/UK/Switzerland until a Google-certified CMP is active)' : ''}.{' '}
             <a
               href="/cookies"
               onClick={(e) => {
@@ -86,10 +96,10 @@ export const CookieConsentBanner: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => handleChoice('all')}
+            onClick={() => handleChoice('granted')}
             className="px-3.5 py-2 min-h-[36px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
           >
-            Save Preferences
+            Allow Advertising
           </button>
         </div>
       </div>

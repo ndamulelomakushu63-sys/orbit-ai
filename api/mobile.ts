@@ -79,7 +79,7 @@ function resolveRequestOrigin(req: any): string {
     typeof protoHeader === "string" && protoHeader.trim()
       ? protoHeader.split(",")[0].trim()
       : "https";
-  return rawHost ? `${proto}://${rawHost}` : "https://creatorx.app";
+  return rawHost ? `${proto}://${rawHost}` : "https://creator-x-eosin.vercel.app";
 }
 
 export default async function handler(req: any, res: any) {

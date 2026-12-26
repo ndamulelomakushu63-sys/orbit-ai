@@ -41,6 +41,14 @@ import { captureVideoThumbnail } from '../utils/mediaThumbnail';
 import { cacheDeviceMediaItems, loadCachedDeviceMediaItems } from '../utils/deviceMediaCache';
 import { fetchMusicCatalogue, recordSoundUsage } from './musicApi';
 import { CREATOR_GUIDES } from '../data/guidesData';
+import { PRIMARY_PRODUCTION_ORIGIN } from '../data/seoConfig';
+import {
+  buildProfilePageMeta,
+  buildVideoPageMeta,
+  filterPublicVideos,
+  isGuestOrUnauthenticated,
+  isPubliclyAccessibleVideo
+} from '../utils/publicContent';
 
 export interface PendingCreateMediaItem {
   id: string;
@@ -160,6 +168,8 @@ interface CreatorXContextType {
   isMuted: boolean;
   setIsMuted: React.Dispatch<React.SetStateAction<boolean>>;
   playVideoById: (id: string) => void;
+  requestedVideoId: string | null;
+  clearRequestedVideo: () => void;
 
   // Competitions & Entries
   competitions: ArenaCompetition[];
@@ -327,11 +337,11 @@ interface CreatorXContextType {
   authModalMode: 'login' | 'signup' | 'forgot' | 'reset';
   setAuthModalMode: (mode: 'login' | 'signup' | 'forgot' | 'reset') => void;
   authModalPrefillEmail: string | null;
-  authModalNotice: { type: 'error' | 'success'; message: string } | null;
-  setAuthModalNotice: (notice: { type: 'error' | 'success'; message: string } | null) => void;
+  authModalNotice: { type: 'error' | 'success' | 'info'; message: string } | null;
+  setAuthModalNotice: (notice: { type: 'error' | 'success' | 'info'; message: string } | null) => void;
   openAuthModal: (
     mode?: 'login' | 'signup' | 'forgot' | 'reset',
-    options?: { email?: string; error?: string; success?: string }
+    options?: { email?: string; error?: string; success?: string; info?: string }
   ) => void;
   logout: () => void;
 }
@@ -579,11 +589,12 @@ function getPathForState(
   tab: CreatorXTab,
   competitionId: string | null,
   guideSlug: string | null,
-  viewingCreatorId: string | null = null
+  viewingCreatorId: string | null = null,
+  requestedVideoId: string | null = null
 ): string {
   switch (tab) {
     case 'home':
-      return '/';
+      return requestedVideoId ? `/video/${encodeURIComponent(requestedVideoId)}` : '/';
     case 'search':
       return '/search';
     case 'community':
@@ -742,6 +753,13 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     initialRoute.tab !== 'create' && initialRoute.tab !== 'not_found' ? initialRoute.tab : 'home'
   );
   const [viewingCreatorId, setViewingCreatorId] = useState<string | null>(initialRoute.creatorHandle);
+  const [requestedVideoId, setRequestedVideoId] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      const qVid = new URLSearchParams(window.location.search).get('video');
+      if (qVid) return qVid;
+    }
+    return initialRoute.videoId || null;
+  });
   const [selectedCompetitionId, setSelectedCompetitionId] = useState<string | null>(initialRoute.competitionId);
   const [selectedGuideSlug, setSelectedGuideSlug] = useState<string | null>(initialRoute.guideSlug);
   const [requestedInboxSection, setRequestedInboxSection] = useState<'messages' | 'activity' | 'requests' | null>(
@@ -806,6 +824,16 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const openCreateStudio = (options?: { initialStage?: 'gallery' | 'camera' | 'live' }) => {
+    if (isGuestOrUnauthenticated(currentUser)) {
+      pendingReturnActionRef.current = {
+        type: 'open_create',
+        stage: options?.initialStage || 'gallery'
+      };
+      openAuthModal('login', {
+        info: 'Create an account or sign in to upload and publish videos on Creator X.'
+      });
+      return;
+    }
     rememberTabBeforeCreate();
     setCreatePickerError(null);
     setEditingDraft(null);
@@ -819,6 +847,16 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     acceptMode?: 'all' | 'image' | 'video';
     autoSelect?: boolean;
   }) => {
+    if (isGuestOrUnauthenticated(currentUser)) {
+      pendingReturnActionRef.current = {
+        type: 'open_create',
+        stage: 'gallery'
+      };
+      openAuthModal('login', {
+        info: 'Create an account or sign in to upload media and publish posts on Creator X.'
+      });
+      return;
+    }
     // Default navigation behavior (BottomNav +, Profile, Search, SoundDetail):
     // ALWAYS open the dedicated Create gallery screen directly without an intermediate screen.
     if (!options?.immediatePicker) {
@@ -1317,7 +1355,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       messageRequestFilter: true,
       suggestContactsToMessage: true,
       matureContentFilter: true,
-      personalizedAds: true,
+      personalizedAds: false,
       autoScrollFeed: false,
       autoCaptions: true,
       loopVideos: true,
@@ -1480,7 +1518,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'signup' | 'forgot' | 'reset'>('login');
   const [authModalPrefillEmail, setAuthModalPrefillEmail] = useState<string | null>(null);
-  const [authModalNotice, setAuthModalNotice] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
+  const [authModalNotice, setAuthModalNotice] = useState<{ type: 'error' | 'success' | 'info'; message: string } | null>(null);
+  const pendingReturnActionRef = useRef<{ type: 'open_create'; stage: 'gallery' | 'camera' | 'live' } | null>(null);
   const [isAppInitializing, setIsAppInitializing] = useState<boolean>(true);
   const [feedLoading, setFeedLoading] = useState<boolean>(false);
   const [feedError, setFeedError] = useState<string | null>(null);
@@ -1493,7 +1532,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const openAuthModal = (
     mode: 'login' | 'signup' | 'forgot' | 'reset' = 'login',
-    options?: { email?: string; error?: string; success?: string }
+    options?: { email?: string; error?: string; success?: string; info?: string }
   ) => {
     setAuthModalMode(mode);
     setAuthModalPrefillEmail(options?.email !== undefined ? options.email : null);
@@ -1501,11 +1540,29 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setAuthModalNotice({ type: 'error', message: options.error });
     } else if (options?.success) {
       setAuthModalNotice({ type: 'success', message: options.success });
+    } else if (options?.info) {
+      setAuthModalNotice({ type: 'info', message: options.info });
     } else {
       setAuthModalNotice(null);
     }
     setAuthModalOpen(true);
   };
+
+  useEffect(() => {
+    if (!isGuestOrUnauthenticated(currentUser) && pendingReturnActionRef.current) {
+      const pending = pendingReturnActionRef.current;
+      pendingReturnActionRef.current = null;
+      if (pending.type === 'open_create') {
+        rememberTabBeforeCreate();
+        setCreatePickerError(null);
+        setEditingDraft(null);
+        setCreateInitialStage(pending.stage);
+        setCurrentTabInternal('create');
+      }
+    } else if (!authModalOpen && isGuestOrUnauthenticated(currentUser)) {
+      pendingReturnActionRef.current = null;
+    }
+  }, [currentUser, authModalOpen]);
 
   // Sync Supabase user session, process auth confirmation/recovery callbacks, and load profiles row
   useEffect(() => {
@@ -2067,7 +2124,13 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!authCallbackSettledRef.current && getAuthCallbackStateFromWindow().hasParams) {
       return;
     }
-    const targetPath = getPathForState(currentTab, selectedCompetitionId, selectedGuideSlug, viewingCreatorId);
+    const targetPath = getPathForState(
+      currentTab,
+      selectedCompetitionId,
+      selectedGuideSlug,
+      viewingCreatorId,
+      requestedVideoId
+    );
     const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
     if (currentPath !== targetPath) {
       const searchSuffix = targetPath === '/' && window.location.search ? window.location.search : '';
@@ -2076,15 +2139,38 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           tab: currentTab,
           competitionId: selectedCompetitionId,
           guideSlug: selectedGuideSlug,
-          viewingCreatorId
+          viewingCreatorId,
+          requestedVideoId
         },
         '',
         `${targetPath}${searchSuffix}`
       );
     }
 
+    const currentOrigin =
+      typeof window !== 'undefined' && window.location.origin
+        ? window.location.origin
+        : PRIMARY_PRODUCTION_ORIGIN;
+
+    const publicFeedVideos = filterPublicVideos(videos, blockedUsers, currentUser, followedCreatorIds);
+    const matchedDeepLinkVideo =
+      currentTab === 'home' && requestedVideoId
+        ? publicFeedVideos.find((v) => v.id === requestedVideoId) || null
+        : null;
+
     let meta = ROUTE_SEO_META[currentTab] || ROUTE_SEO_META.home;
-    if (currentTab === 'arena') {
+    let isMissingRequestedVideo = false;
+    if (currentTab === 'home' && requestedVideoId) {
+      if (matchedDeepLinkVideo && isPubliclyAccessibleVideo(matchedDeepLinkVideo)) {
+        meta = buildVideoPageMeta(matchedDeepLinkVideo, currentOrigin);
+      } else if (!feedLoading) {
+        isMissingRequestedVideo = true;
+        meta = {
+          title: 'Video Not Found | Creator X',
+          description: 'This video could not be found. It may have been removed or set to private.'
+        };
+      }
+    } else if (currentTab === 'arena') {
       if (selectedCompetitionId === 'arena-epic-fail-2026' || selectedCompetitionId === 'epic-fail-arena') {
         meta = {
           title: 'Epic Fail Arena | Creator X',
@@ -2106,16 +2192,14 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     } else if (currentTab === 'profile' && viewingCreatorId) {
       const cleanHandle = viewingCreatorId.replace(/^@+/, '');
-      meta = {
-        title: `@${cleanHandle} | Creator X`,
-        description: `Watch videos and explore @${cleanHandle}'s creator profile on Creator X.`
-      };
+      const matchedCreator = creators.find(
+        (c) =>
+          c.id === viewingCreatorId ||
+          c.username.toLowerCase() === cleanHandle.toLowerCase()
+      );
+      meta = buildProfilePageMeta(matchedCreator || cleanHandle, currentOrigin);
     }
 
-    const currentOrigin =
-      typeof window !== 'undefined' && window.location.origin
-        ? window.location.origin
-        : 'https://creatorx.app';
     const fullUrl = `${currentOrigin}${targetPath}`;
     document.title = meta.title;
 
@@ -2128,6 +2212,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setMetaTag('meta[property="og:title"]', meta.title);
     setMetaTag('meta[property="og:description"]', meta.description);
     setMetaTag('meta[property="og:url"]', fullUrl);
+    if (matchedDeepLinkVideo?.thumbnailUrl) {
+      setMetaTag('meta[property="og:image"]', matchedDeepLinkVideo.thumbnailUrl);
+      setMetaTag('meta[name="twitter:image"]', matchedDeepLinkVideo.thumbnailUrl);
+    }
     setMetaTag('meta[name="twitter:title"]', meta.title);
     setMetaTag('meta[name="twitter:description"]', meta.description);
 
@@ -2138,9 +2226,15 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       document.head.appendChild(robotsMeta);
     }
     const isNoIndexRoute =
+      isMissingRequestedVideo ||
+      (currentTab === 'home' && Boolean(requestedVideoId) && !matchedDeepLinkVideo) ||
       currentTab === 'not_found' ||
       currentTab === 'inbox' ||
       currentTab === 'create' ||
+      currentTab === 'mobile_admin' ||
+      currentTab === 'search' ||
+      currentTab === 'mobile' ||
+      currentTab === 'campaigns' ||
       (currentTab === 'profile' && !viewingCreatorId);
     robotsMeta.setAttribute('content', isNoIndexRoute ? 'noindex, nofollow' : 'index, follow');
 
@@ -2148,16 +2242,31 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (canonicalEl) {
       canonicalEl.setAttribute('href', fullUrl);
     }
-  }, [currentTab, selectedCompetitionId, selectedGuideSlug, viewingCreatorId, authCallbackSettled]);
+  }, [
+    currentTab,
+    selectedCompetitionId,
+    selectedGuideSlug,
+    viewingCreatorId,
+    requestedVideoId,
+    videos,
+    creators,
+    blockedUsers,
+    followedCreatorIds,
+    currentUser,
+    feedLoading,
+    authCallbackSettled
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
       const resolved = resolveRouteFromPath(window.location.pathname);
+      const qVid = new URLSearchParams(window.location.search).get('video');
       setCurrentTabInternal(resolved.tab);
       setSelectedCompetitionId(resolved.competitionId);
       setSelectedGuideSlug(resolved.guideSlug);
       setViewingCreatorId(resolved.tab === 'profile' ? resolved.creatorHandle : null);
+      setRequestedVideoId(resolved.tab === 'home' ? (resolved.videoId || qVid || null) : null);
       setRequestedInboxSection(resolved.inboxSection);
       setRequestedProfileModal(resolved.profileSection);
     };
@@ -2165,30 +2274,23 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Handle incoming ?video= shared link or /video/:id deep-linking (runs once when target video becomes available)
-  const deepLinkAppliedRef = useRef<boolean>(false);
+  // Align activeVideoIndex with incoming ?video= shared link or /video/:id deep-link
+  const deepLinkAppliedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (typeof window === 'undefined' || deepLinkAppliedRef.current) return;
-    try {
-      const vid = new URLSearchParams(window.location.search).get('video') || initialRoute.videoId;
-      if (!vid) {
-        deepLinkAppliedRef.current = true;
-        return;
-      }
-      const visibleVideos = videos.filter(
-        v => !blockedUsers.includes(v.creatorId) && !blockedUsers.includes(v.creatorUsername)
-      );
-      if (visibleVideos.length > 0) {
-        const foundIdx = visibleVideos.findIndex(v => v.id === vid);
-        if (foundIdx !== -1) {
-          deepLinkAppliedRef.current = true;
-          setFeedFilter('for_you');
-          setActiveVideoIndex(foundIdx);
-          setCurrentTabInternal('home');
-        }
-      }
-    } catch {}
-  }, [videos, blockedUsers]);
+    if (!requestedVideoId) {
+      deepLinkAppliedRef.current = null;
+      return;
+    }
+    if (deepLinkAppliedRef.current === requestedVideoId) return;
+    const visibleVideos = filterPublicVideos(videos, blockedUsers, currentUser, followedCreatorIds);
+    const foundIdx = visibleVideos.findIndex((v) => v.id === requestedVideoId);
+    if (foundIdx !== -1) {
+      deepLinkAppliedRef.current = requestedVideoId;
+      setFeedFilter('for_you');
+      setActiveVideoIndex(foundIdx);
+      setCurrentTabInternal('home');
+    }
+  }, [requestedVideoId, videos, blockedUsers, currentUser, followedCreatorIds]);
 
   // Fetch persistent competition votes & entry counts from backend
   useEffect(() => {
@@ -2285,8 +2387,14 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     safeSetStorage("creatorx_monetization_data", monetizationData);
   }, [monetizationData]);
 
-  // Toggle Save/Bookmark video
+  // Toggle Save/Bookmark video (requires authenticated account)
   const toggleSaveVideo = (videoId: string) => {
+    if (isGuestOrUnauthenticated(currentUser)) {
+      openAuthModal('login', {
+        info: 'Create an account or sign in to save videos to your profile.'
+      });
+      return;
+    }
     setSavedVideoIds(prev => {
       const exists = prev.includes(videoId);
       return exists ? prev.filter(id => id !== videoId) : [videoId, ...prev];
@@ -3062,6 +3170,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (targetTab !== 'guides') {
       setSelectedGuideSlug(null);
     }
+    if (targetTab !== 'home') {
+      setRequestedVideoId(null);
+    }
   };
 
   const closeCreateFlow = () => {
@@ -3075,6 +3186,13 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const openGoLive = () => {
+    if (isGuestOrUnauthenticated(currentUser)) {
+      pendingReturnActionRef.current = { type: 'open_create', stage: 'live' };
+      openAuthModal('login', {
+        info: 'Create an account or sign in to go LIVE on Creator X.'
+      });
+      return;
+    }
     rememberTabBeforeCreate();
     setTargetCompetitionForCreate(null);
     setEditingDraft(null);
@@ -3082,8 +3200,14 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setCurrentTabInternal('create');
   };
 
-  // Sound operations
+  // Sound operations (saving requires an authenticated account)
   const toggleSaveSound = (soundId: string, soundObj?: CreatorSound) => {
+    if (isGuestOrUnauthenticated(currentUser)) {
+      openAuthModal('login', {
+        info: 'Create an account or sign in to save sounds.'
+      });
+      return;
+    }
     if (soundObj) {
       rememberSound(soundObj);
     }
@@ -3110,7 +3234,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Native & Fallback Sharing
   const shareVideo = async (video: CreatorVideo): Promise<{ success: boolean; method: string }> => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://creatorx.app';
+    const origin = typeof window !== 'undefined' ? window.location.origin : PRIMARY_PRODUCTION_ORIGIN;
     const shareUrl = `${origin}/?video=${encodeURIComponent(video.id)}`;
     const shareTitle = video.caption
       ? `${video.caption.slice(0, 60)} — Creator X`
@@ -3137,14 +3261,20 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return { success: true, method: 'modal' };
   };
 
-  // Direct messaging operations
+  // Direct messaging operations (requires authenticated account)
   const sendDirectMessage = (recipientId: string, text: string) => {
     if (!text.trim()) return;
+    if (isGuestOrUnauthenticated(currentUser) || !currentUser) {
+      openAuthModal('login', {
+        info: 'Create an account or sign in to send messages on Creator X.'
+      });
+      return;
+    }
     const recipient = creators.find(c => c.id === recipientId || c.username === recipientId);
-    const activeUid = currentUser?.uid || getOrCreateGuestVoterId();
-    const activeName = currentUser?.name || 'Creator X Visitor';
-    const activeUsername = currentUser?.username || 'visitor';
-    const activeAvatar = currentUser?.avatarUrl || '/avatar-default.svg';
+    const activeUid = currentUser.uid;
+    const activeName = currentUser.name || 'Creator X User';
+    const activeUsername = currentUser.username || 'creator';
+    const activeAvatar = currentUser.avatarUrl || '/avatar-default.svg';
     const newMsg: DirectMessageItem = {
       id: `dm_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       conversationId: recipientId,
@@ -3163,9 +3293,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       safeSetStorage("creatorx_direct_messages", updated);
       return updated;
     });
-    if (currentUser && !currentUser.uid.startsWith('guest_')) {
-      syncServerContent('send_dm', newMsg);
-    }
+    syncServerContent('send_dm', newMsg);
   };
 
   const markDirectMessagesRead = (partnerId: string) => {
@@ -3192,18 +3320,31 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
+  const clearRequestedVideo = () => {
+    setRequestedVideoId(null);
+    deepLinkAppliedRef.current = null;
+  };
+
   const playVideoById = (id: string) => {
-    const filteredList = videos.filter(v => !blockedUsers.includes(v.creatorId) && !blockedUsers.includes(v.creatorUsername));
+    const filteredList = filterPublicVideos(videos, blockedUsers, currentUser, followedCreatorIds);
     const idx = filteredList.findIndex(v => v.id === id);
     if (idx >= 0) {
       setFeedFilter('for_you');
+      setRequestedVideoId(id);
       setActiveVideoIndex(idx);
-      setCurrentTab('home');
+      setCurrentTabInternal('home');
     }
   };
 
-  // Like video
+  // Like video (requires authenticated account)
   const likeVideo = (videoId: string) => {
+    if (isGuestOrUnauthenticated(currentUser)) {
+      openAuthModal('login', {
+        info: 'Create an account or sign in to like videos on Creator X.'
+      });
+      return;
+    }
+
     const isCurrentlyLiked = likedVideoIds.includes(videoId);
     const newLikedIds = isCurrentlyLiked 
       ? likedVideoIds.filter(id => id !== videoId)
@@ -3225,8 +3366,15 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }));
   };
 
-  // Follow creator
+  // Follow creator (requires authenticated account so public counts stay authentic)
   const followCreator = (creatorId: string) => {
+    if (isGuestOrUnauthenticated(currentUser)) {
+      openAuthModal('login', {
+        info: 'Create an account or sign in to follow creators on Creator X.'
+      });
+      return;
+    }
+
     const isCurrentlyFollowing = followedCreatorIds.includes(creatorId);
     const newFollowed = isCurrentlyFollowing
       ? followedCreatorIds.filter(id => id !== creatorId)
@@ -3254,23 +3402,27 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return c;
     }));
 
-    if (currentUser && !currentUser.uid.startsWith('guest_')) {
-      syncServerContent('follow_creator', { creatorId, following: !isCurrentlyFollowing });
-    }
+    syncServerContent('follow_creator', { creatorId, following: !isCurrentlyFollowing });
   };
 
-  // Add Comment
+  // Add Comment (requires authenticated account)
   const addComment = (videoId: string, text: string) => {
     if (!text.trim()) return;
+    if (isGuestOrUnauthenticated(currentUser) || !currentUser) {
+      openAuthModal('login', {
+        info: 'Create an account or sign in to comment on videos.'
+      });
+      return;
+    }
     const targetVideo = videos.find(v => v.id === videoId);
     if (targetVideo?.allowComments === false) return;
 
     const newComment: VideoComment = {
       id: `comm_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       videoId,
-      userId: currentUser?.uid || "guest",
-      userName: currentUser?.name || "You",
-      userAvatar: currentUser?.avatarUrl || '/avatar-default.svg',
+      userId: currentUser.uid,
+      userName: currentUser.name || "Creator",
+      userAvatar: currentUser.avatarUrl || '/avatar-default.svg',
       text: text.trim(),
       createdAt: new Date().toISOString(),
       likesCount: 0,
@@ -3303,8 +3455,14 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }));
   };
 
-  // Like Comment
+  // Like Comment (requires authenticated account)
   const likeComment = (videoId: string, commentId: string) => {
+    if (isGuestOrUnauthenticated(currentUser)) {
+      openAuthModal('login', {
+        info: 'Create an account or sign in to like comments.'
+      });
+      return;
+    }
     setComments(prev => {
       const list = prev[videoId] || [];
       const updated = list.map(c => {
@@ -3340,11 +3498,21 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return competitionVotes[norm] || null;
   };
 
-  // Vote for participant in Arena: STRICT 1 VOTE PER COMPETITION (UP THUMB ONLY)
+  // Vote for participant in Arena: STRICT 1 AUTHENTICATED VOTE PER COMPETITION (UP THUMB ONLY)
   const voteParticipant = async (
     entryId: string,
     _voteType?: 'up' | 'down'
   ): Promise<{ success: boolean; message: string; competitionId?: string; entryId?: string }> => {
+    if (isGuestOrUnauthenticated(currentUser) || !currentUser) {
+      openAuthModal('login', {
+        info: 'Create an account or sign in to vote in Creator X Arena.'
+      });
+      return {
+        success: false,
+        message: "Sign in or create an account to vote in Creator X Arena."
+      };
+    }
+
     const targetEntry = competitionEntries.find(e => e.id === entryId);
     if (!targetEntry) {
       return {
@@ -3353,8 +3521,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
     }
 
-    const currentUid = currentUser?.uid;
-    const currentUsername = currentUser?.username;
+    const currentUid = currentUser.uid;
+    const currentUsername = currentUser.username;
     if (
       (currentUid && targetEntry.creatorId === currentUid) ||
       (currentUsername && targetEntry.creatorUsername.toLowerCase() === currentUsername.toLowerCase())
@@ -3486,7 +3654,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return { success: res.success, message: res.message };
   };
 
-  // Create Competition with validation
+  // Create Competition with validation (requires authenticated account)
   const createCompetition = (data: {
     title: string;
     subtitle?: string;
@@ -3498,6 +3666,12 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     eligibility: string;
     prizePool?: string;
   }): { success: boolean; message: string; competition?: ArenaCompetition } => {
+    if (isGuestOrUnauthenticated(currentUser)) {
+      openAuthModal('login', {
+        info: 'Create an account or sign in to host an Arena competition.'
+      });
+      return { success: false, message: "Sign in or create an account to create a competition." };
+    }
     const trimmedTitle = data.title.trim();
     if (!trimmedTitle || trimmedTitle.length < 4) {
       return { success: false, message: "Competition name must be at least 4 characters long." };
@@ -4203,20 +4377,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         activeDirectChatId,
         setActiveDirectChatId,
 
-        videos: videos.filter(v => {
-          if (blockedUsers.includes(v.creatorId) || blockedUsers.includes(v.creatorUsername)) return false;
-          if (v.visibility === 'private') return false;
-          if (v.visibility === 'followers') {
-            const isOwn = Boolean(
-              currentUser &&
-              (v.creatorId === currentUser.uid || (currentUser.username && v.creatorUsername === currentUser.username))
-            );
-            const isFollowingAuthor =
-              followedCreatorIds.includes(v.creatorId) || followedCreatorIds.includes(v.creatorUsername);
-            return isOwn || isFollowingAuthor;
-          }
-          return true;
-        }),
+        videos: filterPublicVideos(videos, blockedUsers, currentUser, followedCreatorIds),
         isAppInitializing,
         finishAppInitializing,
         feedLoading,
@@ -4227,6 +4388,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         isMuted,
         setIsMuted,
         playVideoById,
+        requestedVideoId,
+        clearRequestedVideo,
 
         competitions,
         setCompetitions,

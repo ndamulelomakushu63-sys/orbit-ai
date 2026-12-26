@@ -1924,7 +1924,7 @@ export async function initiateMobileDataPurchase(
 
   // Construct signed PayFast checkout payload — SIMcloud fulfillment will ONLY execute after ITN verification!
   const siteOrigin = cleanEnvValue(
-    body?.origin || process.env.PUBLIC_SITE_URL || process.env.APP_URL || "https://creatorx.app"
+    body?.origin || process.env.PUBLIC_SITE_URL || process.env.APP_URL || "https://creator-x-eosin.vercel.app"
   ).replace(/\/+$/, "");
 
   const pfData: Record<string, string> = {

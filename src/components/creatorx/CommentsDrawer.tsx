@@ -15,7 +15,8 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = () => {
     likeComment,
     creators,
     blockedUsers,
-    setActiveReportTarget
+    setActiveReportTarget,
+    currentUser
   } = useCreatorX();
 
   const [newCommentText, setNewCommentText] = useState('');
@@ -31,8 +32,11 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (commentsDisabled || !newCommentText.trim()) return;
+    const isSignedIn = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
     addComment(activeCommentsVideoId, newCommentText.trim());
-    setNewCommentText('');
+    if (isSignedIn) {
+      setNewCommentText('');
+    }
   };
 
   return (

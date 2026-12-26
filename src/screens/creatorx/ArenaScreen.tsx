@@ -31,7 +31,9 @@ export const ArenaScreen: React.FC = () => {
     followedCreatorIds,
     videos,
     creators,
-    currentUser
+    currentUser,
+    setViewingCreatorId,
+    setCurrentTab
   } = useCreatorX();
 
   // Navigation states
@@ -431,7 +433,32 @@ export const ArenaScreen: React.FC = () => {
             /* - NO DOWN THUMB AT ALL                                         */
             /* ============================================================== */
             <div className="divide-y divide-neutral-100">
-              {currentParticipants.map((participant, index) => {
+              {currentParticipants.length === 0 ? (
+                <div className="py-12 px-2 space-y-3 border-b border-neutral-100">
+                  <p className="text-sm font-semibold text-black">
+                    No approved entries submitted yet
+                  </p>
+                  <p className="text-xs sm:text-[13px] text-neutral-700 leading-relaxed max-w-lg">
+                    Approved creator submissions for {selectedCompetition.title} will appear here as soon as participants enter. Creator X does not display sample participants, mock votes, or fabricated standings.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setIsEntryModalOpen(true)}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                    >
+                      {isEpicFailSelected ? 'Enter Arena' : 'Submit an entry'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEpicFailTab('info')}
+                      className="px-4 py-2 border border-neutral-300 hover:border-black text-black text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                    >
+                      Read rules &amp; eligibility
+                    </button>
+                  </div>
+                </div>
+              ) : currentParticipants.map((participant, index) => {
                 const compId = normalizeCompId(selectedCompetition?.id || participant.competitionId);
                 const votedEntryIdInComp = competitionVotes[compId];
                 const hasVotedInThisComp = Boolean(votedEntryIdInComp);
@@ -473,19 +500,35 @@ export const ArenaScreen: React.FC = () => {
                   >
                     {/* Left: Profile Picture + Creator Name, Follow link & Positive Votes */}
                     <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <img
-                        src={participant.creatorAvatar}
-                        alt={participant.creatorName}
-                        className="w-10 h-10 rounded-full object-cover border border-neutral-200 shrink-0"
-                        loading="lazy"
-                      />
+                      {participant.creatorAvatar ? (
+                        <img
+                          src={participant.creatorAvatar}
+                          alt={`${participant.creatorName} profile photo`}
+                          className="w-10 h-10 rounded-full object-cover border border-neutral-200 shrink-0"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-neutral-900 text-white flex items-center justify-center text-xs font-semibold shrink-0">
+                          {(participant.creatorName || participant.creatorUsername || 'C').charAt(0).toUpperCase()}
+                        </div>
+                      )}
 
                       {/* Creator's Name & Positive Vote Count */}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-xs sm:text-sm font-semibold text-neutral-900 group-hover:text-neutral-900 transition-colors truncate">
+                          <a
+                            href={`/@${encodeURIComponent(participant.creatorUsername)}`}
+                            onClick={(e) => {
+                              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setViewingCreatorId(participant.creatorUsername || participant.creatorId);
+                              setCurrentTab('profile');
+                            }}
+                            className="text-xs sm:text-sm font-semibold text-neutral-900 hover:underline transition-colors truncate"
+                          >
                             {participant.creatorName}
-                          </span>
+                          </a>
                           {!isCurrentUser && (
                             <button
                               type="button"
@@ -716,7 +759,23 @@ export const ArenaScreen: React.FC = () => {
             </div>
           ) : (
             <div className="divide-y divide-neutral-100">
-              {rankedParticipants.map((participant, index) => {
+              {rankedParticipants.length === 0 ? (
+                <div className="py-12 px-2 space-y-3 border-b border-neutral-100">
+                  <p className="text-sm font-semibold text-black">
+                    No leaderboard standings yet
+                  </p>
+                  <p className="text-xs sm:text-[13px] text-neutral-700 leading-relaxed max-w-lg">
+                    Rankings appear automatically once creators submit eligible entries and registered members cast verified votes (one vote per competition round, with anti-abuse checks).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setEpicFailTab('info')}
+                    className="px-4 py-2 border border-neutral-300 hover:border-black text-black text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                  >
+                    Review voting rules
+                  </button>
+                </div>
+              ) : rankedParticipants.map((participant, index) => {
                 const isFirstPlace = index === 0;
                 const positiveVotes = participant.votesCount ?? participant.upvotesCount ?? 0;
                 const isFollowing = followedCreatorIds.includes(participant.creatorId);
@@ -744,16 +803,24 @@ export const ArenaScreen: React.FC = () => {
                         {index + 1}.
                       </span>
 
-                      <img
-                        src={participant.creatorAvatar}
-                        alt={participant.creatorName}
-                        className={`w-10 h-10 rounded-full object-cover shrink-0 ${
-                          isFirstPlace 
-                            ? 'border-2 border-blue-600' 
-                            : 'border border-neutral-200'
-                        }`}
-                        loading="lazy"
-                      />
+                      {participant.creatorAvatar ? (
+                        <img
+                          src={participant.creatorAvatar}
+                          alt={`${participant.creatorName} profile photo`}
+                          className={`w-10 h-10 rounded-full object-cover shrink-0 ${
+                            isFirstPlace 
+                              ? 'border-2 border-blue-600' 
+                              : 'border border-neutral-200'
+                          }`}
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className={`w-10 h-10 rounded-full bg-neutral-900 text-white flex items-center justify-center text-xs font-semibold shrink-0 ${
+                          isFirstPlace ? 'border-2 border-blue-600' : 'border border-neutral-200'
+                        }`}>
+                          {(participant.creatorName || participant.creatorUsername || 'C').charAt(0).toUpperCase()}
+                        </div>
+                      )}
 
                       {/* Participant Name and Prestige Accent */}
                       <div className="min-w-0 flex-1">
@@ -878,7 +945,14 @@ export const ArenaScreen: React.FC = () => {
       <main className="max-w-3xl mx-auto px-4 pt-2">
         {mainTab === 'live' && (
           <div className="divide-y divide-neutral-100">
-            {liveCompetitions.map((comp) => {
+            {liveCompetitions.length === 0 ? (
+              <div className="py-12 px-2 space-y-2 border-b border-neutral-100">
+                <p className="text-sm font-semibold text-black">No live competitions open right now</p>
+                <p className="text-xs sm:text-[13px] text-neutral-700 leading-relaxed max-w-lg">
+                  When a round opens for submissions and voting, its rules, eligibility requirements, submission format, and confirmed prize terms will be published here.
+                </p>
+              </div>
+            ) : liveCompetitions.map((comp) => {
               const isEpicFail = comp.slug === 'epic-fail-arena' || comp.id === 'arena-epic-fail-2026';
               return (
                 <div 
@@ -887,22 +961,30 @@ export const ArenaScreen: React.FC = () => {
                   className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 cursor-pointer hover:bg-neutral-50 transition-colors group"
                 >
                   <div className="min-w-0 flex-1 space-y-1.5">
-                    <h3 className="text-sm sm:text-base font-semibold tracking-tight text-black group-hover:text-neutral-900 transition-colors">
-                      {comp.title}
-                    </h3>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm sm:text-base font-semibold tracking-tight text-black group-hover:text-neutral-900 transition-colors">
+                        {comp.title}
+                      </h3>
+                      <span className="text-[11px] font-medium text-blue-600 capitalize">
+                        · Live
+                      </span>
+                    </div>
                     <p className={`text-xs text-neutral-900 leading-relaxed ${isEpicFail ? '' : 'line-clamp-2'}`}>
                       {comp.description}
                     </p>
                     {isEpicFail && (
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs">
                         <span className="font-semibold text-blue-600 tabular-nums">
-                          Monthly Grand Prize: R 5,000
+                          Published Grand Prize: R 5,000
                         </span>
                         <span className="font-medium text-neutral-900 tabular-nums">
-                          Weekly: 1st R 500 · 2nd R 200
+                          Weekly round: 1st R 500 · 2nd R 200
                         </span>
                       </div>
                     )}
+                    <p className="text-[11px] text-neutral-600">
+                      Voting: 1 verified vote per registered member per competition · No self-voting
+                    </p>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -937,9 +1019,11 @@ export const ArenaScreen: React.FC = () => {
         {mainTab === 'upcoming' && (
           <div className="divide-y divide-neutral-100">
             {upcomingCompetitions.length === 0 ? (
-              <div className="py-16 text-center space-y-1">
-                <p className="text-sm font-semibold text-neutral-900">No Upcoming Competitions</p>
-                <p className="text-xs text-neutral-900">New tournaments will be announced soon.</p>
+              <div className="py-12 px-2 space-y-2 border-b border-neutral-100">
+                <p className="text-sm font-semibold text-black">No upcoming competitions scheduled</p>
+                <p className="text-xs sm:text-[13px] text-neutral-700 leading-relaxed max-w-lg">
+                  New competitions are listed here only after their schedule, eligibility rules, and judging procedures are confirmed.
+                </p>
               </div>
             ) : (
               upcomingCompetitions.map((comp) => (
@@ -949,7 +1033,7 @@ export const ArenaScreen: React.FC = () => {
                       {comp.title}
                     </h3>
                     <p className="text-xs text-neutral-900 font-medium">
-                      Upcoming competition • Starts {new Date(comp.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                      Upcoming · Starts {new Date(comp.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                     </p>
                     <p className="text-xs text-neutral-900 line-clamp-2 pt-0.5 font-normal leading-relaxed">
                       {comp.description}
@@ -984,9 +1068,11 @@ export const ArenaScreen: React.FC = () => {
           /* ============================================================== */
           <div className="divide-y divide-neutral-100">
             {completedCompetitions.length === 0 ? (
-              <div className="py-16 text-center space-y-1">
-                <p className="text-sm font-semibold text-neutral-900">No Concluded Tournaments Yet</p>
-                <p className="text-xs text-neutral-900">First-place winners of completed competitions will be immortalized here.</p>
+              <div className="py-12 px-2 space-y-2 border-b border-neutral-100">
+                <p className="text-sm font-semibold text-black">No concluded competitions yet</p>
+                <p className="text-xs sm:text-[13px] text-neutral-700 leading-relaxed max-w-lg">
+                  Verified first-place winners are listed here only after a competition round closes and final votes pass anti-abuse review. No past winners or prize distributions are fabricated.
+                </p>
               </div>
             ) : (
               completedCompetitions.map((comp) => {

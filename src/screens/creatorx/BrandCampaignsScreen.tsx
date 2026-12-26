@@ -883,16 +883,49 @@ export const BrandCampaignsScreen: React.FC = () => {
                   >
                     Try again
                   </button>
-                ) : null}
+                ) : (
+                  <div className="pt-2 space-y-2 max-w-xl">
+                    <p className="text-xs text-neutral-700 leading-relaxed">
+                      Creator X lists live brand campaigns only when connected providers publish active briefs and verified payout terms. Brands interested in collaborating directly can reach us through the{' '}
+                      <a href="/contact" className="text-blue-600 hover:underline">Contact page</a>.
+                    </p>
+                  </div>
+                )}
               </div>
             ) : campaigns.length === 0 ? (
-              <div className="py-16 border-y border-neutral-200 text-center space-y-2">
-                <h2 className="text-sm font-semibold text-black">No campaigns available</h2>
-                <p className="text-[13px] text-neutral-500 max-w-md mx-auto leading-relaxed">
+              <div className="py-12 px-2 border-y border-neutral-200 space-y-3">
+                <h2 className="text-sm font-semibold text-black">
+                  {appliedSearch || providerFilter || platformFilter || payoutFilter
+                    ? 'No matching campaigns found'
+                    : 'No open brand campaigns right now'}
+                </h2>
+                <p className="text-[13px] text-neutral-700 max-w-xl leading-relaxed">
                   {appliedSearch || providerFilter || platformFilter || payoutFilter
                     ? 'No live campaigns match your current filters. Try clearing your search or selecting all providers.'
-                    : 'There are currently no open campaigns returned by connected providers. Check back soon.'}
+                    : 'There are currently no open campaigns published by connected providers. Creator X only displays real, verified partnership briefs and never lists placeholder offers.'}
                 </p>
+                {!(appliedSearch || providerFilter || platformFilter || payoutFilter) && (
+                  <div className="pt-2 space-y-1.5 text-xs text-neutral-700 max-w-xl leading-relaxed">
+                    <p className="font-semibold text-black">How Creator X brand partnerships work</p>
+                    <p>
+                      1. Brands publish verified campaign briefs with deliverables, timelines, and payout terms.
+                    </p>
+                    <p>
+                      2. Eligible creators review requirements, reserve an available slot, and submit original content for review.
+                    </p>
+                    <p>
+                      3. Verified completions and earnings are tracked directly in your Applications and Earnings tabs.
+                    </p>
+                    <div className="pt-2 flex flex-wrap gap-4 font-medium">
+                      <a href="/contact" className="text-blue-600 hover:underline">
+                        Contact us about brand partnerships &rarr;
+                      </a>
+                      <a href="/guides" className="text-neutral-800 hover:text-black hover:underline">
+                        Read monetization readiness guides
+                      </a>
+                    </div>
+                  </div>
+                )}
                 {(appliedSearch || providerFilter || platformFilter || payoutFilter) && (
                   <button
                     type="button"
