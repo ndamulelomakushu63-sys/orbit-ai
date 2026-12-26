@@ -440,15 +440,19 @@ export const AuthModal: React.FC = () => {
               'Account created! Check your email inbox (and spam folder) to confirm your account, then sign in.'
             );
           } else {
+            let resolvedToken: string | null = apiData.sessionToken;
             if (diag.configured && apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
-              await supabase.auth
+              const { data: setData } = await supabase.auth
                 .setSession({
                   access_token: apiData.sessionToken,
                   refresh_token: apiData.refreshToken
                 })
-                .catch(() => {});
+                .catch(() => ({ data: { session: null } }));
+              if (setData?.session?.access_token) {
+                resolvedToken = setData.session.access_token;
+              }
             }
-            setAuthSessionToken(apiData.sessionToken);
+            setAuthSessionToken(resolvedToken);
             setCurrentUser(apiData.user);
             setSuccessMsg('Account created successfully!');
             setTimeout(() => {
@@ -556,15 +560,19 @@ export const AuthModal: React.FC = () => {
         );
 
         if (apiRes && apiRes.ok && apiData?.success && apiData?.user) {
+          let resolvedToken: string | null = apiData.sessionToken || null;
           if (diag.configured && apiData.source === 'supabase' && apiData.sessionToken && apiData.refreshToken) {
-            await supabase.auth
+            const { data: setData } = await supabase.auth
               .setSession({
                 access_token: apiData.sessionToken,
                 refresh_token: apiData.refreshToken
               })
-              .catch(() => {});
+              .catch(() => ({ data: { session: null } }));
+            if (setData?.session?.access_token) {
+              resolvedToken = setData.session.access_token;
+            }
           }
-          setAuthSessionToken(apiData.sessionToken || null);
+          setAuthSessionToken(resolvedToken);
           setCurrentUser(apiData.user);
           setSuccessMsg('Signed in successfully!');
           setTimeout(() => {

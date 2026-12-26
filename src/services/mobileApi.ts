@@ -1,4 +1,4 @@
-import { isSupabaseConfigured, supabase } from './supabase';
+import { getFreshSupabaseAccessToken, isSupabaseConfigured } from './supabase';
 
 export type MobileNetwork = 'VODACOM' | 'MTN' | 'CELL_C' | 'TELKOM';
 
@@ -189,46 +189,149 @@ function authHeaders(token?: string | null): Record<string, string> {
   return headers;
 }
 
+export const PENDING_MOBILE_CHECKOUT_STORAGE_KEY = 'creatorx_mobile_pending_checkout';
+const PENDING_MOBILE_CHECKOUT_TTL_MS = 30 * 60 * 1000;
+
+export interface PendingMobileCheckout {
+  version: 1;
+  purchaseRef: string;
+  network: MobileNetwork;
+  bundle: MobileDataBundle;
+  recipientType: RecipientType;
+  recipientNumber: string;
+  amountZar: number;
+  stage: 'review';
+  continueAfterAuth: boolean;
+  userId?: string | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export function createPendingCheckoutReference(): string {
+  const ts = Date.now().toString(36).toUpperCase();
+  const randBytes = new Uint8Array(3);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(randBytes);
+  } else {
+    for (let i = 0; i < randBytes.length; i++) {
+      randBytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(randBytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+  return `CXM-${ts}-${hex}`;
+}
+
+function isValidPendingCheckout(raw: any): raw is PendingMobileCheckout {
+  if (!raw || typeof raw !== 'object') return false;
+  if (raw.version !== 1) return false;
+  if (typeof raw.purchaseRef !== 'string' || !/^CXM-[A-Z0-9-]{4,40}$/.test(raw.purchaseRef)) {
+    return false;
+  }
+  if (!['VODACOM', 'MTN', 'CELL_C', 'TELKOM'].includes(raw.network)) return false;
+  if (!raw.bundle || typeof raw.bundle !== 'object' || typeof raw.bundle.bundleCode !== 'string') {
+    return false;
+  }
+  if (typeof raw.amountZar !== 'number' || !Number.isFinite(raw.amountZar) || raw.amountZar <= 0) {
+    return false;
+  }
+  if (typeof raw.recipientNumber !== 'string' || !raw.recipientNumber.trim()) return false;
+  if (raw.recipientType !== 'myself' && raw.recipientType !== 'someone_else') return false;
+  if (typeof raw.expiresAt !== 'number' || raw.expiresAt <= Date.now()) return false;
+  return true;
+}
+
+export function savePendingMobileCheckout(
+  input: Omit<PendingMobileCheckout, 'version' | 'createdAt' | 'expiresAt'> & {
+    createdAt?: number;
+    expiresAt?: number;
+  }
+): PendingMobileCheckout | null {
+  const now = Date.now();
+  const record: PendingMobileCheckout = {
+    version: 1,
+    purchaseRef: input.purchaseRef,
+    network: input.network,
+    bundle: input.bundle,
+    recipientType: input.recipientType,
+    recipientNumber: input.recipientNumber,
+    amountZar: input.amountZar,
+    stage: 'review',
+    continueAfterAuth: Boolean(input.continueAfterAuth),
+    userId: input.userId || null,
+    createdAt: input.createdAt ?? now,
+    expiresAt: input.expiresAt ?? now + PENDING_MOBILE_CHECKOUT_TTL_MS
+  };
+  const serialized = JSON.stringify(record);
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY, serialized);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY, serialized);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return record;
+}
+
+export function loadPendingMobileCheckout(): PendingMobileCheckout | null {
+  const readFrom = (store: Storage | undefined): PendingMobileCheckout | null => {
+    if (!store) return null;
+    try {
+      const raw = store.getItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (isValidPendingCheckout(parsed)) return parsed;
+      store.removeItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY);
+      return null;
+    } catch {
+      return null;
+    }
+  };
+  const fromSession =
+    typeof sessionStorage !== 'undefined' ? readFrom(sessionStorage) : null;
+  if (fromSession) return fromSession;
+  return typeof localStorage !== 'undefined' ? readFrom(localStorage) : null;
+}
+
+export function clearPendingMobileCheckout(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY);
+    }
+  } catch {}
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY);
+    }
+  } catch {}
+}
+
 export async function resolveLiveMobileAuthToken(
   explicitToken?: string | null,
   forceRefresh = false
 ): Promise<string | null> {
-  if (isSupabaseConfigured) {
-    try {
-      if (forceRefresh) {
-        const { data: refreshed } = await supabase.auth.refreshSession();
-        if (refreshed?.session?.access_token) {
-          return refreshed.session.access_token;
-        }
-      }
-      const { data } = await supabase.auth.getSession();
-      const session = data?.session;
-      if (session?.access_token) {
-        const isExpiringSoon =
-          typeof session.expires_at === 'number' && session.expires_at * 1000 <= Date.now() + 45_000;
-        if (isExpiringSoon && !forceRefresh) {
-          const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({
-            data: { session: null }
-          }));
-          if (refreshed?.session?.access_token) {
-            return refreshed.session.access_token;
-          }
-        }
-        return session.access_token;
-      }
-    } catch {
-      // Fallback to explicit session token below if Supabase browser storage is unavailable
-    }
-  }
-  return explicitToken || null;
+  return getFreshSupabaseAccessToken(explicitToken, { forceRefresh, skewMs: 45_000 });
 }
 
 async function fetchMobileWithAuth(
   url: string,
   init: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> },
-  explicitToken?: string | null
+  explicitToken?: string | null,
+  onTokenRefreshed?: (token: string) => void
 ): Promise<{ res: Response; data: any }> {
   const token = await resolveLiveMobileAuthToken(explicitToken, false);
+  if (token && token !== explicitToken && onTokenRefreshed) {
+    onTokenRefreshed(token);
+  }
   let res = await fetch(url, {
     ...init,
     credentials: 'same-origin',
@@ -240,8 +343,9 @@ async function fetchMobileWithAuth(
   });
 
   if (res.status === 401 && isSupabaseConfigured) {
-    const refreshedToken = await resolveLiveMobileAuthToken(explicitToken, true);
+    const refreshedToken = await resolveLiveMobileAuthToken(null, true);
     if (refreshedToken && refreshedToken !== token) {
+      if (onTokenRefreshed) onTokenRefreshed(refreshedToken);
       res = await fetch(url, {
         ...init,
         credentials: 'same-origin',
@@ -475,8 +579,10 @@ export async function initiateMobileDataPurchase(
     airtimeAmountZar?: number;
     recipientNumber: string;
     recipientType?: RecipientType;
+    clientReference?: string;
   },
-  authToken?: string | null
+  authToken?: string | null,
+  onTokenRefreshed?: (token: string) => void
 ): Promise<MobileCheckoutResponse> {
   const { res, data } = await fetchMobileWithAuth(
     '/api/mobile/checkout',
@@ -487,7 +593,8 @@ export async function initiateMobileDataPurchase(
       },
       body: JSON.stringify(payload)
     },
-    authToken
+    authToken,
+    onTokenRefreshed
   );
   if (!res.ok || !data?.success || !data?.order) {
     throw new MobileApiError(
@@ -504,13 +611,31 @@ export async function initiateMobileDataPurchase(
   };
 }
 
+const ALLOWED_PAYFAST_HOSTS = new Set([
+  'www.payfast.co.za',
+  'sandbox.payfast.co.za'
+]);
+
 export function submitPayfastMobileCheckout(
   payfastEndpoint: string,
   payfastFields: Record<string, string>
 ): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(payfastEndpoint);
+  } catch {
+    throw new Error('Invalid PayFast checkout URL.');
+  }
+  if (parsed.protocol !== 'https:' || !ALLOWED_PAYFAST_HOSTS.has(parsed.hostname)) {
+    throw new Error('Blocked redirect to unapproved payment host.');
+  }
+  if (document.querySelector('form[data-payfast-submitting="true"]')) {
+    return;
+  }
   const form = document.createElement('form');
   form.method = 'POST';
-  form.action = payfastEndpoint;
+  form.action = parsed.toString();
+  form.setAttribute('data-payfast-submitting', 'true');
   Object.keys(payfastFields).forEach((key) => {
     const input = document.createElement('input');
     input.type = 'hidden';

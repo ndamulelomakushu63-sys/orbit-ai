@@ -699,51 +699,50 @@ async function handleAuthSession(req: any, res: any) {
     return res.status(405).json({ authenticated: false });
   }
   const authHeader = typeof req.headers?.authorization === 'string' ? req.headers.authorization : '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const cookies = parseCookies(req);
-  const token =
-    (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '') ||
-    cookies['cx_user_token'] ||
-    '';
+  const candidates = Array.from(new Set([bearer, cookies['cx_user_token'] || ''].filter(Boolean)));
 
-  if (!token || !supabase) {
+  if (!candidates.length || !supabase) {
     return res.status(401).json({ authenticated: false });
   }
 
-  try {
-    const { data: { user }, error } = await supabase.auth.getUser(token);
-    if (error || !user) {
-      return res.status(401).json({ authenticated: false });
+  for (const token of candidates) {
+    try {
+      const { data: { user }, error } = await supabase.auth.getUser(token);
+      if (error || !user) continue;
+      const dbClient = getSupabaseForUser(token);
+      const { data: dbProfile } = await dbClient
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      const cleanHandle =
+        dbProfile?.username || user.user_metadata?.username || user.email?.split('@')[0] || 'creator';
+      return res.json({
+        authenticated: true,
+        user: {
+          uid: user.id,
+          name: dbProfile?.name || user.user_metadata?.name || cleanHandle,
+          email: dbProfile?.email || user.email || '',
+          username: cleanHandle,
+          avatarUrl: dbProfile ? (dbProfile.avatar_url || '') : (user.user_metadata?.avatar_url || ''),
+          bio: dbProfile?.bio || user.user_metadata?.bio || 'Creating on Creator X.',
+          plan: dbProfile?.plan || 'free',
+          balance: Number(dbProfile?.balance || 0),
+          referralCode: dbProfile?.referral_code || `CX-${user.id.substring(0, 6).toUpperCase()}`,
+          agentStatus: Boolean(dbProfile?.agent_status),
+          createdAt: dbProfile?.created_at || user.created_at || new Date().toISOString()
+        },
+        sessionToken: token,
+        source: 'supabase'
+      });
+    } catch {
+      // Try next candidate
     }
-    const dbClient = getSupabaseForUser(token);
-    const { data: dbProfile } = await dbClient
-      .from('profiles')
-      .select('*')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    const cleanHandle =
-      dbProfile?.username || user.user_metadata?.username || user.email?.split('@')[0] || 'creator';
-    return res.json({
-      authenticated: true,
-      user: {
-        uid: user.id,
-        name: dbProfile?.name || user.user_metadata?.name || cleanHandle,
-        email: dbProfile?.email || user.email || '',
-        username: cleanHandle,
-        avatarUrl: dbProfile ? (dbProfile.avatar_url || '') : (user.user_metadata?.avatar_url || ''),
-        bio: dbProfile?.bio || user.user_metadata?.bio || 'Creating on Creator X.',
-        plan: dbProfile?.plan || 'free',
-        balance: Number(dbProfile?.balance || 0),
-        referralCode: dbProfile?.referral_code || `CX-${user.id.substring(0, 6).toUpperCase()}`,
-        agentStatus: Boolean(dbProfile?.agent_status),
-        createdAt: dbProfile?.created_at || user.created_at || new Date().toISOString()
-      },
-      sessionToken: token,
-      source: 'supabase'
-    });
-  } catch {
-    return res.status(401).json({ authenticated: false });
   }
+  return res.status(401).json({ authenticated: false });
 }
 
 async function handleAuthSignup(req: any, res: any) {

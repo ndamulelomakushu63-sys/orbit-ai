@@ -1066,55 +1066,59 @@ app.post("/api/auth/forgot-password", async (req, res) => {
 app.get("/api/auth/session", async (req, res) => {
   const authHeader = req.headers.authorization;
   const cookies = parseCookies(req);
-  const token =
-    (authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "") ||
-    cookies["cx_user_token"] ||
-    "";
-  if (!token) {
+  const bearer =
+    authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "";
+  const candidates = Array.from(new Set([bearer, cookies["cx_user_token"] || ""].filter(Boolean)));
+  if (!candidates.length) {
     return res.status(401).json({ authenticated: false });
   }
 
-  const verifiedLocal = verifyUserSessionToken(token);
-  if (verifiedLocal) {
-    const users = readLocalCreatorXUsers();
-    const record = users.find((u) => u.uid === verifiedLocal.uid);
-    if (record) {
-      return res.json({
-        authenticated: true,
-        user: toPublicCreatorXUser(record),
-        sessionToken: token,
-        source: "server"
-      });
+  const localUsers = readLocalCreatorXUsers();
+  for (const token of candidates) {
+    const verifiedLocal = verifyUserSessionToken(token);
+    if (verifiedLocal) {
+      const record = localUsers.find((u) => u.uid === verifiedLocal.uid);
+      if (record) {
+        return res.json({
+          authenticated: true,
+          user: toPublicCreatorXUser(record),
+          sessionToken: token,
+          source: "server"
+        });
+      }
     }
   }
 
-  if (token.length > 20 && (await checkSupabaseReachable())) {
-    try {
-      const { data: { user }, error } = await supabase.auth.getUser(token);
-      if (!error && user) {
-        const dbProfile = await dbFetchProfileById(user.id).catch(() => null);
-        const cleanHandle = dbProfile?.username || user.user_metadata?.username || user.email?.split("@")[0] || "creator";
-        return res.json({
-          authenticated: true,
-          user: {
-            uid: user.id,
-            name: dbProfile?.name || user.user_metadata?.name || cleanHandle,
-            email: dbProfile?.email || user.email || "",
-            username: cleanHandle,
-            avatarUrl: dbProfile ? (dbProfile.avatarUrl || "") : (user.user_metadata?.avatar_url || ""),
-            bio: dbProfile?.bio || user.user_metadata?.bio || "Creating on Creator X.",
-            plan: dbProfile?.plan || "free",
-            balance: dbProfile?.balance ?? 0,
-            referralCode: dbProfile?.referralCode || `CX-${user.id.substring(0, 6).toUpperCase()}`,
-            agentStatus: dbProfile?.agentStatus ?? false,
-            createdAt: dbProfile?.createdAt || user.created_at || new Date().toISOString()
-          },
-          sessionToken: token,
-          source: "supabase"
-        });
+  if (await checkSupabaseReachable()) {
+    for (const token of candidates) {
+      if (token.length <= 20) continue;
+      try {
+        const { data: { user }, error } = await supabase.auth.getUser(token);
+        if (!error && user) {
+          const dbProfile = await dbFetchProfileById(user.id).catch(() => null);
+          const cleanHandle = dbProfile?.username || user.user_metadata?.username || user.email?.split("@")[0] || "creator";
+          return res.json({
+            authenticated: true,
+            user: {
+              uid: user.id,
+              name: dbProfile?.name || user.user_metadata?.name || cleanHandle,
+              email: dbProfile?.email || user.email || "",
+              username: cleanHandle,
+              avatarUrl: dbProfile ? (dbProfile.avatarUrl || "") : (user.user_metadata?.avatar_url || ""),
+              bio: dbProfile?.bio || user.user_metadata?.bio || "Creating on Creator X.",
+              plan: dbProfile?.plan || "free",
+              balance: dbProfile?.balance ?? 0,
+              referralCode: dbProfile?.referralCode || `CX-${user.id.substring(0, 6).toUpperCase()}`,
+              agentStatus: dbProfile?.agentStatus ?? false,
+              createdAt: dbProfile?.createdAt || user.created_at || new Date().toISOString()
+            },
+            sessionToken: token,
+            source: "supabase"
+          });
+        }
+      } catch {
+        // try next candidate
       }
-    } catch {
-      // ignore
     }
   }
 

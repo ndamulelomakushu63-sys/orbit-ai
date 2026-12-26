@@ -411,16 +411,112 @@ export const supabase = createClient(
   }
 );
 
+let refreshSessionInFlight: Promise<string | null> | null = null;
+
+export function decodeJwtExpiryMs(token?: string | null): number | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const decoded =
+      typeof atob === 'function'
+        ? atob(padded)
+        : typeof Buffer !== 'undefined'
+          ? Buffer.from(padded, 'base64').toString('utf8')
+          : '';
+    if (!decoded) return null;
+    const payload = JSON.parse(decoded);
+    return typeof payload?.exp === 'number' && Number.isFinite(payload.exp)
+      ? payload.exp * 1000
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isJwtExpired(token?: string | null, skewMs = 45_000): boolean {
+  const expMs = decodeJwtExpiryMs(token);
+  if (expMs === null) return false;
+  return expMs <= Date.now() + skewMs;
+}
+
+/**
+ * Single-flight refresh mutex so concurrent startup/API callers never trigger
+ * simultaneous refreshSession() calls that would trip Supabase token rotation.
+ */
+export async function refreshSupabaseSessionSingleFlight(): Promise<string | null> {
+  if (!isSupabaseConfigured) return null;
+  if (refreshSessionInFlight) return refreshSessionInFlight;
+  refreshSessionInFlight = (async () => {
+    try {
+      const { data, error } = await supabase.auth.refreshSession();
+      if (!error && data?.session?.access_token) {
+        return data.session.access_token;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      refreshSessionInFlight = null;
+    }
+  })();
+  return refreshSessionInFlight;
+}
+
+export async function getFreshSupabaseAccessToken(
+  fallbackAccessToken?: string | null,
+  options?: { forceRefresh?: boolean; skewMs?: number }
+): Promise<string | null> {
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const skewMs = options?.skewMs ?? 45_000;
+
+  if (isSupabaseConfigured) {
+    try {
+      if (forceRefresh) {
+        const refreshed = await refreshSupabaseSessionSingleFlight();
+        if (refreshed) return refreshed;
+      } else {
+        const { data } = await supabase.auth.getSession();
+        const session = data?.session;
+        if (session?.access_token) {
+          const expMs =
+            typeof session.expires_at === 'number'
+              ? session.expires_at * 1000
+              : decodeJwtExpiryMs(session.access_token);
+          if (expMs !== null && expMs <= Date.now() + skewMs) {
+            const refreshed = await refreshSupabaseSessionSingleFlight();
+            if (refreshed) return refreshed;
+            // Do not send an already-expired JWT if refresh failed
+            if (expMs <= Date.now()) return null;
+          }
+          return session.access_token;
+        }
+        // If no session in memory/storage, attempt one refresh only when fallback looks expired/missing
+        if (fallbackAccessToken && isJwtExpired(fallbackAccessToken, skewMs)) {
+          const refreshed = await refreshSupabaseSessionSingleFlight();
+          if (refreshed) return refreshed;
+        }
+      }
+    } catch {
+      // Ignore browser storage lock errors and evaluate fallback below
+    }
+  }
+
+  if (!fallbackAccessToken) return null;
+  if (isJwtExpired(fallbackAccessToken, 0)) return null;
+  return fallbackAccessToken;
+}
+
 export async function ensureSupabaseAuthSession(
   accessToken?: string | null,
   refreshToken?: string | null
 ): Promise<string | null> {
   if (!isSupabaseConfigured) return null;
   try {
-    const { data } = await supabase.auth.getSession();
-    if (data?.session?.access_token) {
-      return data.session.access_token;
-    }
+    const fresh = await getFreshSupabaseAccessToken(null);
+    if (fresh) return fresh;
     if (accessToken && refreshToken) {
       const { data: setData } = await supabase.auth.setSession({
         access_token: accessToken,
@@ -440,13 +536,11 @@ export async function getAuthenticatedSupabaseClient(fallbackAccessToken?: strin
   if (!isSupabaseConfigured) {
     return { client: supabase, accessToken: null };
   }
-  try {
-    const { data } = await supabase.auth.getSession();
-    if (data?.session?.access_token) {
-      return { client: supabase, accessToken: data.session.access_token };
-    }
-  } catch {}
-  if (fallbackAccessToken && fallbackAccessToken.split('.').length === 3) {
+  const freshToken = await getFreshSupabaseAccessToken(fallbackAccessToken);
+  if (freshToken) {
+    return { client: supabase, accessToken: freshToken };
+  }
+  if (fallbackAccessToken && fallbackAccessToken.split('.').length === 3 && !isJwtExpired(fallbackAccessToken, 0)) {
     return { client: supabase, accessToken: fallbackAccessToken };
   }
   return { client: supabase, accessToken: null };

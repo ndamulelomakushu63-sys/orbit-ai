@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronRight, RefreshCw } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
 import { isAuthorizedAdminEmailClient } from '../../services/musicApi';
@@ -14,7 +14,10 @@ import {
   MobileNetwork,
   MobileOfferCategory,
   MobileServiceStatus,
+  PendingMobileCheckout,
   RecipientType,
+  clearPendingMobileCheckout,
+  createPendingCheckoutReference,
   fetchAdminMobileLedger,
   fetchMobileDataBundles,
   fetchMobileOrderDetail,
@@ -26,7 +29,9 @@ import {
   formatTelecomPriceZar,
   formatZarCurrency,
   initiateMobileDataPurchase,
+  loadPendingMobileCheckout,
   reconcileAdminMobileOrder,
+  savePendingMobileCheckout,
   submitPayfastMobileCheckout,
   validateSouthAfricanMobileInput,
   verifyMobileOrder
@@ -232,19 +237,44 @@ export interface MobileDataScreenProps {
 }
 
 export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = false }) => {
-  const { currentUser, authSessionToken, isAppInitializing, openAuthModal, setCurrentTab } = useCreatorX();
+  const {
+    currentUser,
+    authSessionToken,
+    setAuthSessionToken,
+    authModalOpen,
+    isAppInitializing,
+    openAuthModal,
+    setCurrentTab
+  } = useCreatorX();
   const isAuthenticated = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
   const isAuthHydrating = isAppInitializing && (!isAuthenticated || !authSessionToken);
   const isAdminUser = isAuthenticated && isAuthorizedAdminEmailClient(currentUser?.email);
 
+  const initialPendingRef = useRef<PendingMobileCheckout | null | undefined>(undefined);
+  if (initialPendingRef.current === undefined) {
+    const hasPayfastReturn =
+      typeof window !== 'undefined' &&
+      Boolean(new URLSearchParams(window.location.search).get('ref'));
+    initialPendingRef.current = !adminMode && !hasPayfastReturn ? loadPendingMobileCheckout() : null;
+  }
+  const initialPending = initialPendingRef.current;
+
   const [activeTab, setActiveTab] = useState<MobileScreenTab>(adminMode ? 'admin' : 'buy');
-  const [stage, setStage] = useState<PurchaseStage>('select');
+  const [stage, setStage] = useState<PurchaseStage>(initialPending ? 'review' : 'select');
 
   // Step 1 & 2: Buying for & recipient cellphone number
-  const [recipientType, setRecipientType] = useState<RecipientType>('myself');
-  const [myNumber, setMyNumber] = useState<string>(() => currentUser?.phone || '');
-  const [otherNumber, setOtherNumber] = useState<string>('');
-  const [phoneTouched, setPhoneTouched] = useState<boolean>(false);
+  const [recipientType, setRecipientType] = useState<RecipientType>(
+    initialPending?.recipientType || 'myself'
+  );
+  const [myNumber, setMyNumber] = useState<string>(() =>
+    initialPending?.recipientType === 'myself'
+      ? initialPending.recipientNumber
+      : currentUser?.phone || ''
+  );
+  const [otherNumber, setOtherNumber] = useState<string>(() =>
+    initialPending?.recipientType === 'someone_else' ? initialPending.recipientNumber : ''
+  );
+  const [phoneTouched, setPhoneTouched] = useState<boolean>(Boolean(initialPending));
 
   useEffect(() => {
     if (currentUser?.phone && !myNumber) {
@@ -260,7 +290,9 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
 
   // Step 3 & 4: Network, category, Deals of the Day, and live offers
   const [serviceStatus, setServiceStatus] = useState<MobileServiceStatus | null>(null);
-  const [selectedNetwork, setSelectedNetwork] = useState<MobileNetwork>('VODACOM');
+  const [selectedNetwork, setSelectedNetwork] = useState<MobileNetwork>(
+    initialPending?.network || 'VODACOM'
+  );
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('all');
   const [offers, setOffers] = useState<MobileDataBundle[]>([]);
   const [dealsOfTheDay, setDealsOfTheDay] = useState<MobileDataBundle[]>([]);
@@ -270,14 +302,25 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
   const [offersLoading, setOffersLoading] = useState<boolean>(true);
   const [offersError, setOffersError] = useState<{ message: string; code?: string } | null>(null);
   const [dataCatalogueNotice, setDataCatalogueNotice] = useState<string | null>(null);
-  const [selectedOffer, setSelectedOffer] = useState<MobileDataBundle | null>(null);
+  const [selectedOffer, setSelectedOffer] = useState<MobileDataBundle | null>(
+    initialPending?.bundle || null
+  );
 
   // Step 5-8: Checkout & confirmation
   const [checkoutBusy, setCheckoutBusy] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutReference, setCheckoutReference] = useState<string | null>(
+    initialPending?.purchaseRef || null
+  );
+  const [awaitingAuthResume, setAwaitingAuthResume] = useState<boolean>(
+    Boolean(initialPending?.continueAfterAuth)
+  );
   const [confirmationOrder, setConfirmationOrder] = useState<MobileDataOrder | null>(null);
   const [returningRef, setReturningRef] = useState<string | null>(null);
   const [returningCancelled, setReturningCancelled] = useState<boolean>(false);
+  const checkoutInFlightRef = useRef<boolean>(false);
+  const autoResumedRef = useRef<string | null>(null);
+  const authModalWasOpenForCheckoutRef = useRef<boolean>(false);
 
   // Step 9: Transaction history
   const [orders, setOrders] = useState<MobileDataOrder[]>([]);
@@ -308,12 +351,14 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
     }
   }, [adminMode]);
 
-  const loadNetworkCatalogue = useCallback(async (network: MobileNetwork) => {
+  const loadNetworkCatalogue = useCallback(async (network: MobileNetwork, clearSelection = false) => {
     setOffersLoading(true);
     setOffersError(null);
     setDataCatalogueNotice(null);
-    setSelectedOffer(null);
-    setCustomAirtimeInput('');
+    if (clearSelection) {
+      setSelectedOffer(null);
+      setCustomAirtimeInput('');
+    }
     try {
       const [statusData, catalogue] = await Promise.all([
         fetchMobileServiceStatus().catch(() => null),
@@ -332,6 +377,12 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
       setSelectedCategory((prev) =>
         prev === 'all' || catalogue.supportedCategories.includes(prev) ? prev : 'all'
       );
+      // Keep restored/selected offer synced with latest live catalogue price when available
+      setSelectedOffer((prev) => {
+        if (!prev || prev.network !== network || prev.productType === 'airtime') return prev;
+        const freshMatch = catalogue.bundles.find((b) => b.bundleCode === prev.bundleCode);
+        return freshMatch || prev;
+      });
     } catch (err: any) {
       const message =
         err instanceof MobileApiError
@@ -353,7 +404,7 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
   }, []);
 
   useEffect(() => {
-    loadNetworkCatalogue(selectedNetwork);
+    loadNetworkCatalogue(selectedNetwork, false);
   }, [selectedNetwork, loadNetworkCatalogue]);
 
   // Capture PayFast return URL parameters (?payment_status=...&ref=CXM-...)
@@ -363,6 +414,8 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
     const refParam = params.get('ref');
     const payStatusParam = params.get('payment_status');
     if (refParam) {
+      clearPendingMobileCheckout();
+      setAwaitingAuthResume(false);
       setReturningRef(refParam);
       setReturningCancelled(payStatusParam === 'cancelled');
       setActiveTab('buy');
@@ -522,11 +575,16 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
     if (network === selectedNetwork) return;
     setSelectedNetwork(network);
     setSelectedCategory('all');
+    setSelectedOffer(null);
+    setCustomAirtimeInput('');
+    setCheckoutReference(null);
+    clearPendingMobileCheckout();
     setCheckoutError(null);
   };
 
   const handlePickOffer = (offer: MobileDataBundle) => {
     setSelectedOffer(offer);
+    setCheckoutReference(null);
     setCheckoutError(null);
   };
 
@@ -559,8 +617,46 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
       isDealOfTheDay: false
     };
     setSelectedOffer(customOffer);
+    setCheckoutReference(null);
     setCheckoutError(null);
   };
+
+  const persistCurrentPendingCheckout = useCallback(
+    (continueAfterAuth: boolean, refOverride?: string | null): PendingMobileCheckout | null => {
+      if (!selectedOffer || !phoneValidation.valid || !phoneValidation.e164) return null;
+      const purchaseRef = refOverride || checkoutReference || createPendingCheckoutReference();
+      if (!checkoutReference) {
+        setCheckoutReference(purchaseRef);
+      }
+      return savePendingMobileCheckout({
+        purchaseRef,
+        network: selectedNetwork,
+        bundle: selectedOffer,
+        recipientType,
+        recipientNumber: phoneValidation.e164,
+        amountZar: selectedOffer.priceZar,
+        stage: 'review',
+        continueAfterAuth,
+        userId: currentUser?.uid && !currentUser.uid.startsWith('guest_') ? currentUser.uid : null
+      });
+    },
+    [
+      selectedOffer,
+      phoneValidation.valid,
+      phoneValidation.e164,
+      checkoutReference,
+      selectedNetwork,
+      recipientType,
+      currentUser?.uid
+    ]
+  );
+
+  // Keep the review checkout preserved across refreshes until payment completes or user clears/backs out
+  useEffect(() => {
+    if (stage === 'review' && selectedOffer && phoneValidation.valid && phoneValidation.e164) {
+      persistCurrentPendingCheckout(awaitingAuthResume);
+    }
+  }, [stage, selectedOffer, phoneValidation.valid, phoneValidation.e164, awaitingAuthResume, persistCurrentPendingCheckout]);
 
   const handleReviewOrder = () => {
     setPhoneTouched(true);
@@ -573,18 +669,50 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
       setCheckoutError('Select a data bundle or airtime offer to continue.');
       return;
     }
+    const nextRef = checkoutReference || createPendingCheckoutReference();
+    setCheckoutReference(nextRef);
+    persistCurrentPendingCheckout(false, nextRef);
     setStage('review');
   };
 
-  const handleConfirmPayment = async () => {
+  const handleConfirmPayment = useCallback(async (fromAutoResume = false) => {
     if (!selectedOffer || !phoneValidation.valid || !phoneValidation.e164) return;
     if (isAuthHydrating) return;
+    if (checkoutInFlightRef.current) return;
+
+    const pendingRef = checkoutReference || createPendingCheckoutReference();
+    if (!checkoutReference) {
+      setCheckoutReference(pendingRef);
+    }
+
     if (!isAuthenticated) {
+      persistCurrentPendingCheckout(true, pendingRef);
+      setAwaitingAuthResume(true);
+      autoResumedRef.current = null;
+      authModalWasOpenForCheckoutRef.current = true;
       openAuthModal('login');
       return;
     }
+
+    // Check if preserved pending checkout belonged to a different signed-in account
+    const existingPending = loadPendingMobileCheckout();
+    let effectiveRef = pendingRef;
+    if (
+      existingPending?.userId &&
+      currentUser?.uid &&
+      existingPending.userId !== currentUser.uid
+    ) {
+      effectiveRef = createPendingCheckoutReference();
+      setCheckoutReference(effectiveRef);
+    }
+
+    checkoutInFlightRef.current = true;
     setCheckoutBusy(true);
     setCheckoutError(null);
+    // Clear auto-resume flag before dispatching so browser Back or retry cannot loop infinitely
+    setAwaitingAuthResume(false);
+    persistCurrentPendingCheckout(false, effectiveRef);
+
     try {
       const checkout = await initiateMobileDataPurchase(
         {
@@ -596,27 +724,53 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
               ? Number(selectedOffer.bundleCode.split(':')[2]) || selectedOffer.priceZar
               : undefined,
           recipientNumber: phoneValidation.e164,
-          recipientType
+          recipientType,
+          clientReference: effectiveRef
         },
-        authSessionToken
+        authSessionToken,
+        (refreshedToken) => setAuthSessionToken(refreshedToken)
       );
 
       if (checkout.payfastEndpoint && checkout.payfast?.signature) {
         setConfirmationOrder(checkout.order);
+        // Disable auto-resume right before leaving for PayFast hosted gateway
+        savePendingMobileCheckout({
+          purchaseRef: checkout.order.reference || effectiveRef,
+          network: selectedNetwork,
+          bundle: selectedOffer,
+          recipientType,
+          recipientNumber: phoneValidation.e164,
+          amountZar: checkout.order.amountZar,
+          stage: 'review',
+          continueAfterAuth: false,
+          userId: currentUser?.uid || null
+        });
         submitPayfastMobileCheckout(checkout.payfastEndpoint, checkout.payfast);
         return;
       }
 
+      clearPendingMobileCheckout();
       setConfirmationOrder(checkout.order);
       setStage('confirmation');
       loadOrderHistory();
     } catch (err: any) {
       if (err instanceof MobileApiError && (err.status === 401 || err.code === 'AUTH_REQUIRED')) {
-        setCheckoutError('Your session needs to be refreshed. Please sign in to continue.');
-        openAuthModal('login', {
-          error: 'Your Creator X session expired. Please sign in to continue to PayFast.'
-        });
+        if (fromAutoResume) {
+          // Break any potential checkout <-> sign-in loop
+          setCheckoutError('Unable to verify your session for checkout. Please try signing in again.');
+          persistCurrentPendingCheckout(false, effectiveRef);
+        } else {
+          persistCurrentPendingCheckout(true, effectiveRef);
+          setAwaitingAuthResume(true);
+          autoResumedRef.current = null;
+          authModalWasOpenForCheckoutRef.current = true;
+          setCheckoutError('Your session needs to be refreshed. Please sign in to continue.');
+          openAuthModal('login', {
+            error: 'Your Creator X session expired. Please sign in to continue to PayFast.'
+          });
+        }
       } else if (err instanceof MobileApiError && err.order) {
+        clearPendingMobileCheckout();
         setConfirmationOrder(err.order);
         setStage('confirmation');
         loadOrderHistory();
@@ -628,9 +782,66 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
         );
       }
     } finally {
+      checkoutInFlightRef.current = false;
       setCheckoutBusy(false);
     }
-  };
+  }, [
+    selectedOffer,
+    phoneValidation.valid,
+    phoneValidation.e164,
+    isAuthHydrating,
+    checkoutReference,
+    isAuthenticated,
+    currentUser?.uid,
+    persistCurrentPendingCheckout,
+    openAuthModal,
+    selectedNetwork,
+    recipientType,
+    authSessionToken,
+    setAuthSessionToken,
+    loadOrderHistory
+  ]);
+
+  // Automatically continue the preserved checkout to PayFast once right after successful authentication
+  useEffect(() => {
+    if (authModalOpen) {
+      if (awaitingAuthResume) {
+        authModalWasOpenForCheckoutRef.current = true;
+      }
+      return;
+    }
+    if (!awaitingAuthResume || isAuthHydrating || !isAuthenticated || stage !== 'review') return;
+    if (!selectedOffer || !phoneValidation.valid || !phoneValidation.e164) return;
+    if (!authSessionToken) return;
+
+    const key = `${currentUser?.uid}:${checkoutReference || selectedOffer.bundleCode}`;
+    if (autoResumedRef.current === key) return;
+    autoResumedRef.current = key;
+    authModalWasOpenForCheckoutRef.current = false;
+    handleConfirmPayment(true);
+  }, [
+    authModalOpen,
+    awaitingAuthResume,
+    isAuthHydrating,
+    isAuthenticated,
+    stage,
+    selectedOffer,
+    phoneValidation.valid,
+    phoneValidation.e164,
+    authSessionToken,
+    currentUser?.uid,
+    checkoutReference,
+    handleConfirmPayment
+  ]);
+
+  // If the customer dismissed the login modal without signing in, cancel auto-resume while keeping their review state
+  useEffect(() => {
+    if (!authModalOpen && authModalWasOpenForCheckoutRef.current && !isAuthenticated && awaitingAuthResume) {
+      authModalWasOpenForCheckoutRef.current = false;
+      setAwaitingAuthResume(false);
+      persistCurrentPendingCheckout(false);
+    }
+  }, [authModalOpen, isAuthenticated, awaitingAuthResume, persistCurrentPendingCheckout]);
 
   const handleVerifyOrder = async (reference: string, isConfirmationContext: boolean) => {
     if (!isAuthenticated) {
@@ -668,8 +879,12 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
   };
 
   const handleResetPurchase = () => {
+    clearPendingMobileCheckout();
     setStage('select');
     setSelectedOffer(null);
+    setCheckoutReference(null);
+    setAwaitingAuthResume(false);
+    autoResumedRef.current = null;
     setCheckoutError(null);
     setConfirmationOrder(null);
     setReturningRef(null);
@@ -1171,6 +1386,8 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                     <button
                       type="button"
                       onClick={() => {
+                        setAwaitingAuthResume(false);
+                        persistCurrentPendingCheckout(false);
                         setStage('select');
                         setCheckoutError(null);
                       }}
@@ -1236,6 +1453,8 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                     <button
                       type="button"
                       onClick={() => {
+                        setAwaitingAuthResume(false);
+                        persistCurrentPendingCheckout(false);
                         setStage('select');
                         setCheckoutError(null);
                       }}
@@ -1245,7 +1464,7 @@ export const MobileDataScreen: React.FC<MobileDataScreenProps> = ({ adminMode = 
                     </button>
                     <button
                       type="button"
-                      onClick={handleConfirmPayment}
+                      onClick={() => handleConfirmPayment(false)}
                       disabled={checkoutBusy || isAuthHydrating}
                       className="min-h-[48px] px-6 py-3 rounded-lg bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-[14px] font-semibold transition-colors cursor-pointer"
                     >

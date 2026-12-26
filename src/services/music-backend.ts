@@ -189,12 +189,19 @@ function getSupabaseAnonKey(): string | null {
   return null;
 }
 
+function cleanMusicEnv(value?: string): string {
+  return String(value || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+}
+
 function getSupabaseServiceRoleClient(): SupabaseClient | null {
   const url = getSupabaseUrl();
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const serviceKey = cleanMusicEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
   if (!url || !serviceKey || serviceKey.length < 20) return null;
   return createClient(url, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false }
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
   });
 }
 
@@ -207,7 +214,7 @@ function getSupabaseClientForToken(userToken?: string): SupabaseClient | null {
   }
   const headers = userToken ? { Authorization: `Bearer ${userToken}` } : undefined;
   return createClient(url, anonKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: headers ? { headers } : undefined
   });
 }
@@ -350,9 +357,14 @@ export async function resolveMusicAuth(
     }
 
     if (sessionCandidate.length > 20) {
-      try {
-        const sb = getSupabaseClientForToken(sessionCandidate) || getSupabaseServiceRoleClient();
-        if (sb) {
+      const clientsToTry: SupabaseClient[] = [];
+      const primaryClient = getSupabaseClientForToken(sessionCandidate);
+      const serviceClient = getSupabaseServiceRoleClient();
+      if (primaryClient) clientsToTry.push(primaryClient);
+      if (serviceClient && serviceClient !== primaryClient) clientsToTry.push(serviceClient);
+
+      for (const sb of clientsToTry) {
+        try {
           const { data, error } = await sb.auth.getUser(sessionCandidate);
           if (!error && data?.user) {
             return {
@@ -363,9 +375,14 @@ export async function resolveMusicAuth(
               bearerToken: sessionCandidate
             };
           }
+          // If Supabase explicitly says JWT is expired/invalid, no need to retry same token on another client
+          const msg = String(error?.message || "").toLowerCase();
+          if (msg.includes("jwt") || msg.includes("expired") || msg.includes("invalid claim")) {
+            break;
+          }
+        } catch {
+          // Try next configured client if available
         }
-      } catch {
-        // Ignore network/Supabase lookup error in offline environment
       }
     }
   }

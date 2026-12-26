@@ -1546,6 +1546,7 @@ export async function initiateMobileDataPurchase(
     airtimeAmountZar?: number | string;
     recipientNumber?: string;
     recipientType?: string;
+    clientReference?: string;
     origin?: string;
   },
   auth: MusicAuthIdentity,
@@ -1734,15 +1735,72 @@ export async function initiateMobileDataPurchase(
     };
   }
 
+  const rawClientRef = cleanEnvValue(body?.clientReference).toUpperCase();
+  const requestedClientRef =
+    rawClientRef && /^CXM-[A-Z0-9-]{4,40}$/.test(rawClientRef) ? rawClientRef : "";
+
   const nowMs = (deps?.now ? deps.now() : new Date()).getTime();
-  const dupGuard = await checkLocalDuplicateWindow(admin, phoneCheck.e164, supplierCostZar, nowMs);
-  if (dupGuard.blocked) {
-    return {
-      status: 409,
-      success: false,
-      code: "DUPLICATE_ORDER_WINDOW",
-      error: dupGuard.reason
-    };
+  let reusedExistingRow: any = null;
+
+  if (requestedClientRef) {
+    const { data: existingByRef } = await admin
+      .from("mobile_data_orders")
+      .select("*")
+      .eq("reference", requestedClientRef)
+      .maybeSingle();
+
+    if (existingByRef) {
+      // Never allow a customer to pay for or access another user's order
+      if (existingByRef.user_id !== auth.uid) {
+        return {
+          status: 403,
+          success: false,
+          code: "ORDER_OWNERSHIP_MISMATCH",
+          error: "This order reference belongs to another account."
+        };
+      }
+
+      const existingPayStatus = String(existingByRef.payment_status || "").toLowerCase();
+      const existingOrderStatus = String(existingByRef.status || "").toLowerCase();
+      if (
+        existingPayStatus === "paid" ||
+        existingOrderStatus === "processing" ||
+        existingOrderStatus === "successful"
+      ) {
+        return {
+          status: 409,
+          success: false,
+          code: "DUPLICATE_ORDER_WINDOW",
+          error: `This order (${requestedClientRef}) has already been submitted for payment or fulfillment.`
+        };
+      }
+
+      const sameDetails =
+        existingByRef.network === network &&
+        existingByRef.bundle_code === matchedBundle.bundleCode &&
+        existingByRef.recipient_msisdn === phoneCheck.e164 &&
+        Math.abs(Number(existingByRef.amount_zar) - matchedBundle.priceZar) <= 0.01;
+
+      if (
+        existingPayStatus === "awaiting_payment" &&
+        existingOrderStatus === "pending" &&
+        sameDetails
+      ) {
+        reusedExistingRow = existingByRef;
+      }
+    }
+  }
+
+  if (!reusedExistingRow) {
+    const dupGuard = await checkLocalDuplicateWindow(admin, phoneCheck.e164, supplierCostZar, nowMs);
+    if (dupGuard.blocked) {
+      return {
+        status: 409,
+        success: false,
+        code: "DUPLICATE_ORDER_WINDOW",
+        error: dupGuard.reason
+      };
+    }
   }
 
   // Float pre-check: avoid accepting PayFast payment if SIMcloud wallet float is too low or token unauthorized
@@ -1768,58 +1826,100 @@ export async function initiateMobileDataPurchase(
   const recipientType: "myself" | "someone_else" =
     body?.recipientType === "someone_else" ? "someone_else" : "myself";
 
-  const reference = `CXM-${Date.now().toString(36).toUpperCase()}-${crypto
-    .randomBytes(3)
-    .toString("hex")
-    .toUpperCase()}`;
+  let insertedRow: any = reusedExistingRow;
+  let reference: string = reusedExistingRow?.reference || "";
 
-  const grossMarginZar = financials.grossMarginZar;
-  const creatorxMeta = {
-    category: matchedBundle.category,
-    productType: serviceType,
-    recipientType,
-    estimatedPayfastFeeZar: financials.estimatedPayfastFeeZar,
-    expectedNetContributionZar: financials.expectedNetContributionZar
-  };
+  if (!insertedRow) {
+    reference =
+      requestedClientRef && !reusedExistingRow
+        ? requestedClientRef
+        : `CXM-${Date.now().toString(36).toUpperCase()}-${crypto
+            .randomBytes(3)
+            .toString("hex")
+            .toUpperCase()}`;
 
-  const { data: insertedRow, error: insertError } = await admin
-    .from("mobile_data_orders")
-    .insert({
-      user_id: auth.uid,
-      reference,
-      provider: "simcloud",
-      service_type: serviceType,
-      network,
-      supplier_network_code: supplierNetworkCode,
-      bundle_code: matchedBundle.bundleCode,
-      bundle_name: matchedBundle.name,
-      data_allowance: matchedBundle.dataAllowance,
-      validity: matchedBundle.validity,
-      recipient_msisdn: phoneCheck.e164,
-      recipient_local: phoneCheck.local,
-      supplier_cost_zar: supplierCostZar,
-      amount_zar: matchedBundle.priceZar,
-      gross_margin_zar: grossMarginZar,
-      currency: "ZAR",
-      status: "pending",
-      raw_status: "awaiting_payment",
-      payment_status: "awaiting_payment",
-      simcloud_request_id: null,
-      payment_verified_at: null,
-      fulfillment_uncertain: false,
-      provider_payload: { _creatorxMeta: creatorxMeta }
-    })
-    .select("*")
-    .single();
-
-  if (insertError || !insertedRow) {
-    console.error("[Creator X Mobile] Failed to create pending order:", insertError?.message);
-    return {
-      status: 500,
-      success: false,
-      code: "ORDER_CREATE_FAILED",
-      error: "Unable to create your mobile order. No charge was made."
+    const grossMarginZar = financials.grossMarginZar;
+    const creatorxMeta = {
+      category: matchedBundle.category,
+      productType: serviceType,
+      recipientType,
+      estimatedPayfastFeeZar: financials.estimatedPayfastFeeZar,
+      expectedNetContributionZar: financials.expectedNetContributionZar
     };
+
+    const { data: createdRow, error: insertError } = await admin
+      .from("mobile_data_orders")
+      .insert({
+        user_id: auth.uid,
+        reference,
+        provider: "simcloud",
+        service_type: serviceType,
+        network,
+        supplier_network_code: supplierNetworkCode,
+        bundle_code: matchedBundle.bundleCode,
+        bundle_name: matchedBundle.name,
+        data_allowance: matchedBundle.dataAllowance,
+        validity: matchedBundle.validity,
+        recipient_msisdn: phoneCheck.e164,
+        recipient_local: phoneCheck.local,
+        supplier_cost_zar: supplierCostZar,
+        amount_zar: matchedBundle.priceZar,
+        gross_margin_zar: grossMarginZar,
+        currency: "ZAR",
+        status: "pending",
+        raw_status: "awaiting_payment",
+        payment_status: "awaiting_payment",
+        simcloud_request_id: null,
+        payment_verified_at: null,
+        fulfillment_uncertain: false,
+        provider_payload: { _creatorxMeta: creatorxMeta }
+      })
+      .select("*")
+      .single();
+
+    if (insertError?.code === "23505" && requestedClientRef) {
+      const { data: raceRow } = await admin
+        .from("mobile_data_orders")
+        .select("*")
+        .eq("reference", requestedClientRef)
+        .maybeSingle();
+      if (raceRow && raceRow.user_id !== auth.uid) {
+        return {
+          status: 403,
+          success: false,
+          code: "ORDER_OWNERSHIP_MISMATCH",
+          error: "This order reference belongs to another account."
+        };
+      }
+      if (
+        raceRow &&
+        raceRow.payment_status === "awaiting_payment" &&
+        raceRow.status === "pending" &&
+        raceRow.network === network &&
+        raceRow.bundle_code === matchedBundle.bundleCode &&
+        raceRow.recipient_msisdn === phoneCheck.e164
+      ) {
+        insertedRow = raceRow;
+        reference = raceRow.reference;
+      } else {
+        return {
+          status: 409,
+          success: false,
+          code: "DUPLICATE_ORDER_WINDOW",
+          error: "A checkout for this exact recharge was just initiated. Please complete PayFast checkout or wait a moment before retrying."
+        };
+      }
+    } else if (insertError || !createdRow) {
+      console.error("[Creator X Mobile] Failed to create pending order:", insertError?.message);
+      return {
+        status: 500,
+        success: false,
+        code: "ORDER_CREATE_FAILED",
+        error: "Unable to create your mobile order. No charge was made."
+      };
+    } else {
+      insertedRow = createdRow;
+    }
   }
 
   // Construct signed PayFast checkout payload — SIMcloud fulfillment will ONLY execute after ITN verification!

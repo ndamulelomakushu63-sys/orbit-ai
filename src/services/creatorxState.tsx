@@ -32,6 +32,8 @@ import {
   dbUpsertProfile,
   isBrowserSupabaseReachable,
   getAuthenticatedSupabaseClient,
+  getFreshSupabaseAccessToken,
+  refreshSupabaseSessionSingleFlight,
   getSupabaseDiagnostics
 } from './supabase';
 import { uploadMediaWithProgress } from '../utils/mediaProcessor';
@@ -1611,11 +1613,14 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             (typeof activeSession.expires_at === 'number' &&
               activeSession.expires_at * 1000 <= Date.now() + 60_000))
         ) {
-          const { data: refreshedInitial } = await supabase.auth.refreshSession().catch(() => ({
-            data: { session: null }
-          }));
-          if (refreshedInitial?.session) {
-            activeSession = refreshedInitial.session;
+          const refreshedToken = await refreshSupabaseSessionSingleFlight();
+          if (refreshedToken) {
+            const { data: afterRefresh } = await supabase.auth.getSession().catch(() => ({
+              data: { session: null }
+            }));
+            if (afterRefresh?.session) {
+              activeSession = afterRefresh.session;
+            }
           }
         }
 
@@ -1871,21 +1876,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const bootstrap = async () => {
       try {
+        const sbAccessTokenInitial = await getFreshSupabaseAccessToken(null, { skewMs: 60_000 });
         const sbSessionRes = isSupabaseConfigured ? await supabase.auth.getSession().catch(() => null) : null;
         let sbSession = sbSessionRes?.data?.session || null;
-        if (
-          sbSession &&
-          (!sbSession.access_token ||
-            (typeof sbSession.expires_at === 'number' &&
-              sbSession.expires_at * 1000 <= Date.now() + 60_000))
-        ) {
-          const refreshedRes = await supabase.auth.refreshSession().catch(() => null);
-          if (refreshedRes?.data?.session) {
-            sbSession = refreshedRes.data.session;
-          }
-        }
-
-        let sbAccessToken = sbSession?.access_token || null;
+        let sbAccessToken: string | null = sbAccessTokenInitial || sbSession?.access_token || null;
         let resolvedToken: string | null = sbAccessToken;
         let hydratedUid: string | null = sbSession?.user?.id || null;
 
@@ -1904,12 +1898,15 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         let sessionRes = await fetchServerSession(sbAccessToken);
 
         if (sessionRes && sessionRes.status === 401 && isSupabaseConfigured && sbSession) {
-          const refreshedOn401 = await supabase.auth.refreshSession().catch(() => null);
-          if (refreshedOn401?.data?.session?.access_token) {
-            sbSession = refreshedOn401.data.session;
-            sbAccessToken = sbSession.access_token;
+          const refreshedOn401 = await refreshSupabaseSessionSingleFlight();
+          if (refreshedOn401) {
+            const { data: afterRefresh } = await supabase.auth.getSession().catch(() => ({
+              data: { session: null }
+            }));
+            sbSession = afterRefresh?.session || sbSession;
+            sbAccessToken = refreshedOn401;
             resolvedToken = sbAccessToken;
-            hydratedUid = sbSession.user?.id || hydratedUid;
+            hydratedUid = sbSession?.user?.id || hydratedUid;
             sessionRes = await fetchServerSession(sbAccessToken);
           }
         }
@@ -1934,12 +1931,12 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           sessionRes.status === 401 &&
           !getAuthCallbackStateFromWindow().hasParams
         ) {
-          const latestSb = isSupabaseConfigured ? await supabase.auth.getSession().catch(() => null) : null;
-          if (!latestSb?.data?.session) {
+          const latestToken = await getFreshSupabaseAccessToken(null, { skewMs: 0 });
+          if (!latestToken) {
             setCurrentUser(null);
             setAuthSessionToken(null);
-          } else if (latestSb.data.session.access_token) {
-            setAuthSessionToken(latestSb.data.session.access_token);
+          } else {
+            setAuthSessionToken(latestToken);
           }
         }
 
@@ -4135,6 +4132,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       localStorage.removeItem("creatorx_monetization_data");
       localStorage.removeItem("creatorx_verification_data");
       localStorage.removeItem("creatorx_direct_messages");
+      localStorage.removeItem("creatorx_mobile_pending_checkout");
+    } catch {}
+    try {
+      sessionStorage.removeItem("creatorx_mobile_pending_checkout");
     } catch {}
     fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
     if (isSupabaseConfigured) {

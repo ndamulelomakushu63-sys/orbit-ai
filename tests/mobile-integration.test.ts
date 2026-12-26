@@ -4,6 +4,14 @@ import test from "node:test";
 import mobileApiHandler from "../api/mobile.js";
 import payfastNotifyHandler from "../api/payfast/notify.js";
 import { resolveMusicAuth } from "../src/services/music-backend.js";
+import { decodeJwtExpiryMs, isJwtExpired } from "../src/services/supabase.js";
+import {
+  PENDING_MOBILE_CHECKOUT_STORAGE_KEY,
+  savePendingMobileCheckout,
+  loadPendingMobileCheckout,
+  clearPendingMobileCheckout,
+  submitPayfastMobileCheckout
+} from "../src/services/mobileApi.js";
 import {
   validateAndNormalizeSaMobileNumber,
   normalizeMobileNetwork,
@@ -1098,7 +1106,334 @@ test("Verified PayFast payment followed by SIMcloud supplier rejection records f
     assert.equal(postAttempts, 1);
     assert.equal(result.order?.paymentStatus, "paid");
     assert.equal(result.order?.status, "failed");
-    assert.ok(result.order?.failureReason?.includes("Insufficient wallet balance"));
+    assert.equal(result.order?.failureReason?.includes("Insufficient wallet balance"), true);
     assert.equal(db.rows[0].provider_payload?._refundEscalation?.required, true);
   });
+});
+
+// ---------------------------------------------------------------------------
+// 7. Auth Continuation, Idempotent Checkout, Ownership & Persistence Guards
+// ---------------------------------------------------------------------------
+function makeFakeJwt(expEpochSec: number): string {
+  const b64 = (obj: Record<string, unknown>) =>
+    Buffer.from(JSON.stringify(obj), "utf8").toString("base64url");
+  return `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: "user-1", exp: expEpochSec })}.sig`;
+}
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.has(key) ? map.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(key, String(value));
+    }
+  };
+}
+
+test("Idempotent clientReference reuses pending order, blocks cross-user access, and blocks already-paid replay", async () => {
+  await withEnv(
+    {
+      SIMCLOUD_API_TOKEN: "simcloud-test-token",
+      PAYFAST_MERCHANT_ID: "10000100",
+      PAYFAST_MERCHANT_KEY: "46f0z5809up2u",
+      PAYFAST_PASSPHRASE: "test-passphrase",
+      PAYFAST_SANDBOX: "true",
+      MOBILE_DATA_MARGIN_PERCENT: "15",
+      MOBILE_DATA_MARKUP_ZAR: "5",
+      MOBILE_AIRTIME_MARGIN_PERCENT: "15",
+      MOBILE_AIRTIME_MARKUP_ZAR: "5"
+    },
+    async () => {
+      const db = createInMemorySupabase();
+      const mockFetch: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url.includes("/balance.php")) {
+          return new Response(JSON.stringify({ status: "success", balance: 1200 }), { status: 200 });
+        }
+        if (url.includes("/data.php?products=1")) {
+          return new Response(
+            JSON.stringify({
+              status: "success",
+              products: [
+                {
+                  product_id: "VOD_375MB_7D",
+                  network: "pd-vodacom",
+                  description: "375MB Weekly Bundle (7 Days)",
+                  groupname: "Weekly",
+                  sellvalue: 23.48
+                }
+              ]
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response("Not Found", { status: 404 });
+      };
+
+      const owner = {
+        authenticated: true,
+        isAdmin: false,
+        uid: "owner-user-uuid",
+        email: "owner@creatorx.app"
+      };
+      const otherUser = {
+        authenticated: true,
+        isAdmin: false,
+        uid: "other-user-uuid",
+        email: "other@creatorx.app"
+      };
+
+      const first = await initiateMobileDataPurchase(
+        {
+          network: "VODACOM",
+          bundleCode: "VOD_375MB_7D",
+          serviceType: "data",
+          recipientNumber: "0821234567",
+          recipientType: "myself",
+          clientReference: "CXM-TESTREF-01",
+          origin: "https://creatorx.app"
+        },
+        owner,
+        { supabaseAdmin: db, fetchFn: mockFetch }
+      );
+      assert.equal(first.status, 201);
+      assert.equal(first.order?.reference, "CXM-TESTREF-01");
+      assert.equal(db.rows.length, 1);
+
+      // Same user retries with same clientReference (double-submit / auth resume) -> reuses order, still 1 row
+      const retry = await initiateMobileDataPurchase(
+        {
+          network: "VODACOM",
+          bundleCode: "VOD_375MB_7D",
+          serviceType: "data",
+          recipientNumber: "+27821234567",
+          recipientType: "myself",
+          clientReference: "CXM-TESTREF-01",
+          origin: "https://creatorx.app"
+        },
+        owner,
+        { supabaseAdmin: db, fetchFn: mockFetch }
+      );
+      assert.equal(retry.status, 201);
+      assert.equal(retry.success, true);
+      assert.equal(retry.order?.reference, "CXM-TESTREF-01");
+      assert.equal(retry.order?.id, first.order?.id);
+      assert.ok(retry.payfast?.signature);
+      assert.equal(db.rows.length, 1);
+
+      // Different user attempts to reuse the same clientReference -> 403 ORDER_OWNERSHIP_MISMATCH
+      const hijack = await initiateMobileDataPurchase(
+        {
+          network: "VODACOM",
+          bundleCode: "VOD_375MB_7D",
+          serviceType: "data",
+          recipientNumber: "0821234567",
+          recipientType: "myself",
+          clientReference: "CXM-TESTREF-01",
+          origin: "https://creatorx.app"
+        },
+        otherUser,
+        { supabaseAdmin: db, fetchFn: mockFetch }
+      );
+      assert.equal(hijack.status, 403);
+      assert.equal(hijack.code, "ORDER_OWNERSHIP_MISMATCH");
+
+      // Already-paid order with same clientReference -> 409 DUPLICATE_ORDER_WINDOW
+      db.rows[0].payment_status = "paid";
+      db.rows[0].status = "successful";
+      const replayPaid = await initiateMobileDataPurchase(
+        {
+          network: "VODACOM",
+          bundleCode: "VOD_375MB_7D",
+          serviceType: "data",
+          recipientNumber: "0821234567",
+          recipientType: "myself",
+          clientReference: "CXM-TESTREF-01",
+          origin: "https://creatorx.app"
+        },
+        owner,
+        { supabaseAdmin: db, fetchFn: mockFetch }
+      );
+      assert.equal(replayPaid.status, 409);
+      assert.equal(replayPaid.code, "DUPLICATE_ORDER_WINDOW");
+    }
+  );
+});
+
+test("JWT expiry helpers detect expired, near-expiry, and valid tokens accurately", () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expiredToken = makeFakeJwt(nowSec - 120);
+  const soonToken = makeFakeJwt(nowSec + 15);
+  const validToken = makeFakeJwt(nowSec + 3600);
+
+  assert.equal(decodeJwtExpiryMs(expiredToken), (nowSec - 120) * 1000);
+  assert.equal(isJwtExpired(expiredToken, 0), true);
+  assert.equal(isJwtExpired(soonToken, 45_000), true);
+  assert.equal(isJwtExpired(soonToken, 0), false);
+  assert.equal(isJwtExpired(validToken, 45_000), false);
+  assert.equal(decodeJwtExpiryMs("not-a-jwt"), null);
+});
+
+test("Pending checkout persistence survives refresh, falls back to localStorage, expires after TTL, and clears cleanly", () => {
+  const origSession = (globalThis as any).sessionStorage;
+  const origLocal = (globalThis as any).localStorage;
+  const sessionMock = createMemoryStorage();
+  const localMock = createMemoryStorage();
+  (globalThis as any).sessionStorage = sessionMock;
+  (globalThis as any).localStorage = localMock;
+
+  try {
+    const sampleBundle = {
+      id: "VOD_375MB_7D",
+      bundleCode: "VOD_375MB_7D",
+      network: "VODACOM" as const,
+      name: "375MB Weekly",
+      dataAllowance: "375MB",
+      validity: "7 Days",
+      priceZar: 32,
+      currency: "ZAR" as const,
+      category: "weekly" as const,
+      productType: "data" as const,
+      isDealOfTheDay: false,
+      available: true
+    };
+
+    const saved = savePendingMobileCheckout({
+      purchaseRef: "CXM-SAVED-01",
+      network: "VODACOM",
+      bundle: sampleBundle,
+      recipientType: "myself",
+      recipientNumber: "+27821234567",
+      amountZar: 32,
+      stage: "review",
+      continueAfterAuth: true,
+      userId: null
+    });
+    assert.ok(saved);
+    assert.equal(loadPendingMobileCheckout()?.purchaseRef, "CXM-SAVED-01");
+    assert.equal(loadPendingMobileCheckout()?.continueAfterAuth, true);
+
+    // Simulate mobile browser clearing sessionStorage while keeping localStorage
+    sessionMock.clear();
+    const fromLocal = loadPendingMobileCheckout();
+    assert.equal(fromLocal?.purchaseRef, "CXM-SAVED-01");
+    assert.equal(fromLocal?.amountZar, 32);
+
+    // Clear removes from both stores
+    clearPendingMobileCheckout();
+    assert.equal(loadPendingMobileCheckout(), null);
+    assert.equal(sessionMock.getItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY), null);
+    assert.equal(localMock.getItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY), null);
+
+    // Expired TTL record is automatically purged
+    savePendingMobileCheckout({
+      purchaseRef: "CXM-EXPIRED-01",
+      network: "VODACOM",
+      bundle: sampleBundle,
+      recipientType: "myself",
+      recipientNumber: "+27821234567",
+      amountZar: 32,
+      stage: "review",
+      continueAfterAuth: false,
+      expiresAt: Date.now() - 1000
+    });
+    assert.equal(loadPendingMobileCheckout(), null);
+    assert.equal(sessionMock.getItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY), null);
+    assert.equal(localMock.getItem(PENDING_MOBILE_CHECKOUT_STORAGE_KEY), null);
+  } finally {
+    if (origSession === undefined) delete (globalThis as any).sessionStorage;
+    else (globalThis as any).sessionStorage = origSession;
+    if (origLocal === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = origLocal;
+  }
+});
+
+test("resolveMusicAuth falls back to service-role client on anon API-key error, and rejects explicit expired JWT without retrying blindly", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls: string[] = [];
+  try {
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      if (url.includes("/auth/v1/user")) {
+        const hdrs = new Headers(init?.headers || {});
+        const apiKey = hdrs.get("apikey") || "";
+        const auth = hdrs.get("Authorization") || "";
+        calls.push(`${apiKey}:${auth}`);
+        if (auth.includes("expired-token-value-1234567890")) {
+          return new Response(JSON.stringify({ message: "JWT expired" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        if (apiKey === "anon-bad-key-1234567890-abcdef") {
+          return new Response(JSON.stringify({ message: "Invalid API key" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        if (apiKey === "service-role-good-key-1234567890" && auth === "Bearer valid-jwt-token-1234567890") {
+          return new Response(
+            JSON.stringify({ id: "recovered-uid", email: "recovered@example.com" }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    await withEnv(
+      {
+        SUPABASE_URL: "https://example.supabase.co",
+        SUPABASE_ANON_KEY: "anon-bad-key-1234567890-abcdef",
+        SUPABASE_SERVICE_ROLE_KEY: '"service-role-good-key-1234567890"'
+      },
+      async () => {
+        calls = [];
+        const recovered = await resolveMusicAuth({
+          headers: { authorization: "Bearer valid-jwt-token-1234567890" }
+        });
+        assert.equal(recovered.authenticated, true);
+        assert.equal(recovered.uid, "recovered-uid");
+        assert.equal(calls.length, 2);
+
+        calls = [];
+        const expired = await resolveMusicAuth({
+          headers: { authorization: "Bearer expired-token-value-1234567890" }
+        });
+        assert.equal(expired.authenticated, false);
+        assert.equal(calls.length, 1);
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("submitPayfastMobileCheckout rejects non-PayFast hosts and non-HTTPS URLs", () => {
+  assert.throws(
+    () => submitPayfastMobileCheckout("https://evil.example.com/pay", { amount: "32.00" }),
+    /unapproved payment host/i
+  );
+  assert.throws(
+    () => submitPayfastMobileCheckout("http://www.payfast.co.za/eng/process", { amount: "32.00" }),
+    /unapproved payment host/i
+  );
+  assert.throws(
+    () => submitPayfastMobileCheckout("not-a-url", { amount: "32.00" }),
+    /Invalid PayFast checkout URL/i
+  );
 });
