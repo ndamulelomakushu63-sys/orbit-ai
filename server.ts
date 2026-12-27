@@ -8,6 +8,7 @@ import dotenv from "dotenv";
 import crypto from "crypto";
 import dns from "dns";
 import pg from "pg";
+import { createClient } from "@supabase/supabase-js";
 import {
   supabase,
   supabaseUrl,
@@ -591,6 +592,243 @@ app.post("/api/report", async (req, res) => {
 app.get("/api/admin/verify", async (req, res) => {
   const isAuth = await verifyAdminAuth(req);
   return res.json({ authenticated: isAuth, user: isAuth ? "Executive Administrator" : null });
+});
+
+app.get("/api/admin/moderation", requireAdminAuthMiddleware, async (_req, res) => {
+  try {
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+    const hasServiceRole = Boolean(serviceKey);
+    const dbClient =
+      supabaseUrl && serviceKey
+        ? createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
+        : supabase;
+
+    let localReports: any[] = [];
+    try {
+      if (fs.existsSync(CONTENT_REPORTS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(CONTENT_REPORTS_FILE, "utf-8"));
+        if (Array.isArray(parsed)) {
+          localReports = parsed.map((r: any) => ({
+            id: String(r.id),
+            target_type: r.targetType || r.target_type || "video",
+            target_id: r.targetId || r.target_id || "",
+            target_title: r.targetTitle || r.target_title || "",
+            reason: r.reason || "",
+            details: r.details || "",
+            reporter_id: r.reporterId || r.reporter_id || null,
+            status: r.status || "pending",
+            reported_at: r.reportedAt || r.reported_at || new Date().toISOString()
+          }));
+        }
+      }
+    } catch {
+      // Ignore local file read failures
+    }
+
+    let localTickets: any[] = [];
+    try {
+      if (fs.existsSync(CONTACT_INQUIRIES_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(CONTACT_INQUIRIES_FILE, "utf-8"));
+        if (Array.isArray(parsed)) {
+          localTickets = parsed.map((t: any) => ({
+            id: String(t.referenceId || t.id),
+            subject: `[${t.topic || "General Inquiry"}] ${t.name || ""} (${t.email || ""})`,
+            message: t.message || "",
+            status: t.status || "Open",
+            timestamp: t.createdAt || t.timestamp || new Date().toISOString()
+          }));
+        }
+      }
+    } catch {
+      // Ignore local ticket read failures
+    }
+
+    let dbReports: any[] = [];
+    let dbVideos: any[] = [];
+    let dbTickets: any[] = [];
+    let warning: string | null = null;
+
+    if (await checkSupabaseReachable()) {
+      const [reportsRes, videosRes, ticketsRes] = await Promise.all([
+        dbClient
+          .from("content_reports")
+          .select("id, target_type, target_id, target_title, target_creator_handle, reason, details, reporter_id, status, reported_at")
+          .order("reported_at", { ascending: false })
+          .limit(100),
+        dbClient
+          .from("creator_videos")
+          .select("id, user_id, username, creator_name, caption, visibility, is_sample, created_at")
+          .order("created_at", { ascending: false })
+          .limit(50),
+        dbClient
+          .from("support_tickets")
+          .select("id, user_id, subject, message, status, timestamp")
+          .order("timestamp", { ascending: false })
+          .limit(50)
+      ]);
+      if (Array.isArray(reportsRes.data)) dbReports = reportsRes.data;
+      if (Array.isArray(videosRes.data)) dbVideos = videosRes.data;
+      if (Array.isArray(ticketsRes.data)) dbTickets = ticketsRes.data;
+      if (!hasServiceRole && (reportsRes.error || ticketsRes.error)) {
+        warning = "SUPABASE_SERVICE_ROLE_KEY is missing; showing local reports alongside publicly readable database rows.";
+      }
+    }
+
+    const seenReportIds = new Set(dbReports.map((r: any) => String(r.id)));
+    const mergedReports = [
+      ...dbReports,
+      ...localReports.filter((r) => !seenReportIds.has(String(r.id)))
+    ];
+
+    const seenTicketIds = new Set(dbTickets.map((t: any) => String(t.id)));
+    const mergedTickets = [
+      ...dbTickets,
+      ...localTickets.filter((t) => !seenTicketIds.has(String(t.id)))
+    ];
+
+    return res.json({
+      success: true,
+      hasServiceRole,
+      warning,
+      reports: mergedReports,
+      videos: dbVideos,
+      supportTickets: mergedTickets
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Failed to load moderation queue." });
+  }
+});
+
+app.post("/api/admin/moderation", requireAdminAuthMiddleware, async (req, res) => {
+  try {
+    const { action, reportId, targetType, targetId, ticketId } = req.body || {};
+    const validActions = new Set([
+      "resolve_report",
+      "dismiss_report",
+      "remove_video",
+      "restore_video",
+      "delete_comment",
+      "resolve_ticket"
+    ]);
+    const cleanAction = typeof action === "string" ? action.trim() : "";
+    if (!validActions.has(cleanAction)) {
+      return res.status(400).json({ success: false, error: "Invalid moderation action." });
+    }
+
+    const cleanReportId = typeof reportId === "string" ? reportId.trim().slice(0, 140) : "";
+    const cleanTargetId = typeof targetId === "string" ? targetId.trim().slice(0, 140) : "";
+    const cleanTargetType = typeof targetType === "string" ? targetType.trim().slice(0, 32) : "video";
+    const cleanTicketId = typeof ticketId === "string" ? ticketId.trim().slice(0, 140) : "";
+
+    const updateLocalReportStatus = (idMatch: string, nextStatus: string) => {
+      try {
+        if (!fs.existsSync(CONTENT_REPORTS_FILE)) return;
+        const list = JSON.parse(fs.readFileSync(CONTENT_REPORTS_FILE, "utf-8"));
+        if (!Array.isArray(list)) return;
+        const updated = list.map((item: any) =>
+          String(item.id) === idMatch || (cleanTargetId && String(item.targetId || item.target_id) === cleanTargetId)
+            ? { ...item, status: nextStatus }
+            : item
+        );
+        fs.writeFileSync(CONTENT_REPORTS_FILE, JSON.stringify(updated, null, 2), "utf-8");
+      } catch {
+        // non-fatal
+      }
+    };
+
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+    const dbClient =
+      supabaseUrl && serviceKey
+        ? createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
+        : supabase;
+    const sbReady = await checkSupabaseReachable();
+
+    if (cleanAction === "resolve_report" || cleanAction === "dismiss_report") {
+      if (!cleanReportId) {
+        return res.status(400).json({ success: false, error: "reportId is required." });
+      }
+      const nextStatus = cleanAction === "dismiss_report" ? "dismissed" : "resolved";
+      updateLocalReportStatus(cleanReportId, nextStatus);
+      if (sbReady) {
+        await dbClient.from("content_reports").update({ status: nextStatus }).eq("id", cleanReportId);
+      }
+      return res.json({ success: true, message: `Report marked as ${nextStatus}.` });
+    }
+
+    if (cleanAction === "remove_video") {
+      if (!cleanTargetId) {
+        return res.status(400).json({ success: false, error: "targetId is required to remove video." });
+      }
+      if (sbReady) {
+        const { error } = await dbClient
+          .from("creator_videos")
+          .update({ visibility: "removed" })
+          .eq("id", cleanTargetId);
+        if (error) {
+          return res.status(500).json({ success: false, error: error.message || "Could not remove video." });
+        }
+        await dbClient.from("competition_entries").update({ status: "removed" }).eq("video_id", cleanTargetId);
+        if (cleanReportId) {
+          await dbClient.from("content_reports").update({ status: "resolved" }).eq("id", cleanReportId);
+        }
+      }
+      if (cleanReportId) updateLocalReportStatus(cleanReportId, "resolved");
+      return res.json({ success: true, message: "Video removed from public feeds and Arena." });
+    }
+
+    if (cleanAction === "restore_video") {
+      if (!cleanTargetId) {
+        return res.status(400).json({ success: false, error: "targetId is required to restore video." });
+      }
+      if (sbReady) {
+        const { error } = await dbClient
+          .from("creator_videos")
+          .update({ visibility: "public" })
+          .eq("id", cleanTargetId);
+        if (error) {
+          return res.status(500).json({ success: false, error: error.message || "Could not restore video." });
+        }
+      }
+      return res.json({ success: true, message: "Video restored to public visibility." });
+    }
+
+    if (cleanAction === "delete_comment") {
+      if (!cleanTargetId) {
+        return res.status(400).json({ success: false, error: "targetId is required to delete comment." });
+      }
+      if (sbReady) {
+        const { error } = await dbClient.from("video_comments").delete().eq("id", cleanTargetId);
+        if (error) {
+          return res.status(500).json({ success: false, error: error.message || "Could not delete comment." });
+        }
+        if (cleanReportId) {
+          await dbClient.from("content_reports").update({ status: "resolved" }).eq("id", cleanReportId);
+        } else if (cleanTargetType === "comment") {
+          await dbClient
+            .from("content_reports")
+            .update({ status: "resolved" })
+            .eq("target_type", "comment")
+            .eq("target_id", cleanTargetId);
+        }
+      }
+      if (cleanReportId) updateLocalReportStatus(cleanReportId, "resolved");
+      return res.json({ success: true, message: "Reported comment deleted." });
+    }
+
+    if (cleanAction === "resolve_ticket") {
+      if (!cleanTicketId) {
+        return res.status(400).json({ success: false, error: "ticketId is required." });
+      }
+      if (sbReady) {
+        await dbClient.from("support_tickets").update({ status: "Resolved" }).eq("id", cleanTicketId);
+      }
+      return res.json({ success: true, message: "Support inquiry marked as resolved." });
+    }
+
+    return res.status(400).json({ success: false, error: "Unsupported moderation action." });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Moderation action failed." });
+  }
 });
 
 // =========================================================================

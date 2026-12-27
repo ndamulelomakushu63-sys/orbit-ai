@@ -538,3 +538,92 @@ export async function adminDeleteMusicTrack(
     throw new Error(data?.error || 'Failed to delete music track.');
   }
 }
+
+export interface AdminModerationReportRow {
+  id: string;
+  target_type: 'video' | 'comment' | 'user' | string;
+  target_id: string;
+  target_title?: string | null;
+  target_creator_handle?: string | null;
+  reason: string;
+  details?: string | null;
+  reporter_id?: string | null;
+  status?: string | null;
+  reported_at?: string | null;
+}
+
+export interface AdminModerationVideoRow {
+  id: string;
+  user_id?: string | null;
+  username?: string | null;
+  creator_name?: string | null;
+  caption?: string | null;
+  visibility?: string | null;
+  is_sample?: boolean | null;
+  created_at?: string | null;
+}
+
+export interface AdminSupportTicketRow {
+  id: string;
+  user_id?: string | null;
+  subject: string;
+  message: string;
+  status?: string | null;
+  timestamp?: string | null;
+}
+
+export async function fetchAdminModerationQueue(options?: {
+  authToken?: string | null;
+  adminPasscode?: string | null;
+}): Promise<{
+  hasServiceRole: boolean;
+  warning: string | null;
+  reports: AdminModerationReportRow[];
+  videos: AdminModerationVideoRow[];
+  supportTickets: AdminSupportTicketRow[];
+}> {
+  const headers = await getRequestHeaders(options);
+  const res = await fetch('/api/admin/moderation', {
+    credentials: 'same-origin',
+    headers
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Administrator authorization required for moderation queue.');
+  }
+  return {
+    hasServiceRole: Boolean(data.hasServiceRole),
+    warning: data.warning || null,
+    reports: Array.isArray(data.reports) ? data.reports : [],
+    videos: Array.isArray(data.videos) ? data.videos : [],
+    supportTickets: Array.isArray(data.supportTickets) ? data.supportTickets : []
+  };
+}
+
+export async function performAdminModerationAction(
+  payload: {
+    action: 'resolve_report' | 'dismiss_report' | 'remove_video' | 'restore_video' | 'delete_comment' | 'resolve_ticket';
+    reportId?: string;
+    targetType?: string;
+    targetId?: string;
+    ticketId?: string;
+  },
+  options?: { authToken?: string | null; adminPasscode?: string | null }
+): Promise<string> {
+  const headers = await getRequestHeaders({
+    ...options,
+    extra: { 'Content-Type': 'application/json' }
+  });
+  const res = await fetch('/api/admin/moderation', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Moderation action failed.');
+  }
+  return data.message || 'Moderation updated.';
+}
+

@@ -236,7 +236,7 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <Music className="w-[19px] h-[19px] text-neutral-900 shrink-0 stroke-[1.75]" />
-                    <span className="text-[14px] font-medium text-black truncate">Admin Music Studio</span>
+                    <span className="text-[14px] font-medium text-black truncate">Admin Music &amp; Moderation</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-neutral-900 shrink-0" />
                 </button>

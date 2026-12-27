@@ -7,6 +7,7 @@ import {
   filterPublicCategoryVideos,
   searchPublicCreators
 } from '../../utils/publicContent';
+import { AdSlot } from '../../components/creatorx/AdSlot';
 
 type DiscoveryCategory = 'all' | 'comedy' | 'music' | 'dance' | 'talent';
 
@@ -288,6 +289,9 @@ export const CommunityScreen: React.FC = () => {
             </div>
           </section>
         )}
+
+        {/* Non-intrusive, consent-gated placement (renders null unless eligible & configured) */}
+        {!searchQuery && <AdSlot placement="community_between_sections" />}
 
         {/* Community Videos Feed */}
         <section className="space-y-3">

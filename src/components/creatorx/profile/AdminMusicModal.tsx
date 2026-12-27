@@ -17,17 +17,23 @@ import {
   Image as ImageIcon,
   Search,
   CheckCircle2,
-  XCircle
+  XCircle,
+  Flag,
+  ShieldAlert
 } from 'lucide-react';
 import { CreatorSound } from '../../../types';
 import { useCreatorX } from '../../../services/creatorxState';
 import {
+  AdminModerationReportRow,
+  AdminSupportTicketRow,
   MUSIC_GENRE_OPTIONS,
   adminCreateMusicTrack,
   adminDeleteMusicTrack,
   adminUpdateMusicTrack,
   checkAdminMusicAuth,
+  fetchAdminModerationQueue,
   fetchAdminMusicTracks,
+  performAdminModerationAction,
   readAudioDurationSeconds,
   uploadMusicAssetFile,
   validateAudioFileClient,
@@ -39,7 +45,7 @@ interface AdminMusicModalProps {
   onClose: () => void;
 }
 
-type StudioTab = 'upload' | 'catalogue' | 'submissions';
+type StudioTab = 'upload' | 'catalogue' | 'submissions' | 'moderation';
 
 function formatTime(sec: number): string {
   const safe = Math.max(0, Math.round(sec || 0));
@@ -67,6 +73,12 @@ export const AdminMusicModal: React.FC<AdminMusicModalProps> = ({ isOpen, onClos
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [globalSuccess, setGlobalSuccess] = useState<string | null>(null);
+
+  // Content moderation queue state
+  const [reports, setReports] = useState<AdminModerationReportRow[]>([]);
+  const [supportTickets, setSupportTickets] = useState<AdminSupportTicketRow[]>([]);
+  const [moderationWarning, setModerationWarning] = useState<string | null>(null);
+  const [loadingModeration, setLoadingModeration] = useState(false);
 
   // Upload form state
   const [title, setTitle] = useState('');
@@ -157,10 +169,28 @@ export const AdminMusicModal: React.FC<AdminMusicModalProps> = ({ isOpen, onClos
       setAdminAuthorized(status.isAdmin);
       setAdminEmail(status.email);
       if (status.isAdmin) {
-        await loadAdminTracks(code);
+        await Promise.all([loadAdminTracks(code), loadModerationQueue(code)]);
       }
     } catch {
       setAdminAuthorized(false);
+    }
+  };
+
+  const loadModerationQueue = async (overridePasscode?: string | null) => {
+    setLoadingModeration(true);
+    try {
+      const code = overridePasscode !== undefined ? overridePasscode : activePasscode;
+      const res = await fetchAdminModerationQueue({
+        authToken: authSessionToken,
+        adminPasscode: code
+      });
+      setReports(res.reports);
+      setSupportTickets(res.supportTickets);
+      setModerationWarning(res.warning);
+    } catch {
+      // Keep non-blocking if music tabs remain accessible
+    } finally {
+      setLoadingModeration(false);
     }
   };
 
@@ -197,7 +227,7 @@ export const AdminMusicModal: React.FC<AdminMusicModalProps> = ({ isOpen, onClos
       return;
     }
     setAdminAuthorized(true);
-    await loadAdminTracks(trimmed);
+    await Promise.all([loadAdminTracks(trimmed), loadModerationQueue(trimmed)]);
   };
 
   const handleAudioPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -520,6 +550,32 @@ export const AdminMusicModal: React.FC<AdminMusicModalProps> = ({ isOpen, onClos
   });
 
   const pendingSubmissions = tracks.filter((t) => t.status === 'pending');
+  const pendingReportsCount = reports.filter((r) => (r.status || 'pending') === 'pending').length;
+
+  const handleModerationAction = async (payload: {
+    action: 'resolve_report' | 'dismiss_report' | 'remove_video' | 'delete_comment' | 'resolve_ticket';
+    reportId?: string;
+    targetType?: string;
+    targetId?: string;
+    ticketId?: string;
+  }) => {
+    const busyKey = payload.reportId || payload.targetId || payload.ticketId || 'mod';
+    setActionBusyId(busyKey);
+    setGlobalError(null);
+    setGlobalSuccess(null);
+    try {
+      const msg = await performAdminModerationAction(payload, {
+        authToken: authSessionToken,
+        adminPasscode: activePasscode
+      });
+      setGlobalSuccess(msg);
+      await loadModerationQueue();
+    } catch (err: any) {
+      setGlobalError(err?.message || 'Moderation action failed.');
+    } finally {
+      setActionBusyId(null);
+    }
+  };
 
   return (
     <div
@@ -642,6 +698,20 @@ export const AdminMusicModal: React.FC<AdminMusicModalProps> = ({ isOpen, onClos
                 {counts.pending > 0 && (
                   <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[11px] font-semibold tabular-nums">
                     {counts.pending}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('moderation')}
+                className={`py-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                  tab === 'moderation' ? 'border-blue-600 text-blue-600' : 'border-transparent text-neutral-900 hover:text-black font-medium'
+                }`}
+              >
+                <span>Safety &amp; Reports</span>
+                {pendingReportsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[11px] font-semibold tabular-nums">
+                    {pendingReportsCount}
                   </span>
                 )}
               </button>
@@ -1166,6 +1236,202 @@ export const AdminMusicModal: React.FC<AdminMusicModalProps> = ({ isOpen, onClos
                         );
                       })}
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 4: SAFETY & CONTENT MODERATION QUEUE */}
+              {tab === 'moderation' && (
+                <div className="space-y-5">
+                  {moderationWarning && (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <span>{moderationWarning}</span>
+                    </div>
+                  )}
+
+                  {loadingModeration ? (
+                    <div className="py-12 flex justify-center">
+                      <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-xs font-semibold text-black flex items-center gap-1.5">
+                            <Flag className="w-3.5 h-3.5 text-red-600" />
+                            <span>Reported Content Queue ({reports.length})</span>
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => loadModerationQueue()}
+                            className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                          >
+                            Refresh
+                          </button>
+                        </div>
+
+                        {reports.length === 0 ? (
+                          <div className="py-8 text-center border border-neutral-100 rounded-xl space-y-1">
+                            <ShieldCheck className="w-7 h-7 text-neutral-300 mx-auto" />
+                            <p className="text-xs font-semibold text-neutral-900">No content reports in queue</p>
+                            <p className="text-[11px] text-neutral-900">
+                              Community flags submitted on videos, comments, or accounts appear here.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-neutral-100 border border-neutral-100 rounded-xl px-4">
+                            {reports.map((report) => {
+                              const status = (report.status || 'pending').toLowerCase();
+                              const busy = actionBusyId === report.id || actionBusyId === report.target_id;
+                              return (
+                                <div key={report.id} className="py-3.5 space-y-2">
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="px-2 py-0.5 rounded bg-neutral-100 text-[11px] font-semibold text-black uppercase">
+                                          {report.target_type}
+                                        </span>
+                                        <span className="text-xs font-semibold text-black truncate">
+                                          {report.reason}
+                                        </span>
+                                        <span
+                                          className={`text-[11px] font-semibold ${
+                                            status === 'pending'
+                                              ? 'text-red-600'
+                                              : status === 'resolved'
+                                              ? 'text-blue-600'
+                                              : 'text-neutral-600'
+                                          }`}
+                                        >
+                                          · {status}
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] text-neutral-900 mt-1 break-all">
+                                        Target: {report.target_title || report.target_id} (ID: {report.target_id})
+                                      </p>
+                                      {report.details && (
+                                        <p className="text-xs text-neutral-900 mt-1 leading-relaxed">
+                                          {report.details}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {status === 'pending' && (
+                                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                                      {report.target_type === 'video' && (
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() =>
+                                            handleModerationAction({
+                                              action: 'remove_video',
+                                              reportId: report.id,
+                                              targetType: 'video',
+                                              targetId: report.target_id
+                                            })
+                                          }
+                                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer flex items-center gap-1"
+                                        >
+                                          <ShieldAlert className="w-3.5 h-3.5" />
+                                          <span>Remove Video</span>
+                                        </button>
+                                      )}
+                                      {report.target_type === 'comment' && (
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() =>
+                                            handleModerationAction({
+                                              action: 'delete_comment',
+                                              reportId: report.id,
+                                              targetType: 'comment',
+                                              targetId: report.target_id
+                                            })
+                                          }
+                                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer flex items-center gap-1"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                          <span>Delete Comment</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          handleModerationAction({
+                                            action: 'resolve_report',
+                                            reportId: report.id
+                                          })
+                                        }
+                                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer"
+                                      >
+                                        Mark Resolved
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          handleModerationAction({
+                                            action: 'dismiss_report',
+                                            reportId: report.id
+                                          })
+                                        }
+                                        className="px-3 py-1.5 rounded-lg bg-neutral-100 hover:bg-neutral-200 text-black text-[11px] font-semibold cursor-pointer"
+                                      >
+                                        Dismiss
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {supportTickets.length > 0 && (
+                        <div className="space-y-2.5 pt-2">
+                          <h3 className="text-xs font-semibold text-black">
+                            Recent Contact &amp; Takedown Tickets ({supportTickets.length})
+                          </h3>
+                          <div className="divide-y divide-neutral-100 border border-neutral-100 rounded-xl px-4">
+                            {supportTickets.slice(0, 15).map((ticket) => (
+                              <div key={ticket.id} className="py-3 flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-semibold text-black truncate">
+                                    {ticket.subject}
+                                  </p>
+                                  <p className="text-[11px] text-neutral-900 mt-0.5 line-clamp-2">
+                                    {ticket.message}
+                                  </p>
+                                </div>
+                                {ticket.status !== 'Resolved' ? (
+                                  <button
+                                    type="button"
+                                    disabled={actionBusyId === ticket.id}
+                                    onClick={() =>
+                                      handleModerationAction({
+                                        action: 'resolve_ticket',
+                                        ticketId: ticket.id
+                                      })
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-neutral-100 hover:bg-blue-50 text-black hover:text-blue-700 text-[11px] font-semibold shrink-0 cursor-pointer"
+                                  >
+                                    Resolve
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-blue-600 shrink-0">
+                                    Resolved
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}

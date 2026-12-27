@@ -43,6 +43,12 @@ export interface AdEligibilityInput {
   guidesCount?: number;
   selectedGuide?: AdGuideSummary | null;
   hasGenuinePublisherContent?: boolean;
+  /** True if current view or media item is flagged as prohibited/moderated or reported. */
+  hasProhibitedOrReportedContent?: boolean;
+  /** Optional ID of the active video/content being evaluated. */
+  activeVideoId?: string | null;
+  /** List of locally or moderated reported content IDs excluded from monetization. */
+  reportedContentIds?: string[];
   consentState?: AdConsentState | null;
 }
 
@@ -272,6 +278,14 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
     }
     if (input.isPrivateProfile) {
       return blockedDecision('blocked_private_profile', 'restricted');
+    }
+    if (
+      input.hasProhibitedOrReportedContent === true ||
+      (input.activeVideoId &&
+        Array.isArray(input.reportedContentIds) &&
+        input.reportedContentIds.includes(input.activeVideoId))
+    ) {
+      return blockedDecision('blocked_prohibited_or_reported_content', 'restricted');
     }
 
     const tab = String(input.currentTab || '').toLowerCase().trim();

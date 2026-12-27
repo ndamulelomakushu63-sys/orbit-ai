@@ -12,6 +12,7 @@ import {
   EditorialDocumentView,
   EditorialTableBlock
 } from '../../components/creatorx/EditorialDocumentView';
+import { AdSlot } from '../../components/creatorx/AdSlot';
 
 export type PublicPageId =
   | 'about'
@@ -750,6 +751,8 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
                     {activeGuide.disclaimer}
                   </p>
                 )}
+
+                <AdSlot placement="guides_article_inline" />
 
                 <section className="mt-12 pt-8 border-t border-neutral-200 space-y-4">
                   <h2 className="text-[16px] font-semibold text-neutral-950">Related Guides</h2>

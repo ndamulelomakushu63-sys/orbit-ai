@@ -1240,6 +1240,178 @@ async function isAuthorizedProjectFilesAdmin(req: any): Promise<boolean> {
   return false;
 }
 
+const VALID_MODERATION_ACTIONS = new Set([
+  'resolve_report',
+  'dismiss_report',
+  'remove_video',
+  'restore_video',
+  'delete_comment',
+  'resolve_ticket'
+]);
+
+async function handleAdminModeration(req: any, res: any) {
+  const authorized = await isAuthorizedProjectFilesAdmin(req);
+  if (!authorized) {
+    return res.status(403).json({
+      success: false,
+      error: 'Access Denied. Administrator authorization required.',
+      code: 'FORBIDDEN_ADMIN_ONLY'
+    });
+  }
+
+  if (!supabase) {
+    return res.status(503).json({
+      success: false,
+      error: 'Supabase is not configured on the server.'
+    });
+  }
+
+  const hasServiceRole = Boolean(serviceRoleKey);
+
+  if (req.method === 'GET') {
+    const [reportsRes, videosRes, ticketsRes] = await Promise.all([
+      supabase
+        .from('content_reports')
+        .select('id, target_type, target_id, target_title, target_creator_handle, reason, details, reporter_id, status, reported_at')
+        .order('reported_at', { ascending: false })
+        .limit(100),
+      supabase
+        .from('creator_videos')
+        .select('id, user_id, username, creator_name, caption, visibility, is_sample, created_at')
+        .order('created_at', { ascending: false })
+        .limit(50),
+      supabase
+        .from('support_tickets')
+        .select('id, user_id, subject, message, status, timestamp')
+        .order('timestamp', { ascending: false })
+        .limit(50)
+    ]);
+
+    const warning =
+      !hasServiceRole && (reportsRes.error || ticketsRes.error)
+        ? 'SUPABASE_SERVICE_ROLE_KEY is missing in server environment; RLS may restrict moderation reads/writes.'
+        : reportsRes.error?.message || null;
+
+    return res.json({
+      success: true,
+      hasServiceRole,
+      warning,
+      reports: Array.isArray(reportsRes.data) ? reportsRes.data : [],
+      videos: Array.isArray(videosRes.data) ? videosRes.data : [],
+      supportTickets: Array.isArray(ticketsRes.data) ? ticketsRes.data : []
+    });
+  }
+
+  if (req.method === 'POST') {
+    const { action, reportId, targetType, targetId, ticketId } = req.body || {};
+    const cleanAction = typeof action === 'string' ? action.trim() : '';
+    if (!VALID_MODERATION_ACTIONS.has(cleanAction)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid moderation action.'
+      });
+    }
+
+    const cleanReportId = typeof reportId === 'string' ? reportId.trim().slice(0, 140) : '';
+    const cleanTargetId = typeof targetId === 'string' ? targetId.trim().slice(0, 140) : '';
+    const cleanTargetType = typeof targetType === 'string' ? targetType.trim().slice(0, 32) : 'video';
+    const cleanTicketId = typeof ticketId === 'string' ? ticketId.trim().slice(0, 140) : '';
+
+    if (cleanAction === 'resolve_report' || cleanAction === 'dismiss_report') {
+      if (!cleanReportId) {
+        return res.status(400).json({ success: false, error: 'reportId is required.' });
+      }
+      const nextStatus = cleanAction === 'dismiss_report' ? 'dismissed' : 'resolved';
+      const { error } = await supabase
+        .from('content_reports')
+        .update({ status: nextStatus })
+        .eq('id', cleanReportId);
+      if (error) {
+        return res.status(500).json({ success: false, error: error.message || 'Could not update report status.' });
+      }
+      return res.json({ success: true, message: `Report marked as ${nextStatus}.` });
+    }
+
+    if (cleanAction === 'remove_video') {
+      if (!cleanTargetId) {
+        return res.status(400).json({ success: false, error: 'targetId is required to remove video.' });
+      }
+      const { error } = await supabase
+        .from('creator_videos')
+        .update({ visibility: 'removed' })
+        .eq('id', cleanTargetId);
+      if (error) {
+        return res.status(500).json({ success: false, error: error.message || 'Could not remove video.' });
+      }
+      await supabase
+        .from('competition_entries')
+        .update({ status: 'removed' })
+        .eq('video_id', cleanTargetId);
+      if (cleanReportId) {
+        await supabase.from('content_reports').update({ status: 'resolved' }).eq('id', cleanReportId);
+      } else {
+        await supabase
+          .from('content_reports')
+          .update({ status: 'resolved' })
+          .eq('target_type', 'video')
+          .eq('target_id', cleanTargetId);
+      }
+      return res.json({ success: true, message: 'Video removed from public feeds and Arena.' });
+    }
+
+    if (cleanAction === 'restore_video') {
+      if (!cleanTargetId) {
+        return res.status(400).json({ success: false, error: 'targetId is required to restore video.' });
+      }
+      const { error } = await supabase
+        .from('creator_videos')
+        .update({ visibility: 'public' })
+        .eq('id', cleanTargetId);
+      if (error) {
+        return res.status(500).json({ success: false, error: error.message || 'Could not restore video.' });
+      }
+      return res.json({ success: true, message: 'Video restored to public visibility.' });
+    }
+
+    if (cleanAction === 'delete_comment') {
+      if (!cleanTargetId) {
+        return res.status(400).json({ success: false, error: 'targetId is required to delete comment.' });
+      }
+      const { error } = await supabase.from('video_comments').delete().eq('id', cleanTargetId);
+      if (error) {
+        return res.status(500).json({ success: false, error: error.message || 'Could not delete comment.' });
+      }
+      if (cleanReportId) {
+        await supabase.from('content_reports').update({ status: 'resolved' }).eq('id', cleanReportId);
+      } else if (cleanTargetType === 'comment') {
+        await supabase
+          .from('content_reports')
+          .update({ status: 'resolved' })
+          .eq('target_type', 'comment')
+          .eq('target_id', cleanTargetId);
+      }
+      return res.json({ success: true, message: 'Reported comment deleted.' });
+    }
+
+    if (cleanAction === 'resolve_ticket') {
+      if (!cleanTicketId) {
+        return res.status(400).json({ success: false, error: 'ticketId is required.' });
+      }
+      const { error } = await supabase
+        .from('support_tickets')
+        .update({ status: 'Resolved' })
+        .eq('id', cleanTicketId);
+      if (error) {
+        return res.status(500).json({ success: false, error: error.message || 'Could not resolve ticket.' });
+      }
+      return res.json({ success: true, message: 'Support inquiry marked as resolved.' });
+    }
+  }
+
+  res.setHeader('Allow', ['GET', 'POST']);
+  return res.status(405).json({ success: false, error: 'Method not allowed' });
+}
+
 async function handleAdminProjectFiles(req: any, res: any) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', ['GET']);
@@ -2261,7 +2433,7 @@ export default async function handler(req: any, res: any) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Guest-Id');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Guest-Id, X-Admin-Passcode');
     } else if (req.method === 'OPTIONS') {
       return res.status(403).end();
     }
@@ -2306,6 +2478,9 @@ export default async function handler(req: any, res: any) {
     }
     if (route === 'admin-logout' || url.includes('/api/admin/logout')) {
       return await handleAdminLogout(req, res);
+    }
+    if (route === 'admin-moderation' || url.includes('/api/admin/moderation')) {
+      return await handleAdminModeration(req, res);
     }
     if (route === 'admin-project-files' || url.includes('/api/project-files')) {
       return await handleAdminProjectFiles(req, res);

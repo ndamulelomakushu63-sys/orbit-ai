@@ -172,7 +172,8 @@ export const EDITORIAL_PAGES: Record<EditorialPageDoc['slug'], EditorialPageDoc>
             ['Vercel', 'Web application hosting and serverless API execution', 'Standard HTTP request headers, IP address logs, routing metadata'],
             ['PayFast', 'Payment gateway for configured checkout and prepaid mobile purchases', 'Payment transaction references, amount, status notifications (ITN); card/bank entry occurs on PayFast’s gateway'],
             ['SIMcloud', 'Supplier API for Creator X Mobile prepaid airtime and data orders', 'Recipient mobile number, network selection, bundle reference, fulfillment status'],
-            ['Google AdSense', 'Display advertising (only on eligible public content pages after consent)', 'Consent Mode v2 signals, IP/browser metadata, DoubleClick/advertising cookies where permitted']
+            ['Google AdSense', 'Primary display advertising partner (only on eligible public content pages after consent)', 'Consent Mode v2 signals, IP/browser metadata, DoubleClick/advertising cookies where permitted'],
+            ['Adsterra (Optional Partner)', 'Modular banner/native advertising partner on eligible discovery/editorial placements when enabled and mutually isolated from AdSense', 'Standard ad-request HTTP metadata and partner measurement identifiers strictly after consent']
           ]
         },
         note: {
@@ -197,8 +198,9 @@ export const EDITORIAL_PAGES: Record<EditorialPageDoc['slug'], EditorialPageDoc>
         heading: '7. Cookies, Consent Mode v2, and Advertising Technologies',
         paragraphs: [
           'Creator X uses essential browser storage and HTTP cookies for Supabase sign-in persistence, playback preferences, local draft recovery, and Arena anti-fraud integrity. These essential mechanisms are required for interactive account features to function properly.',
-          'For advertising, Creator X does not load Google AdSense (publisher ID pub-4390078695601187) unconditionally across the website. Google Consent Mode v2 defaults to denied (ad_storage, ad_user_data, ad_personalization, and analytics_storage set to denied). AdSense scripts are only requested on eligible public editorial and discovery pages containing genuine publisher content after valid consent is granted, and are strictly disabled on login, registration, password recovery, private profiles, inbox, notifications, creation/upload, admin, wallet, earnings, mobile checkout, search, utility/policy, empty feeds, loading, error, and 404 routes.',
-          'Where Google AdSense loads after consent, Google and its partners may use advertising cookies (including the DoubleClick cookie) and similar technologies to serve ads, cap frequency, measure performance, and—when personalized advertising is enabled—tailor ads based on prior visits. Visitors in the EEA, UK, or Switzerland remain strictly ad-disabled because Creator X’s custom preference banner does not substitute for a Google-certified Consent Management Platform (CMP).'
+          'For advertising, Creator X does not load Google AdSense (publisher ID pub-4390078695601187) or optional external partners (such as Adsterra) unconditionally across the website. Google Consent Mode v2 defaults to denied (ad_storage, ad_user_data, ad_personalization, and analytics_storage set to denied). Advertising scripts are only requested on eligible public editorial and discovery pages containing genuine publisher content after valid consent is granted, and are strictly disabled on login, registration, password recovery, private profiles, inbox, notifications, creation/upload, admin, wallet, earnings, mobile checkout, search, utility/policy, empty feeds, loading, reported/prohibited content, error, and 404 routes.',
+          'Creator X never injects two competing ad networks into the same placement simultaneously, keeps intrusive popunders and forced redirects disabled by default, and preserves all Google AdSense site verification and Consent Mode controls.',
+          'Where configured advertising loads after consent, Google AdSense and/or active ad partners may use cookies or similar measurement technologies to serve ads, cap frequency, measure performance, and—when personalized advertising is enabled—tailor ads based on prior visits. Visitors in the EEA, UK, or Switzerland remain strictly ad-disabled until a Google-certified Consent Management Platform (CMP) is active.'
         ]
       },
       {
@@ -525,23 +527,23 @@ export const EDITORIAL_PAGES: Record<EditorialPageDoc['slug'], EditorialPageDoc>
         }
       },
       {
-        heading: '2. Google AdSense, Consent Mode v2, and Advertising Cookies',
+        heading: '2. Advertising Networks, Consent Mode v2, and Advertising Cookies',
         paragraphs: [
-          'Creator X does not load Google AdSense (publisher ID pub-4390078695601187) globally across the site. Google Consent Mode v2 is initialized in the page head with ad_storage, ad_user_data, ad_personalization, and analytics_storage set to denied by default, and ad requests paused.',
-          'The AdSense script (adsbygoogle.js) is requested only when a visitor opens an eligible public editorial or discovery page containing genuine publisher content and has granted explicit consent. Restricted routes—including login, registration, password recovery, private profiles, inbox, notifications, video creation/upload, admin dashboards, wallet, earnings, mobile checkout, search, utility/policy pages, empty feeds, loading screens, error screens, and 404 pages—never load advertising.',
-          'When advertising is permitted and loaded after consent, Google and its partners may use advertising cookies (including the DoubleClick cookie) and similar technologies to serve ads, cap frequency, measure effectiveness, and—only if personalized ads are enabled—tailor ads based on prior visits.'
+          'Creator X does not load Google AdSense (publisher ID pub-4390078695601187) or optional third-party ad networks (such as Adsterra) globally across the site. Google Consent Mode v2 is initialized in the page head with ad_storage, ad_user_data, ad_personalization, and analytics_storage set to denied by default, and ad requests paused.',
+          'Advertising scripts are requested only when a visitor opens an eligible public editorial or discovery page containing genuine publisher content and has granted explicit consent. Restricted routes—including login, registration, password recovery, private profiles, inbox, notifications, video creation/upload, admin dashboards, wallet, earnings, mobile checkout, search, utility/policy pages, empty feeds, reported or prohibited content, loading screens, error screens, and 404 pages—never load advertising.',
+          'Creator X enforces strict mutual exclusion per placement so Google AdSense and optional partners like Adsterra never compete or stack inside the same slot, and keeps popunder/forced-redirect formats disabled by default. When advertising is permitted and loaded after consent, Google (including the DoubleClick cookie) and/or the active partner for that placement may use cookies or request identifiers to serve ads, cap frequency, and measure delivery.'
         ]
       },
       {
         heading: '3. Google-Certified CMP Limitation (EEA, UK & Switzerland)',
         paragraphs: [
-          'Creator X’s built-in preference banner allows visitors to choose Essential Only or Allow Advertising, but it does not substitute for a Google-certified Consent Management Platform (CMP) under IAB TCF v2.2. Consequently, for visitors detected in the EEA, UK, or Switzerland (or where timezone detection is unavailable), Creator X keeps Google AdSense strictly disabled until a Google-certified CMP is integrated.'
+          'Creator X’s built-in preference banner allows visitors to choose Essential Only or Allow Advertising, but it does not substitute for a Google-certified Consent Management Platform (CMP) under IAB TCF v2.2. Consequently, for visitors detected in the EEA, UK, or Switzerland (or where timezone detection is unavailable), Creator X keeps advertising strictly disabled until a Google-certified CMP is integrated.'
         ]
       },
       {
         heading: '4. Managing and Clearing Cookies',
         paragraphs: [
-          'You can change your Creator X preference anytime using the controls above or inside Settings and privacy. You can also block or delete cookies inside your browser settings, and manage Google advertising personalization across websites at adssettings.google.com or aboutads.info/choices. For privacy questions under POPIA, review our Privacy Policy or email ndamulelomakushu63@gmail.com.'
+          'You can change your Creator X preference anytime using the controls above or inside Settings and privacy. You can also block or delete cookies inside your browser settings, manage Google advertising personalization across websites at adssettings.google.com or aboutads.info/choices, and manage broader network opt-outs at optout.networkadvertising.org. For privacy questions under POPIA, review our Privacy Policy or email ndamulelomakushu63@gmail.com.'
         ]
       }
     ]

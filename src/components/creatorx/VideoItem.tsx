@@ -458,7 +458,7 @@ export const VideoItem: React.FC<VideoItemProps> = ({
       )}
 
       {/* Right Vertical Action Stack */}
-      <div className="absolute right-2.5 sm:right-3.5 bottom-20 z-20 flex flex-col items-center gap-3.5 select-none pointer-events-auto">
+      <div className="absolute right-2.5 sm:right-3.5 bottom-20 z-20 flex flex-col items-center gap-3 select-none pointer-events-auto">
         {/* 1. Creator Avatar with Follow Trigger */}
         <div className="relative group mb-0.5">
           <button
@@ -566,7 +566,30 @@ export const VideoItem: React.FC<VideoItemProps> = ({
           </span>
         </button>
 
-        {/* 6. Arena Vote Button (When viewing an Arena competition entry) */}
+        {/* 6. Report Video Button */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveReportTarget({
+              type: 'video',
+              id: video.id,
+              title: video.caption || `@${video.creatorUsername}`
+            });
+          }}
+          className="flex flex-col items-center gap-0.5 cursor-pointer group active:scale-90 transition-transform"
+          aria-label="Report video"
+          title="Report inappropriate or infringing content"
+        >
+          <div className="p-1">
+            <Flag className="w-5 h-5 text-white/90 group-hover:text-red-400 group-hover:scale-110 transition-transform drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]" />
+          </div>
+          <span className="text-[10px] font-semibold text-white/90 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+            Report
+          </span>
+        </button>
+
+        {/* 7. Arena Vote Button (When viewing an Arena competition entry) */}
         {isArenaMode && arenaEntry && (
           <button
             onClick={handleArenaVote}

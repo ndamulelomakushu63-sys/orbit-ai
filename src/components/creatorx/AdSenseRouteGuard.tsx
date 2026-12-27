@@ -26,6 +26,7 @@ export const AdSenseRouteGuard: React.FC = () => {
     feedLoading,
     feedError,
     videos,
+    activeVideoIndex,
     competitions,
     competitionEntries,
     sounds,
@@ -42,61 +43,107 @@ export const AdSenseRouteGuard: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    let active = true;
+    void (async () => {
+      const { resolveAdNetworkConfig, shouldLoadAdSenseForPage } = await import(
+        '../../services/adNetworkConfig'
+      );
+      if (!active) return;
 
-    const matchedGuide = selectedGuideSlug
-      ? CREATOR_GUIDES.find((g) => g.slug === selectedGuideSlug) || null
-      : null;
+      const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
 
-    const guideSummary = matchedGuide
-      ? {
-          slug: matchedGuide.slug,
-          sectionsCount: matchedGuide.sections.length,
-          wordCount: countWords(
-            [
-              matchedGuide.title,
-              matchedGuide.subtitle,
-              matchedGuide.summary,
-              ...matchedGuide.sections.flatMap((s) => [s.heading, ...s.paragraphs, ...(s.listItems || [])]),
-              ...matchedGuide.keyTakeaways
-            ].join(' ')
-          )
+      const matchedGuide = selectedGuideSlug
+        ? CREATOR_GUIDES.find((g) => g.slug === selectedGuideSlug) || null
+        : null;
+
+      const guideSummary = matchedGuide
+        ? {
+            slug: matchedGuide.slug,
+            sectionsCount: matchedGuide.sections.length,
+            wordCount: countWords(
+              [
+                matchedGuide.title,
+                matchedGuide.subtitle,
+                matchedGuide.summary,
+                ...matchedGuide.sections.flatMap((s) => [s.heading, ...s.paragraphs, ...(s.listItems || [])]),
+                ...matchedGuide.keyTakeaways
+              ].join(' ')
+            )
+          }
+        : null;
+
+      const matchedComp = selectedCompetitionId
+        ? competitions.find((c) => c.id === selectedCompetitionId || c.slug === selectedCompetitionId) || null
+        : null;
+
+      const activeCompetitionsCount = competitions.filter(
+        (c) => c.status === 'live' || c.status === 'completed'
+      ).length;
+
+      const selectedCompetitionHasEntries = matchedComp
+        ? competitionEntries.some((entry) => entry.competitionId === matchedComp.id)
+        : false;
+
+      let reportedContentIds: string[] = [];
+      try {
+        const raw = typeof window !== 'undefined' ? window.localStorage.getItem('creatorx_reports') : null;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            reportedContentIds = parsed
+              .map((r: any) => (typeof r?.targetId === 'string' ? r.targetId : ''))
+              .filter(Boolean);
+          }
         }
-      : null;
+      } catch {
+        reportedContentIds = [];
+      }
 
-    const matchedComp = selectedCompetitionId
-      ? competitions.find((c) => c.id === selectedCompetitionId || c.slug === selectedCompetitionId) || null
-      : null;
+      const activeVideoId =
+        currentTab === 'home' && videos[activeVideoIndex] ? videos[activeVideoIndex].id : null;
 
-    const activeCompetitionsCount = competitions.filter(
-      (c) => c.status === 'live' || c.status === 'completed'
-    ).length;
+      const communityItemsCount = videos.length + sounds.length;
+      const consentState = getCurrentConsentState(Boolean(privacySettings.personalizedAds));
+      const networkConfig = resolveAdNetworkConfig();
+      const adsenseActive = shouldLoadAdSenseForPage(networkConfig);
 
-    const selectedCompetitionHasEntries = matchedComp
-      ? competitionEntries.some((entry) => entry.competitionId === matchedComp.id)
-      : false;
+      if (!adsenseActive) {
+        if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+          window.adsbygoogle = window.adsbygoogle || [];
+          window.adsbygoogle.pauseAdRequests = 1;
+          document.documentElement.dataset.adsenseEligible = 'false';
+          document.documentElement.dataset.adsenseReason = 'disabled_by_ad_network_config';
+        }
+        return;
+      }
 
-    const communityItemsCount = videos.length + sounds.length;
-    const consentState = getCurrentConsentState(Boolean(privacySettings.personalizedAds));
-
-    applyAdSenseRoutePolicy({
-      pathname,
-      currentTab,
-      isAuthModalOpen: authModalOpen,
-      isAppInitializing,
-      isContentLoading: feedLoading,
-      contentError: feedError,
-      isPrivateProfile: currentTab === 'profile' && !viewingCreatorId,
-      publicVideosCount: videos.length,
-      communityItemsCount,
-      activeCompetitionsCount,
-      selectedCompetitionStatus: matchedComp?.status || null,
-      selectedCompetitionHasEntries,
-      guidesCount: CREATOR_GUIDES.length,
-      selectedGuide: guideSummary,
-      hasGenuinePublisherContent: currentTab === 'about' ? true : undefined,
-      consentState
-    });
+      applyAdSenseRoutePolicy(
+        {
+          pathname,
+          currentTab,
+          isAuthModalOpen: authModalOpen,
+          isAppInitializing,
+          isContentLoading: feedLoading,
+          contentError: feedError,
+          isPrivateProfile: currentTab === 'profile' && !viewingCreatorId,
+          publicVideosCount: videos.length,
+          activeVideoId,
+          reportedContentIds,
+          communityItemsCount,
+          activeCompetitionsCount,
+          selectedCompetitionStatus: matchedComp?.status || null,
+          selectedCompetitionHasEntries,
+          guidesCount: CREATOR_GUIDES.length,
+          selectedGuide: guideSummary,
+          hasGenuinePublisherContent: currentTab === 'about' ? true : undefined,
+          consentState
+        },
+        { clientId: networkConfig.adsense.clientId }
+      );
+    })();
+    return () => {
+      active = false;
+    };
   }, [
     currentTab,
     selectedGuideSlug,
@@ -107,6 +154,7 @@ export const AdSenseRouteGuard: React.FC = () => {
     feedLoading,
     feedError,
     videos.length,
+    activeVideoIndex,
     competitions,
     competitionEntries,
     sounds.length,

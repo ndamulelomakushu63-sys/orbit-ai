@@ -14,6 +14,7 @@ import { VideoItem } from '../../components/creatorx/VideoItem';
 import { CompetitionEntryModal } from '../../components/creatorx/CompetitionEntryModal';
 import { CompetitionInfoModal } from '../../components/creatorx/CompetitionInfoModal';
 import { TopInboxButton } from '../../components/creatorx/TopInboxButton';
+import { AdSlot } from '../../components/creatorx/AdSlot';
 
 type ArenaMainTab = 'live' | 'upcoming' | 'hall_of_fame';
 type EpicFailTab = 'all' | 'leaderboard' | 'info';
@@ -1177,6 +1178,8 @@ export const ArenaScreen: React.FC = () => {
             )}
           </div>
         )}
+
+        <AdSlot placement="arena_discovery_banner" />
       </main>
 
       {/* Hall of Fame Winner Video Modal */}
