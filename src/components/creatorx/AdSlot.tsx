@@ -42,13 +42,49 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
   } = useCreatorX();
 
   const [consentRevision, setConsentRevision] = useState(0);
+  const [hasLiveCreative, setHasLiveCreative] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return typeof window.matchMedia === 'function'
+        ? window.matchMedia('(min-width: 820px)').matches
+        : window.innerWidth >= 820;
+    } catch {
+      return false;
+    }
+  });
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onConsentUpdate = () => setConsentRevision((n) => n + 1);
     window.addEventListener(CONSENT_UPDATED_EVENT, onConsentUpdate);
-    return () => window.removeEventListener(CONSENT_UPDATED_EVENT, onConsentUpdate);
+
+    let mql: MediaQueryList | null = null;
+    const handleMediaChange = () => {
+      try {
+        setIsDesktopViewport(
+          mql ? mql.matches : window.innerWidth >= 820
+        );
+      } catch {
+        // Ignore viewport read error
+      }
+    };
+
+    if (typeof window.matchMedia === 'function') {
+      mql = window.matchMedia('(min-width: 820px)');
+      setIsDesktopViewport(mql.matches);
+      if (typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', handleMediaChange);
+      }
+    }
+
+    return () => {
+      window.removeEventListener(CONSENT_UPDATED_EVENT, onConsentUpdate);
+      if (mql && typeof mql.removeEventListener === 'function') {
+        mql.removeEventListener('change', handleMediaChange);
+      }
+    };
   }, []);
 
   const { assignment, decision, config } = useMemo(() => {
@@ -121,7 +157,9 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     });
 
     const netConfig = resolveAdNetworkConfig();
-    const slotAssignment = resolvePlacementAssignment(placement, netConfig, evalDecision);
+    const slotAssignment = resolvePlacementAssignment(placement, netConfig, evalDecision, {
+      isDesktopViewport
+    });
 
     return {
       assignment: slotAssignment,
@@ -143,25 +181,89 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     competitionEntries,
     sounds.length,
     privacySettings.personalizedAds,
-    consentRevision
+    consentRevision,
+    isDesktopViewport
   ]);
+
+  const adSignature =
+    decision.eligible && assignment.activeNetwork
+      ? [
+          assignment.activeNetwork,
+          placement,
+          assignment.adsenseSlot?.slotId || '',
+          assignment.adsterraZone?.scriptUrl || '',
+          assignment.adsterraZone?.atOptionsKey || '',
+          assignment.adsterraZone?.containerId || '',
+          String(config.adsterra.enabled)
+        ].join('|')
+      : '';
+
+  const latestContextRef = useRef({
+    assignment,
+    decision,
+    enabled: config.adsterra.enabled,
+    placement
+  });
+  latestContextRef.current = {
+    assignment,
+    decision,
+    enabled: config.adsterra.enabled,
+    placement
+  };
 
   useEffect(() => {
     const el = containerRef.current;
+    setHasLiveCreative(false);
+
+    if (!adSignature) {
+      if (el) clearAdsterraContainer(el);
+      return;
+    }
+
+    const {
+      assignment: currentAssignment,
+      decision: currentDecision,
+      enabled: adsterraEnabled,
+      placement: currentPlacement
+    } = latestContextRef.current;
+
     if (
-      assignment.activeNetwork === 'adsterra' &&
-      assignment.adsterraZone &&
-      decision.eligible &&
+      currentAssignment.activeNetwork === 'adsterra' &&
+      currentAssignment.adsterraZone &&
+      currentDecision.eligible &&
       el
     ) {
+      const checkPopulated = () => {
+        const nonScriptChildren = Array.from(el.children).filter(
+          (node) => node.tagName.toLowerCase() !== 'script'
+        );
+        const rect = el.getBoundingClientRect();
+        const hasVisibleContent =
+          nonScriptChildren.length > 0 &&
+          (rect.height > 12 ||
+            nonScriptChildren.some((node) => {
+              const tag = node.tagName.toLowerCase();
+              return tag === 'iframe' || tag === 'img' || (node.textContent || '').trim().length > 0;
+            }));
+        setHasLiveCreative(hasVisibleContent);
+      };
+
+      const observer =
+        typeof MutationObserver !== 'undefined' ? new MutationObserver(checkPopulated) : null;
+      observer?.observe(el, { childList: true, subtree: true, attributes: true });
+
       void mountAdsterraPlacement({
         containerEl: el,
-        placement,
-        zone: assignment.adsterraZone,
-        decision,
-        enabled: config.adsterra.enabled
+        placement: currentPlacement,
+        zone: currentAssignment.adsterraZone,
+        decision: currentDecision,
+        enabled: adsterraEnabled
+      }).then(() => {
+        checkPopulated();
       });
+
       return () => {
+        observer?.disconnect();
         clearAdsterraContainer(el);
       };
     }
@@ -171,34 +273,45 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     }
 
     if (
-      assignment.activeNetwork === 'adsense' &&
-      assignment.adsenseSlot &&
-      decision.eligible &&
+      currentAssignment.activeNetwork === 'adsense' &&
+      currentAssignment.adsenseSlot &&
+      currentDecision.eligible &&
       typeof window !== 'undefined'
     ) {
       try {
         window.adsbygoogle = window.adsbygoogle || [];
         window.adsbygoogle.push({});
+        setHasLiveCreative(true);
       } catch {
         // AdSense push blocked or deferred safely
       }
     }
-  }, [assignment, decision, config.adsterra.enabled, placement]);
+  }, [adSignature]);
 
   if (!decision.eligible || !assignment.activeNetwork) {
     return null;
   }
+
+  const showChrome = assignment.activeNetwork === 'adsense' || hasLiveCreative;
+  const activeKey = assignment.adsterraZone?.atOptionsKey;
 
   return (
     <aside
       aria-label="Advertisement"
       data-ad-network={assignment.activeNetwork}
       data-ad-placement={placement}
-      className={`my-6 py-4 border-y border-neutral-200/80 bg-neutral-50/50 rounded-xl px-3 text-center select-none ${className}`}
+      {...(activeKey ? { 'data-ad-key': activeKey } : {})}
+      className={
+        showChrome
+          ? `my-6 py-4 border-y border-neutral-200/80 bg-neutral-50/50 rounded-xl px-2 sm:px-3 text-center select-none overflow-hidden ${className}`
+          : 'w-full m-0 p-0 border-0 bg-transparent overflow-hidden'
+      }
     >
-      <p className="text-[10px] font-medium uppercase tracking-wider text-neutral-500 mb-2">
-        Advertisement
-      </p>
+      {showChrome && (
+        <p className="text-[10px] font-medium uppercase tracking-wider text-neutral-500 mb-2">
+          Advertisement
+        </p>
+      )}
 
       {assignment.activeNetwork === 'adsense' && assignment.adsenseSlot && (
         <ins
@@ -213,8 +326,11 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
 
       {assignment.activeNetwork === 'adsterra' && assignment.adsterraZone && (
         <div
+          id={assignment.adsterraZone.containerId || undefined}
           ref={containerRef}
-          className="min-h-[90px] w-full flex items-center justify-center overflow-hidden"
+          className={`w-full max-w-full overflow-x-auto flex flex-col items-center justify-center ${
+            hasLiveCreative ? 'min-h-[50px]' : 'min-h-0'
+          }`}
         />
       )}
     </aside>

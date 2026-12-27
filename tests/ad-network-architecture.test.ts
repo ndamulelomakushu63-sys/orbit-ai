@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  REAL_ADSTERRA_BANNER_300X250_KEY,
+  REAL_ADSTERRA_BANNER_300X250_SCRIPT_URL,
+  REAL_ADSTERRA_BANNER_320X50_KEY,
+  REAL_ADSTERRA_BANNER_320X50_SCRIPT_URL,
+  REAL_ADSTERRA_BANNER_728X90_KEY,
+  REAL_ADSTERRA_BANNER_728X90_SCRIPT_URL,
+  REAL_ADSTERRA_NATIVE_CONTAINER_ID,
+  REAL_ADSTERRA_NATIVE_SCRIPT_URL,
   clearRegisteredFutureAdNetworks,
   isValidAdsterraScriptUrl,
   registerFutureAdNetwork,
@@ -36,15 +44,67 @@ const ELIGIBLE_COMMUNITY = evaluateAdEligibility({
   consentState: GRANTED_CONSENT
 });
 
-test('1. Default configuration preserves AdSense, keeps Adsterra & popunders disabled', () => {
+test('1. Default configuration preserves AdSense and activates all 4 real Adsterra units safely', () => {
   clearRegisteredFutureAdNetworks();
   const cfg = resolveAdNetworkConfig({});
-  assert.equal(cfg.primaryMode, 'adsense');
+  assert.equal(cfg.primaryMode, 'auto');
   assert.equal(cfg.adsense.enabled, true);
   assert.equal(cfg.adsense.clientId, 'ca-pub-4390078695601187');
-  assert.equal(cfg.adsterra.enabled, false);
+  assert.equal(cfg.adsterra.enabled, true);
   assert.equal(cfg.adsterra.allowPopunder, false);
   assert.equal(shouldLoadAdSenseForPage(cfg), true);
+
+  // Unit 1: Container Ad on Guides articles
+  assert.equal(
+    cfg.adsterra.placements.guides_article_inline?.scriptUrl,
+    'https://bicea.org/21/aa466d7d801dc68de9433df1e9052b5e'
+  );
+  assert.equal(
+    cfg.adsterra.placements.guides_article_inline?.containerId,
+    'container-aa466d7d801dc68de9433df1e9052b5e'
+  );
+  assert.equal(cfg.adsterra.placements.guides_article_inline?.format, 'native');
+
+  const guidesAssign = resolvePlacementAssignment('guides_article_inline', cfg, ELIGIBLE_COMMUNITY);
+  assert.equal(guidesAssign.activeNetwork, 'adsterra');
+  assert.equal(guidesAssign.adsterraZone?.scriptUrl, REAL_ADSTERRA_NATIVE_SCRIPT_URL);
+  assert.equal(guidesAssign.adsterraZone?.containerId, REAL_ADSTERRA_NATIVE_CONTAINER_ID);
+
+  // Unit 2: 300x250 Medium Rectangle Banner on Community feed
+  const commAssign = resolvePlacementAssignment('community_between_sections', cfg, ELIGIBLE_COMMUNITY);
+  assert.equal(commAssign.activeNetwork, 'adsterra');
+  assert.equal(commAssign.adsterraZone?.format, 'iframe');
+  assert.equal(commAssign.adsterraZone?.atOptionsKey, REAL_ADSTERRA_BANNER_300X250_KEY);
+  assert.equal(commAssign.adsterraZone?.scriptUrl, REAL_ADSTERRA_BANNER_300X250_SCRIPT_URL);
+  assert.equal(commAssign.adsterraZone?.width, 300);
+  assert.equal(commAssign.adsterraZone?.height, 250);
+
+  // Unit 3 (mobile < 820px) & Unit 4 (desktop >= 820px) on Arena discovery banner
+  const eligibleArena = evaluateAdEligibility({
+    pathname: '/arena',
+    currentTab: 'arena',
+    activeCompetitionsCount: 1,
+    consentState: GRANTED_CONSENT
+  });
+  const arenaMobile = resolvePlacementAssignment('arena_discovery_banner', cfg, eligibleArena, {
+    isDesktopViewport: false
+  });
+  assert.equal(arenaMobile.activeNetwork, 'adsterra');
+  assert.equal(arenaMobile.adsterraZone?.format, 'iframe');
+  assert.equal(arenaMobile.adsterraZone?.atOptionsKey, REAL_ADSTERRA_BANNER_320X50_KEY);
+  assert.equal(arenaMobile.adsterraZone?.scriptUrl, REAL_ADSTERRA_BANNER_320X50_SCRIPT_URL);
+  assert.equal(arenaMobile.adsterraZone?.width, 320);
+  assert.equal(arenaMobile.adsterraZone?.height, 50);
+
+  const arenaDesktop = resolvePlacementAssignment('arena_discovery_banner', cfg, eligibleArena, {
+    isDesktopViewport: true
+  });
+  assert.equal(arenaDesktop.activeNetwork, 'adsterra');
+  assert.equal(arenaDesktop.adsterraZone?.format, 'iframe');
+  assert.equal(arenaDesktop.adsterraZone?.atOptionsKey, REAL_ADSTERRA_BANNER_728X90_KEY);
+  assert.equal(arenaDesktop.adsterraZone?.scriptUrl, REAL_ADSTERRA_BANNER_728X90_SCRIPT_URL);
+  assert.equal(arenaDesktop.adsterraZone?.width, 728);
+  assert.equal(arenaDesktop.adsterraZone?.height, 90);
 });
 
 test('2. Independent network switches and strict single-network mutual exclusion per placement', () => {
@@ -78,16 +138,24 @@ test('2. Independent network switches and strict single-network mutual exclusion
   assert.equal(arenaAssign.activeNetwork, null);
   assert.equal(arenaAssign.reason, 'disabled_by_placement_override');
 
-  // Auto mode falls back cleanly to Adsterra when no manual AdSense slot is configured
+  // Auto mode prioritizes manual AdSense slot when present and falls back to Adsterra otherwise
   const autoCfg = resolveAdNetworkConfig({
     VITE_PRIMARY_AD_NETWORK: 'auto',
     VITE_ADSENSE_ENABLED: 'true',
-    VITE_ADSTERRA_ENABLED: 'true',
-    VITE_ADSTERRA_BANNER_SCRIPT_URL: 'https://cdn.adsterra-example.com/banner/invoke.js'
+    VITE_ADSENSE_SLOT_GUIDES: '5544332211',
+    VITE_ADSTERRA_ENABLED: 'true'
   });
-  const autoAssign = resolvePlacementAssignment('community_between_sections', autoCfg, ELIGIBLE_COMMUNITY);
-  assert.equal(autoAssign.activeNetwork, 'adsterra');
-  assert.equal(autoAssign.adsenseSlot, undefined);
+  const autoCommunity = resolvePlacementAssignment('community_between_sections', autoCfg, ELIGIBLE_COMMUNITY);
+  assert.equal(autoCommunity.activeNetwork, 'adsterra');
+  assert.equal(autoCommunity.adsenseSlot, undefined);
+  const autoGuides = resolvePlacementAssignment('guides_article_inline', autoCfg, ELIGIBLE_COMMUNITY);
+  assert.equal(autoGuides.activeNetwork, 'adsense');
+  assert.equal(autoGuides.adsterraZone, undefined);
+
+  // Explicit Adsterra disable switch keeps AdSense untouched
+  const adsterraOffCfg = resolveAdNetworkConfig({ VITE_ADSTERRA_ENABLED: 'false' });
+  assert.equal(adsterraOffCfg.adsterra.enabled, false);
+  assert.equal(shouldLoadAdSenseForPage(adsterraOffCfg), true);
 
   // Future network registration works cleanly without modifying core arbiter
   registerFutureAdNetwork({ id: 'medianet', label: 'Media.net', enabled: true });
@@ -100,7 +168,11 @@ test('2. Independent network switches and strict single-network mutual exclusion
   clearRegisteredFutureAdNetworks();
 });
 
-test('3. Adsterra script URL validation rejects insecure, malformed, local, and placeholder URLs', () => {
+test('3. Adsterra script URL validation accepts all 4 real bicea.org units and rejects insecure/malformed URLs', () => {
+  assert.equal(isValidAdsterraScriptUrl(REAL_ADSTERRA_NATIVE_SCRIPT_URL), true);
+  assert.equal(isValidAdsterraScriptUrl(REAL_ADSTERRA_BANNER_300X250_SCRIPT_URL), true);
+  assert.equal(isValidAdsterraScriptUrl(REAL_ADSTERRA_BANNER_320X50_SCRIPT_URL), true);
+  assert.equal(isValidAdsterraScriptUrl(REAL_ADSTERRA_BANNER_728X90_SCRIPT_URL), true);
   assert.equal(isValidAdsterraScriptUrl('https://pl12345.highperformanceformat.com/abc/invoke.js'), true);
   assert.equal(isValidAdsterraScriptUrl('http://insecure.example.com/invoke.js'), false);
   assert.equal(isValidAdsterraScriptUrl('javascript:alert(1)'), false);
@@ -124,7 +196,20 @@ test('4. shouldLoadAdSenseForPage respects explicit disable and exclusive Adster
   assert.equal(shouldLoadAdSenseForPage(adsterraOnlyCfg), false);
 });
 
-test('5. Prohibited or reported content fails closed for both AdSense and Adsterra', () => {
+test('5. Prohibited, auth, checkout/PayFast, admin, and reported content block both AdSense and Adsterra', () => {
+  const blockedRoutes = ['/login', '/register', '/mobile', '/checkout', '/payment', '/admin'];
+  const cfg = resolveAdNetworkConfig({});
+
+  for (const route of blockedRoutes) {
+    const d = evaluateAdEligibility({
+      pathname: route,
+      consentState: GRANTED_CONSENT
+    });
+    assert.equal(d.eligible, false, route);
+    const assign = resolvePlacementAssignment('community_between_sections', cfg, d);
+    assert.equal(assign.activeNetwork, null, route);
+  }
+
   const reportedDecision = evaluateAdEligibility({
     pathname: '/',
     currentTab: 'home',
@@ -137,34 +222,44 @@ test('5. Prohibited or reported content fails closed for both AdSense and Adster
   assert.equal(reportedDecision.allowAdScriptLoad, false);
   assert.equal(reportedDecision.reason, 'blocked_prohibited_or_reported_content');
 
-  const cfg = resolveAdNetworkConfig({
-    VITE_PRIMARY_AD_NETWORK: 'adsterra',
-    VITE_ADSTERRA_ENABLED: 'true',
-    VITE_ADSTERRA_BANNER_SCRIPT_URL: 'https://cdn.adsterra-example.com/banner/invoke.js'
-  });
   const blockedAssign = resolvePlacementAssignment('community_between_sections', cfg, reportedDecision);
   assert.equal(blockedAssign.activeNetwork, null);
   assert.equal(blockedAssign.reason, 'blocked_prohibited_or_reported_content');
 });
 
-test('6. mountAdsterraPlacement enforces eligibility/consent and prevents duplicate native scripts', async () => {
+test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, and loads native script once', async () => {
   resetAdsterraLoaderStateForTests();
 
-  const makeContainer = () => {
+  const makeContainer = (initialId = '') => {
     const children: any[] = [];
+    const attrs: Record<string, string> = {};
     return {
+      id: initialId,
       children,
+      setAttribute(k: string, v: string) {
+        attrs[k] = v;
+      },
+      getAttribute(k: string) {
+        return attrs[k];
+      },
       appendChild(node: any) {
         children.push(node);
       },
       replaceChildren() {
         children.length = 0;
       }
-    } as unknown as HTMLElement & { children: any[] };
+    } as unknown as HTMLElement & { children: any[]; attrs?: Record<string, string> };
   };
 
+  const headChildren: any[] = [];
   const createdScripts: any[] = [];
   const fakeDoc = {
+    head: {
+      children: headChildren,
+      appendChild(node: any) {
+        headChildren.push(node);
+      }
+    },
     createElement(tag: string) {
       const attrs: Record<string, string> = {};
       const node: any = {
@@ -185,7 +280,7 @@ test('6. mountAdsterraPlacement enforces eligibility/consent and prevents duplic
     },
     querySelector(selector: string) {
       for (const s of createdScripts) {
-        if (selector.includes(s.src) && s.getAttribute('data-creatorx-adsterra') === 'true') {
+        if (selector.includes(s.src)) {
           return s;
         }
       }
@@ -199,7 +294,7 @@ test('6. mountAdsterraPlacement enforces eligibility/consent and prevents duplic
   (globalThis as any).document = fakeDoc;
 
   try {
-    const container = makeContainer();
+    const container = makeContainer(REAL_ADSTERRA_NATIVE_CONTAINER_ID);
     const deniedDecision = evaluateAdEligibility({
       pathname: '/community',
       currentTab: 'community',
@@ -211,8 +306,8 @@ test('6. mountAdsterraPlacement enforces eligibility/consent and prevents duplic
       containerEl: container,
       placement: 'community_between_sections',
       zone: {
-        scriptUrl: 'https://cdn.adsterra-example.com/native/invoke.js',
-        containerId: 'container-native-1',
+        scriptUrl: REAL_ADSTERRA_NATIVE_SCRIPT_URL,
+        containerId: REAL_ADSTERRA_NATIVE_CONTAINER_ID,
         format: 'native'
       },
       decision: deniedDecision,
@@ -221,29 +316,36 @@ test('6. mountAdsterraPlacement enforces eligibility/consent and prevents duplic
     assert.equal(deniedMount, false);
     assert.equal(createdScripts.length, 0);
 
-    // Valid eligible + consented native mount triggers onload cleanly once
+    // Valid eligible + consented mount attaches exact script once to document.head without duplicating container ID
     const p1 = mountAdsterraPlacement({
       containerEl: container,
       placement: 'guides_article_inline',
       zone: {
-        scriptUrl: 'https://cdn.adsterra-example.com/native/invoke.js',
-        containerId: 'container-native-1',
+        scriptUrl: REAL_ADSTERRA_NATIVE_SCRIPT_URL,
+        containerId: REAL_ADSTERRA_NATIVE_CONTAINER_ID,
         format: 'native'
       },
       decision: ELIGIBLE_COMMUNITY,
       enabled: true
     });
     assert.equal(createdScripts.length, 1);
+    assert.equal(headChildren.length, 1);
+    assert.equal(container.children.length, 0);
+    assert.equal(createdScripts[0].async, true);
+    assert.equal(createdScripts[0].src, 'https://bicea.org/21/aa466d7d801dc68de9433df1e9052b5e');
+    assert.equal(createdScripts[0].getAttribute('fetchpriority'), 'high');
+    assert.equal(createdScripts[0].getAttribute('data-cfasync'), 'false');
+
     createdScripts[0].onload();
     assert.equal(await p1, true);
 
-    // Second mount for same native script must not inject duplicate script tag
+    // Navigating or re-rendering MUST NOT inject a duplicate script tag
     const p2 = await mountAdsterraPlacement({
-      containerEl: container,
-      placement: 'guides_article_inline',
+      containerEl: makeContainer(REAL_ADSTERRA_NATIVE_CONTAINER_ID),
+      placement: 'community_between_sections',
       zone: {
-        scriptUrl: 'https://cdn.adsterra-example.com/native/invoke.js',
-        containerId: 'container-native-1',
+        scriptUrl: REAL_ADSTERRA_NATIVE_SCRIPT_URL,
+        containerId: REAL_ADSTERRA_NATIVE_CONTAINER_ID,
         format: 'native'
       },
       decision: ELIGIBLE_COMMUNITY,
@@ -251,6 +353,7 @@ test('6. mountAdsterraPlacement enforces eligibility/consent and prevents duplic
     });
     assert.equal(p2, true);
     assert.equal(createdScripts.length, 1);
+    assert.equal(headChildren.length, 1);
   } finally {
     (globalThis as any).window = prevWin;
     (globalThis as any).document = prevDoc;
@@ -284,4 +387,163 @@ test('7. Admin moderation API denies unauthenticated / non-admin callers with HT
   await creatorApiHandler(mockReq, mockRes);
   assert.equal(capturedStatus, 403);
   assert.equal(capturedBody?.code, 'FORBIDDEN_ADMIN_ONLY');
+});
+
+test('8. Concurrent iframe banner mounts serialize window.atOptions cleanly without key collisions or duplicate scripts', async () => {
+  resetAdsterraLoaderStateForTests();
+
+  const observedAtOptionsPerScript: Array<{
+    src: string;
+    containerId: string;
+    atOptions: Record<string, unknown>;
+  }> = [];
+  const createdScripts: any[] = [];
+
+  const makeContainer = (id: string) => {
+    const children: any[] = [];
+    const attrs: Record<string, string> = {};
+    return {
+      id,
+      isConnected: true,
+      children,
+      setAttribute(k: string, v: string) {
+        attrs[k] = v;
+      },
+      getAttribute(k: string) {
+        return attrs[k];
+      },
+      appendChild(node: any) {
+        children.push(node);
+        if (node.tagName === 'SCRIPT') {
+          observedAtOptionsPerScript.push({
+            src: node.src,
+            containerId: id,
+            atOptions: { ...((globalThis as any).window.atOptions || {}) }
+          });
+        }
+      },
+      replaceChildren() {
+        children.length = 0;
+      }
+    } as unknown as HTMLElement;
+  };
+
+  const fakeDoc = {
+    head: { appendChild() {} },
+    createElement(tag: string) {
+      const attrs: Record<string, string> = {};
+      const node: any = {
+        tagName: tag.toUpperCase(),
+        id: '',
+        src: '',
+        referrerPolicy: '',
+        setAttribute(k: string, v: string) {
+          attrs[k] = v;
+        },
+        getAttribute(k: string) {
+          return attrs[k];
+        }
+      };
+      if (tag === 'script') createdScripts.push(node);
+      return node;
+    },
+    querySelector(selector: string) {
+      for (const s of createdScripts) {
+        if (s.src && selector.includes(s.src)) return s;
+      }
+      return null;
+    }
+  };
+
+  const prevWin = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).window = {};
+  (globalThis as any).document = fakeDoc;
+
+  try {
+    const cfg = resolveAdNetworkConfig({});
+    const eligibleArena = evaluateAdEligibility({
+      pathname: '/arena',
+      currentTab: 'arena',
+      activeCompetitionsCount: 1,
+      consentState: GRANTED_CONSENT
+    });
+
+    const unit2 = resolvePlacementAssignment('community_between_sections', cfg, ELIGIBLE_COMMUNITY).adsterraZone!;
+    const unit3 = resolvePlacementAssignment('arena_discovery_banner', cfg, eligibleArena, {
+      isDesktopViewport: false
+    }).adsterraZone!;
+    const unit4 = resolvePlacementAssignment('arena_discovery_banner', cfg, eligibleArena, {
+      isDesktopViewport: true
+    }).adsterraZone!;
+
+    const c2 = makeContainer(unit2.containerId);
+    const c3 = makeContainer(unit3.containerId);
+    const c4 = makeContainer(unit4.containerId);
+
+    // Fire all 3 atOptions banner units concurrently
+    const p2 = mountAdsterraPlacement({
+      containerEl: c2,
+      placement: 'community_between_sections',
+      zone: unit2,
+      decision: ELIGIBLE_COMMUNITY,
+      enabled: true
+    });
+    const p3 = mountAdsterraPlacement({
+      containerEl: c3,
+      placement: 'arena_discovery_banner',
+      zone: unit3,
+      decision: eligibleArena,
+      enabled: true
+    });
+    const p4 = mountAdsterraPlacement({
+      containerEl: c4,
+      placement: 'arena_discovery_banner',
+      zone: unit4,
+      decision: eligibleArena,
+      enabled: true
+    });
+
+    // Wait a microtask tick for the first locked task to execute
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(createdScripts.length, 1);
+    assert.equal(observedAtOptionsPerScript[0].atOptions.key, REAL_ADSTERRA_BANNER_300X250_KEY);
+    assert.equal(observedAtOptionsPerScript[0].atOptions.width, 300);
+    assert.equal(observedAtOptionsPerScript[0].atOptions.height, 250);
+
+    // Complete script 1 -> mutex releases to script 2 (320x50)
+    createdScripts[0].onload();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(createdScripts.length, 2);
+    assert.equal(observedAtOptionsPerScript[1].atOptions.key, REAL_ADSTERRA_BANNER_320X50_KEY);
+    assert.equal(observedAtOptionsPerScript[1].atOptions.width, 320);
+    assert.equal(observedAtOptionsPerScript[1].atOptions.height, 50);
+
+    // Complete script 2 -> mutex releases to script 3 (728x90)
+    createdScripts[1].onload();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(createdScripts.length, 3);
+    assert.equal(observedAtOptionsPerScript[2].atOptions.key, REAL_ADSTERRA_BANNER_728X90_KEY);
+    assert.equal(observedAtOptionsPerScript[2].atOptions.width, 728);
+    assert.equal(observedAtOptionsPerScript[2].atOptions.height, 90);
+
+    // Complete script 3
+    createdScripts[2].onload();
+    const results = await Promise.all([p2, p3, p4]);
+    assert.deepEqual(results, [true, true, true]);
+
+    // Re-mounting Unit 2 must NOT inject a duplicate script tag
+    const p2Dup = await mountAdsterraPlacement({
+      containerEl: makeContainer(unit2.containerId),
+      placement: 'community_between_sections',
+      zone: unit2,
+      decision: ELIGIBLE_COMMUNITY,
+      enabled: true
+    });
+    assert.equal(p2Dup, true);
+    assert.equal(createdScripts.length, 3);
+  } finally {
+    (globalThis as any).window = prevWin;
+    (globalThis as any).document = prevDoc;
+  }
 });

@@ -3,7 +3,11 @@
  *
  * Supports:
  * - Google AdSense (primary preserved integration: ca-pub-4390078695601187)
- * - Adsterra (optional display / native banner zones via verified HTTPS scripts)
+ * - Adsterra Official Production Units:
+ *   1. Container Ad (Guides Articles): aa466d7d801dc68de9433df1e9052b5e
+ *   2. 300x250 Banner (Community Feed): cfba0089adcceae0530a53133fc6e6ed
+ *   3. 320x50 Mobile Banner (Arena < 820px): 5a52205379b0ca42eeff5afbc61de9cf
+ *   4. 728x90 Leaderboard Banner (Arena >= 820px): 13158d3c288f218a1f9b24dd8288e69b
  * - Future advertising networks via extensible registry
  *
  * Safety & Compliance Guarantees:
@@ -16,6 +20,30 @@
 
 import { ADSENSE_CLIENT_ID } from '../data/seoConfig';
 import { AdEligibilityDecision } from './adEligibility';
+
+// Official Adsterra Unit 1 — Container Ad
+export const REAL_ADSTERRA_NATIVE_SCRIPT_URL =
+  'https://bicea.org/21/aa466d7d801dc68de9433df1e9052b5e';
+export const REAL_ADSTERRA_NATIVE_CONTAINER_ID =
+  'container-aa466d7d801dc68de9433df1e9052b5e';
+
+// Official Adsterra Unit 2 — 300x250 Medium Rectangle Banner
+export const REAL_ADSTERRA_BANNER_300X250_KEY =
+  'cfba0089adcceae0530a53133fc6e6ed';
+export const REAL_ADSTERRA_BANNER_300X250_SCRIPT_URL =
+  'https://bicea.org/22/cfba0089adcceae0530a53133fc6e6ed';
+
+// Official Adsterra Unit 3 — 320x50 Mobile Banner
+export const REAL_ADSTERRA_BANNER_320X50_KEY =
+  '5a52205379b0ca42eeff5afbc61de9cf';
+export const REAL_ADSTERRA_BANNER_320X50_SCRIPT_URL =
+  'https://bicea.org/22/5a52205379b0ca42eeff5afbc61de9cf';
+
+// Official Adsterra Unit 4 — 728x90 Leaderboard Banner
+export const REAL_ADSTERRA_BANNER_728X90_KEY =
+  '13158d3c288f218a1f9b24dd8288e69b';
+export const REAL_ADSTERRA_BANNER_728X90_SCRIPT_URL =
+  'https://bicea.org/22/13158d3c288f218a1f9b24dd8288e69b';
 
 export type AdNetworkId = 'adsense' | 'adsterra' | (string & {});
 
@@ -31,7 +59,8 @@ export type AdPlacementNetworkOverride = AdNetworkId | 'none';
 export interface AdsterraZoneConfig {
   scriptUrl: string;
   containerId: string;
-  format: 'banner' | 'native';
+  format: 'native' | 'iframe';
+  atOptionsKey?: string;
   width?: number;
   height?: number;
 }
@@ -54,9 +83,22 @@ export interface MultiAdNetworkConfig {
     enabled: boolean;
     allowPopunder: boolean;
     placements: Partial<Record<AdPlacementId, AdsterraZoneConfig>>;
+    responsivePlacements: Partial<
+      Record<
+        AdPlacementId,
+        {
+          mobile?: AdsterraZoneConfig;
+          desktop?: AdsterraZoneConfig;
+        }
+      >
+    >;
   };
   placementOverrides: Partial<Record<AdPlacementId, AdPlacementNetworkOverride>>;
   futureNetworks: Record<string, FutureAdNetworkDefinition>;
+}
+
+export interface PlacementViewportContext {
+  isDesktopViewport?: boolean;
 }
 
 export interface ResolvedPlacementAssignment {
@@ -170,12 +212,20 @@ function cleanContainerId(raw: string): string {
   return /^[a-zA-Z0-9_-]{4,100}$/.test(trimmed) ? trimmed : '';
 }
 
-function buildAdsterraZone(
+function cleanAtOptionsKey(raw: string): string {
+  const trimmed = cleanStr(raw);
+  return /^[a-zA-Z0-9_-]{8,80}$/.test(trimmed) ? trimmed : '';
+}
+
+function extractKeyFromUrl(url: string): string {
+  const parts = url.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  return cleanAtOptionsKey(last);
+}
+
+function buildNativeAdsterraZone(
   scriptUrlRaw: string,
-  containerIdRaw: string,
-  format: 'banner' | 'native',
-  width?: number,
-  height?: number
+  containerIdRaw: string
 ): AdsterraZoneConfig | undefined {
   const scriptUrl = cleanStr(scriptUrlRaw);
   if (!isValidAdsterraScriptUrl(scriptUrl)) return undefined;
@@ -183,9 +233,30 @@ function buildAdsterraZone(
   return {
     scriptUrl,
     containerId,
-    format,
-    ...(width ? { width } : {}),
-    ...(height ? { height } : {})
+    format: 'native'
+  };
+}
+
+function buildIframeAdsterraZone(params: {
+  scriptUrlRaw: string;
+  keyRaw: string;
+  width: number;
+  height: number;
+  containerIdRaw?: string;
+}): AdsterraZoneConfig | undefined {
+  const scriptUrl = cleanStr(params.scriptUrlRaw);
+  if (!isValidAdsterraScriptUrl(scriptUrl)) return undefined;
+  const atOptionsKey = cleanAtOptionsKey(params.keyRaw) || extractKeyFromUrl(scriptUrl);
+  if (!atOptionsKey) return undefined;
+  const containerId =
+    cleanContainerId(params.containerIdRaw || '') || `adsterra-banner-${atOptionsKey}`;
+  return {
+    scriptUrl,
+    containerId,
+    format: 'iframe',
+    atOptionsKey,
+    width: params.width,
+    height: params.height
   };
 }
 
@@ -194,7 +265,7 @@ function parsePrimaryMode(raw: string): AdPrimaryMode {
   if (lower === 'adsense' || lower === 'adsterra' || lower === 'auto' || lower === 'split_by_placement') {
     return lower;
   }
-  return 'adsense';
+  return 'auto';
 }
 
 function parsePlacementOverride(raw: string): AdPlacementNetworkOverride | undefined {
@@ -210,42 +281,72 @@ export function resolveAdNetworkConfig(
   const env = readEnvMap(envOverride);
 
   const adsenseEnabled = parseBoolDefaultTrue(cleanStr(env.VITE_ADSENSE_ENABLED));
-  const adsterraEnabled = parseBoolDefaultFalse(cleanStr(env.VITE_ADSTERRA_ENABLED));
+  const adsterraEnabled = parseBoolDefaultTrue(cleanStr(env.VITE_ADSTERRA_ENABLED));
   const allowPopunder = parseBoolDefaultFalse(cleanStr(env.VITE_ADSTERRA_ALLOW_POPUNDER));
 
-  const sharedBannerScript = cleanStr(env.VITE_ADSTERRA_BANNER_SCRIPT_URL);
-  const sharedBannerContainer = cleanStr(env.VITE_ADSTERRA_BANNER_CONTAINER_ID);
-  const sharedNativeScript = cleanStr(env.VITE_ADSTERRA_NATIVE_SCRIPT_URL);
-  const sharedNativeContainer = cleanStr(env.VITE_ADSTERRA_NATIVE_CONTAINER_ID);
-
-  const communityZone = buildAdsterraZone(
-    cleanStr(env.VITE_ADSTERRA_COMMUNITY_SCRIPT_URL) || sharedBannerScript,
-    cleanStr(env.VITE_ADSTERRA_COMMUNITY_CONTAINER_ID) || sharedBannerContainer,
-    'banner',
-    728,
-    90
+  // Unit 1 — Official Container Ad (Guides Articles)
+  const guidesZone = buildNativeAdsterraZone(
+    cleanStr(env.VITE_ADSTERRA_GUIDES_SCRIPT_URL) ||
+      cleanStr(env.VITE_ADSTERRA_NATIVE_SCRIPT_URL) ||
+      REAL_ADSTERRA_NATIVE_SCRIPT_URL,
+    cleanStr(env.VITE_ADSTERRA_GUIDES_CONTAINER_ID) ||
+      cleanStr(env.VITE_ADSTERRA_NATIVE_CONTAINER_ID) ||
+      REAL_ADSTERRA_NATIVE_CONTAINER_ID
   );
 
-  const guidesZone = buildAdsterraZone(
-    cleanStr(env.VITE_ADSTERRA_GUIDES_SCRIPT_URL) || sharedNativeScript || sharedBannerScript,
-    cleanStr(env.VITE_ADSTERRA_GUIDES_CONTAINER_ID) || sharedNativeContainer || sharedBannerContainer,
-    sharedNativeScript ? 'native' : 'banner',
-    728,
-    90
-  );
+  // Unit 2 — Official 300x250 Medium Rectangle Banner (Community Discovery Feed)
+  const explicitCommunityScript =
+    cleanStr(env.VITE_ADSTERRA_COMMUNITY_SCRIPT_URL) ||
+    cleanStr(env.VITE_ADSTERRA_300X250_SCRIPT_URL);
+  const explicitCommunityContainer = cleanStr(env.VITE_ADSTERRA_COMMUNITY_CONTAINER_ID);
+  const communityZone =
+    cleanStr(env.VITE_ADSTERRA_COMMUNITY_SCRIPT_URL) && explicitCommunityContainer
+      ? buildNativeAdsterraZone(cleanStr(env.VITE_ADSTERRA_COMMUNITY_SCRIPT_URL), explicitCommunityContainer)
+      : buildIframeAdsterraZone({
+          scriptUrlRaw: explicitCommunityScript || REAL_ADSTERRA_BANNER_300X250_SCRIPT_URL,
+          keyRaw:
+            cleanStr(env.VITE_ADSTERRA_300X250_KEY) || REAL_ADSTERRA_BANNER_300X250_KEY,
+          width: 300,
+          height: 250,
+          containerIdRaw: explicitCommunityContainer
+        });
 
-  const arenaZone = buildAdsterraZone(
-    cleanStr(env.VITE_ADSTERRA_ARENA_SCRIPT_URL) || sharedBannerScript,
-    cleanStr(env.VITE_ADSTERRA_ARENA_CONTAINER_ID) || sharedBannerContainer,
-    'banner',
-    728,
-    90
-  );
+  // Unit 3 — Official 320x50 Mobile Banner (Arena Discovery < 820px)
+  const arenaMobileZone = buildIframeAdsterraZone({
+    scriptUrlRaw:
+      cleanStr(env.VITE_ADSTERRA_MOBILE_320X50_SCRIPT_URL) ||
+      REAL_ADSTERRA_BANNER_320X50_SCRIPT_URL,
+    keyRaw:
+      cleanStr(env.VITE_ADSTERRA_MOBILE_320X50_KEY) || REAL_ADSTERRA_BANNER_320X50_KEY,
+    width: 320,
+    height: 50
+  });
+
+  // Unit 4 — Official 728x90 Leaderboard Banner (Arena Discovery >= 820px)
+  const arenaDesktopZone = buildIframeAdsterraZone({
+    scriptUrlRaw:
+      cleanStr(env.VITE_ADSTERRA_ARENA_SCRIPT_URL) ||
+      cleanStr(env.VITE_ADSTERRA_DESKTOP_728X90_SCRIPT_URL) ||
+      REAL_ADSTERRA_BANNER_728X90_SCRIPT_URL,
+    keyRaw:
+      cleanStr(env.VITE_ADSTERRA_DESKTOP_728X90_KEY) || REAL_ADSTERRA_BANNER_728X90_KEY,
+    width: 728,
+    height: 90,
+    containerIdRaw: cleanStr(env.VITE_ADSTERRA_ARENA_CONTAINER_ID)
+  });
 
   const adsterraPlacements: Partial<Record<AdPlacementId, AdsterraZoneConfig>> = {};
   if (communityZone) adsterraPlacements.community_between_sections = communityZone;
   if (guidesZone) adsterraPlacements.guides_article_inline = guidesZone;
-  if (arenaZone) adsterraPlacements.arena_discovery_banner = arenaZone;
+  if (arenaMobileZone) adsterraPlacements.arena_discovery_banner = arenaMobileZone;
+
+  const responsivePlacements: MultiAdNetworkConfig['adsterra']['responsivePlacements'] = {};
+  if (arenaMobileZone || arenaDesktopZone) {
+    responsivePlacements.arena_discovery_banner = {
+      ...(arenaMobileZone ? { mobile: arenaMobileZone } : {}),
+      ...(arenaDesktopZone ? { desktop: arenaDesktopZone } : {})
+    };
+  }
 
   const adsenseSlots: Partial<Record<AdPlacementId, string>> = {};
   if (cleanStr(env.VITE_ADSENSE_SLOT_COMMUNITY)) {
@@ -281,11 +382,29 @@ export function resolveAdNetworkConfig(
     adsterra: {
       enabled: adsterraEnabled,
       allowPopunder,
-      placements: adsterraPlacements
+      placements: adsterraPlacements,
+      responsivePlacements
     },
     placementOverrides,
     futureNetworks
   };
+}
+
+function selectAdsterraZoneForPlacement(
+  placement: AdPlacementId,
+  config: MultiAdNetworkConfig,
+  viewport?: PlacementViewportContext
+): AdsterraZoneConfig | undefined {
+  const responsive = config.adsterra.responsivePlacements[placement];
+  if (responsive) {
+    if (viewport?.isDesktopViewport && responsive.desktop) {
+      return responsive.desktop;
+    }
+    if (!viewport?.isDesktopViewport && responsive.mobile) {
+      return responsive.mobile;
+    }
+  }
+  return config.adsterra.placements[placement];
 }
 
 /**
@@ -295,7 +414,8 @@ export function resolveAdNetworkConfig(
 export function resolvePlacementAssignment(
   placement: AdPlacementId,
   config: MultiAdNetworkConfig,
-  decision: AdEligibilityDecision
+  decision: AdEligibilityDecision,
+  viewport?: PlacementViewportContext
 ): ResolvedPlacementAssignment {
   if (!decision.eligible) {
     return {
@@ -357,7 +477,7 @@ export function resolvePlacementAssignment(
         lastReason = 'adsterra_disabled';
         continue;
       }
-      const zone = config.adsterra.placements[placement];
+      const zone = selectAdsterraZoneForPlacement(placement, config, viewport);
       if (!zone) {
         lastReason = 'adsterra_zone_not_configured';
         continue;
