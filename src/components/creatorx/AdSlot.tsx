@@ -57,8 +57,10 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onConsentUpdate = () => setConsentRevision((n) => n + 1);
-    window.addEventListener(CONSENT_UPDATED_EVENT, onConsentUpdate);
+    const onStateRevision = () => setConsentRevision((n) => n + 1);
+    window.addEventListener(CONSENT_UPDATED_EVENT, onStateRevision);
+    window.addEventListener('creatorx:route-synced', onStateRevision);
+    window.addEventListener('popstate', onStateRevision);
 
     let mql: MediaQueryList | null = null;
     const handleMediaChange = () => {
@@ -80,7 +82,9 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     }
 
     return () => {
-      window.removeEventListener(CONSENT_UPDATED_EVENT, onConsentUpdate);
+      window.removeEventListener(CONSENT_UPDATED_EVENT, onStateRevision);
+      window.removeEventListener('creatorx:route-synced', onStateRevision);
+      window.removeEventListener('popstate', onStateRevision);
       if (mql && typeof mql.removeEventListener === 'function') {
         mql.removeEventListener('change', handleMediaChange);
       }

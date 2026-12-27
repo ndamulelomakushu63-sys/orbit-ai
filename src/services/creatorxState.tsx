@@ -2145,6 +2145,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         '',
         `${targetPath}${searchSuffix}`
       );
+      window.dispatchEvent(new Event('creatorx:route-synced'));
     }
 
     const currentOrigin =

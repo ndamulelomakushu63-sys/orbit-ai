@@ -18,6 +18,12 @@ import {
 } from '../src/services/adNetworkConfig';
 import { AdConsentState, evaluateAdEligibility } from '../src/services/adEligibility';
 import {
+  CONSENT_UPDATED_EVENT,
+  applyAdSenseRoutePolicy,
+  getCurrentConsentState,
+  saveConsentDecision
+} from '../src/services/adSenseManager';
+import {
   mountAdsterraPlacement,
   resetAdsterraLoaderStateForTests
 } from '../src/services/adsterraManager';
@@ -543,6 +549,155 @@ test('8. Concurrent iframe banner mounts serialize window.atOptions cleanly with
     assert.equal(p2Dup, true);
     assert.equal(createdScripts.length, 3);
   } finally {
+    (globalThis as any).window = prevWin;
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+test('9. SPA transition from Home to Arena Hub (pre-pushState) and Arena aliases resolve cleanly without blocked_unknown_route', () => {
+  const prePushStateArena = evaluateAdEligibility({
+    pathname: '/',
+    currentTab: 'arena',
+    activeCompetitionsCount: 2,
+    consentState: GRANTED_CONSENT
+  });
+  assert.equal(prePushStateArena.eligible, true);
+  assert.equal(prePushStateArena.reason, 'eligible_arena_hub');
+
+  const compAlias = evaluateAdEligibility({
+    pathname: '/competitions',
+    currentTab: 'arena',
+    activeCompetitionsCount: 2,
+    consentState: GRANTED_CONSENT
+  });
+  assert.equal(compAlias.eligible, true);
+  assert.equal(compAlias.reason, 'eligible_arena_hub');
+
+  const upcomingDetail = evaluateAdEligibility({
+    pathname: '/',
+    currentTab: 'arena',
+    activeCompetitionsCount: 2,
+    selectedCompetitionStatus: 'upcoming',
+    selectedCompetitionHasEntries: false,
+    consentState: GRANTED_CONSENT
+  });
+  assert.equal(upcomingDetail.eligible, false);
+  assert.equal(upcomingDetail.reason, 'blocked_upcoming_competition');
+});
+
+test('10. Allow Advertising activates Consent Mode + Adsterra/AdSense in non-CMP regions while preserving EEA/UK privacy denial', () => {
+  const prevWin = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const prevTZ = Intl.DateTimeFormat;
+
+  const storage = new Map<string, string>();
+  const gtagCalls: unknown[][] = [];
+  const dispatchedEvents: string[] = [];
+  const headScripts: any[] = [];
+
+  const mockWindow: any = {
+    localStorage: {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, v)
+    },
+    dataLayer: [],
+    gtag: (...args: unknown[]) => gtagCalls.push(args),
+    adsbygoogle: [],
+    dispatchEvent: (ev: { type?: string }) => {
+      dispatchedEvents.push(ev?.type || 'unknown');
+      return true;
+    }
+  };
+  const mockDoc: any = {
+    documentElement: { dataset: {} },
+    head: {
+      appendChild: (node: any) => headScripts.push(node)
+    },
+    createElement: (tag: string) => {
+      const attrs: Record<string, string> = {};
+      return {
+        tagName: tag.toUpperCase(),
+        src: '',
+        setAttribute: (k: string, v: string) => { attrs[k] = v; },
+        getAttribute: (k: string) => attrs[k]
+      };
+    },
+    querySelector: () => null
+  };
+
+  (globalThis as any).window = mockWindow;
+  (globalThis as any).document = mockDoc;
+
+  try {
+    // A. Non-CMP region (Africa/Johannesburg): unset starts denied -> Allow Advertising activates ads
+    (Intl as any).DateTimeFormat = () => ({ resolvedOptions: () => ({ timeZone: 'Africa/Johannesburg' }) });
+
+    const beforeDecision = evaluateAdEligibility({
+      pathname: '/arena',
+      currentTab: 'arena',
+      activeCompetitionsCount: 2,
+      consentState: getCurrentConsentState(false)
+    });
+    assert.equal(beforeDecision.eligible, false);
+    assert.equal(beforeDecision.reason, 'blocked_consent_unset');
+
+    saveConsentDecision('granted', true);
+    assert.equal(storage.get('creatorx_cookie_consent'), 'granted');
+    assert.ok(dispatchedEvents.includes(CONSENT_UPDATED_EVENT));
+
+    const lastConsentCall = gtagCalls[gtagCalls.length - 1] as [string, string, Record<string, string>];
+    assert.equal(lastConsentCall[0], 'consent');
+    assert.equal(lastConsentCall[1], 'update');
+    assert.equal(lastConsentCall[2].ad_storage, 'granted');
+    assert.equal(lastConsentCall[2].analytics_storage, 'denied');
+
+    const afterAllowConsent = getCurrentConsentState(true);
+    const afterArenaDecision = applyAdSenseRoutePolicy({
+      pathname: '/arena',
+      currentTab: 'arena',
+      activeCompetitionsCount: 2,
+      consentState: afterAllowConsent
+    });
+    assert.equal(afterArenaDecision.eligible, true);
+    assert.equal(afterArenaDecision.allowAdScriptLoad, true);
+    assert.equal(mockWindow.adsbygoogle.pauseAdRequests, 0);
+
+    const cfg = resolveAdNetworkConfig({});
+    const arenaAssign = resolvePlacementAssignment('arena_discovery_banner', cfg, afterArenaDecision, {
+      isDesktopViewport: false
+    });
+    assert.equal(arenaAssign.activeNetwork, 'adsterra');
+    assert.equal(arenaAssign.adsterraZone?.atOptionsKey, REAL_ADSTERRA_BANNER_320X50_KEY);
+
+    // Essential Only revokes consent back to denied
+    saveConsentDecision('essential', false);
+    const essentialCall = gtagCalls[gtagCalls.length - 1] as [string, string, Record<string, string>];
+    assert.equal(essentialCall[2].ad_storage, 'denied');
+    const essentialDecision = evaluateAdEligibility({
+      pathname: '/guides/getting-started',
+      currentTab: 'guides',
+      selectedGuide: { slug: 'getting-started', sectionsCount: 3, wordCount: 400 },
+      consentState: getCurrentConsentState(false)
+    });
+    assert.equal(essentialDecision.eligible, false);
+    assert.equal(essentialDecision.reason, 'blocked_consent_denied');
+
+    // B. CMP-required region (Europe/London): Allow Advertising preserves privacy block without certified CMP
+    (Intl as any).DateTimeFormat = () => ({ resolvedOptions: () => ({ timeZone: 'Europe/London' }) });
+    saveConsentDecision('granted', false);
+    const eeaConsentCall = gtagCalls[gtagCalls.length - 1] as [string, string, Record<string, string>];
+    assert.equal(eeaConsentCall[2].ad_storage, 'denied');
+
+    const eeaDecision = evaluateAdEligibility({
+      pathname: '/arena',
+      currentTab: 'arena',
+      activeCompetitionsCount: 2,
+      consentState: getCurrentConsentState(false)
+    });
+    assert.equal(eeaDecision.eligible, false);
+    assert.equal(eeaDecision.reason, 'blocked_cmp_required');
+  } finally {
+    (Intl as any).DateTimeFormat = prevTZ;
     (globalThis as any).window = prevWin;
     (globalThis as any).document = prevDoc;
   }

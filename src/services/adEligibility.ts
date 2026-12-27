@@ -312,7 +312,16 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
     let routeCategory: AdRouteCategory = 'unknown';
     let contentReason = 'blocked_unknown_route';
 
-    if (pathname === '/' && (!tab || tab === 'home')) {
+    if (
+      (pathname === '/' ||
+        pathname === '/home' ||
+        pathname === '/feed' ||
+        pathname === '/for-you' ||
+        pathname === '/foryou' ||
+        pathname === '/following' ||
+        pathname === '/live') &&
+      (!tab || tab === 'home')
+    ) {
       routeCategory = 'discovery';
       const videoCount = typeof input.publicVideosCount === 'number' ? input.publicVideosCount : 0;
       if (videoCount > 0 || input.hasGenuinePublisherContent === true) {
@@ -359,7 +368,14 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
       } else {
         return blockedDecision('blocked_empty_community', routeCategory);
       }
-    } else if (pathname === '/arena' && (!tab || tab === 'arena')) {
+    } else if (
+      (pathname === '/arena' ||
+        pathname === '/competitions' ||
+        pathname === '/tournaments' ||
+        tab === 'arena') &&
+      !pathname.startsWith('/arena/') &&
+      !input.selectedCompetitionStatus
+    ) {
       routeCategory = 'discovery';
       const activeCount =
         typeof input.activeCompetitionsCount === 'number' ? input.activeCompetitionsCount : 0;
@@ -369,7 +385,10 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
       } else {
         return blockedDecision('blocked_empty_arena', routeCategory);
       }
-    } else if (pathname.startsWith('/arena/')) {
+    } else if (
+      pathname.startsWith('/arena/') ||
+      (tab === 'arena' && Boolean(input.selectedCompetitionStatus))
+    ) {
       routeCategory = 'discovery';
       const status = String(input.selectedCompetitionStatus || '').toLowerCase();
       if (status === 'upcoming') {

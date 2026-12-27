@@ -37,9 +37,15 @@ export const AdSenseRouteGuard: React.FC = () => {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const handleConsentChange = () => setConsentRevision((n) => n + 1);
-    window.addEventListener(CONSENT_UPDATED_EVENT, handleConsentChange);
-    return () => window.removeEventListener(CONSENT_UPDATED_EVENT, handleConsentChange);
+    const handlePolicyRefresh = () => setConsentRevision((n) => n + 1);
+    window.addEventListener(CONSENT_UPDATED_EVENT, handlePolicyRefresh);
+    window.addEventListener('creatorx:route-synced', handlePolicyRefresh);
+    window.addEventListener('popstate', handlePolicyRefresh);
+    return () => {
+      window.removeEventListener(CONSENT_UPDATED_EVENT, handlePolicyRefresh);
+      window.removeEventListener('creatorx:route-synced', handlePolicyRefresh);
+      window.removeEventListener('popstate', handlePolicyRefresh);
+    };
   }, []);
 
   useEffect(() => {
