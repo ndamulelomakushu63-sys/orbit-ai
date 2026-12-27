@@ -53,6 +53,7 @@ declare global {
 let scriptLoadPromise: Promise<boolean> | null = null;
 let scriptLoadFailed = false;
 let lastDecision: AdEligibilityDecision | null = null;
+let memoryConsentDecision: AdConsentDecision = 'unset';
 
 function ensureGtagStub(): void {
   if (typeof window === 'undefined') return;
@@ -114,7 +115,7 @@ export function readStoredConsentDecision(): AdConsentDecision {
     if (raw === 'essential' || raw === 'denied') return 'essential';
     return 'unset';
   } catch {
-    return 'unset';
+    return memoryConsentDecision;
   }
 }
 
@@ -154,8 +155,10 @@ export function saveConsentDecision(decision: Exclude<AdConsentDecision, 'unset'
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(CONSENT_STORAGE_KEY, decision);
+    memoryConsentDecision = decision;
   } catch {
-    // Storage may be blocked in private browsing modes
+    // Storage may be blocked in strict private browsing modes; retain session decision in memory
+    memoryConsentDecision = decision;
   }
   const state: AdConsentState = {
     decision,

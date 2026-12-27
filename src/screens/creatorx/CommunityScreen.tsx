@@ -290,8 +290,8 @@ export const CommunityScreen: React.FC = () => {
           </section>
         )}
 
-        {/* Non-intrusive, consent-gated placement (renders null unless eligible & configured) */}
-        {!searchQuery && <AdSlot placement="community_between_sections" />}
+        {/* Non-intrusive, consent-gated placement between sections when videos exist */}
+        {!searchQuery && videos.length > 0 && <AdSlot placement="community_between_sections" />}
 
         {/* Community Videos Feed */}
         <section className="space-y-3">
@@ -449,6 +449,7 @@ export const CommunityScreen: React.FC = () => {
                 <ArrowRight className="w-3.5 h-3.5 stroke-[1.75]" />
               </a>
             </div>
+            {videos.length === 0 && <AdSlot placement="community_between_sections" />}
           </section>
         )}
       </div>

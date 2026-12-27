@@ -69,8 +69,8 @@ export const CookieConsentBanner: React.FC = () => {
         <div className="flex items-start gap-2.5 min-w-0">
           <Cookie className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
           <p className="text-xs text-neutral-900 leading-relaxed">
-            Creator X uses essential browser storage for sign-in, security, and Arena voting integrity. Google AdSense and configured advertising partners are denied by default and load only on eligible public content pages after consent
-            {cmpRestricted ? ' (disabled in EEA/UK/Switzerland until a Google-certified CMP is active)' : ''}.{' '}
+            Creator X uses essential browser storage for sign-in, security, and Arena voting integrity. Advertising scripts are disabled by default and load on eligible public pages only after you choose Allow Advertising
+            {cmpRestricted ? ' (Google AdSense additionally remains paused in EEA/UK/Switzerland until a certified CMP is active)' : ''}.{' '}
             <a
               href="/cookies"
               onClick={(e) => {

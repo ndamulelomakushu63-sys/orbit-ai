@@ -857,6 +857,8 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
                     </article>
                   ))}
                 </div>
+
+                <AdSlot placement="guides_article_inline" />
               </div>
             )}
           </div>

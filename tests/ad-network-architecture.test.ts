@@ -16,7 +16,7 @@ import {
   resolvePlacementAssignment,
   shouldLoadAdSenseForPage
 } from '../src/services/adNetworkConfig';
-import { AdConsentState, evaluateAdEligibility } from '../src/services/adEligibility';
+import { AdConsentState, evaluateAdEligibility, evaluatePartnerAdEligibility } from '../src/services/adEligibility';
 import {
   CONSENT_UPDATED_EVENT,
   applyAdSenseRoutePolicy,
@@ -24,6 +24,7 @@ import {
   saveConsentDecision
 } from '../src/services/adSenseManager';
 import {
+  clearAdsterraContainer,
   mountAdsterraPlacement,
   resetAdsterraLoaderStateForTests
 } from '../src/services/adsterraManager';
@@ -233,13 +234,14 @@ test('5. Prohibited, auth, checkout/PayFast, admin, and reported content block b
   assert.equal(blockedAssign.reason, 'blocked_prohibited_or_reported_content');
 });
 
-test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, and loads native script once', async () => {
+test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, avoids active duplicates, and cleanly remounts on SPA revisit', async () => {
   resetAdsterraLoaderStateForTests();
 
+  const activeContainers: any[] = [];
   const makeContainer = (initialId = '') => {
     const children: any[] = [];
     const attrs: Record<string, string> = {};
-    return {
+    const c = {
       id: initialId,
       children,
       setAttribute(k: string, v: string) {
@@ -255,16 +257,15 @@ test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, and 
         children.length = 0;
       }
     } as unknown as HTMLElement & { children: any[]; attrs?: Record<string, string> };
+    activeContainers.push(c);
+    return c;
   };
 
-  const headChildren: any[] = [];
   const createdScripts: any[] = [];
   const fakeDoc = {
     head: {
-      children: headChildren,
-      appendChild(node: any) {
-        headChildren.push(node);
-      }
+      children: [] as any[],
+      appendChild() {}
     },
     createElement(tag: string) {
       const attrs: Record<string, string> = {};
@@ -285,9 +286,11 @@ test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, and 
       return node;
     },
     querySelector(selector: string) {
-      for (const s of createdScripts) {
-        if (selector.includes(s.src)) {
-          return s;
+      for (const c of activeContainers) {
+        for (const child of c.children) {
+          if (child.tagName === 'SCRIPT' && child.src && selector.includes(child.src)) {
+            return child;
+          }
         }
       }
       return null;
@@ -322,7 +325,7 @@ test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, and 
     assert.equal(deniedMount, false);
     assert.equal(createdScripts.length, 0);
 
-    // Valid eligible + consented mount attaches exact script once to document.head without duplicating container ID
+    // Valid eligible + consented mount places exact script inside containerEl alongside #container-...
     const p1 = mountAdsterraPlacement({
       containerEl: container,
       placement: 'guides_article_inline',
@@ -335,8 +338,7 @@ test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, and 
       enabled: true
     });
     assert.equal(createdScripts.length, 1);
-    assert.equal(headChildren.length, 1);
-    assert.equal(container.children.length, 0);
+    assert.equal(container.children.length, 1);
     assert.equal(createdScripts[0].async, true);
     assert.equal(createdScripts[0].src, 'https://bicea.org/21/aa466d7d801dc68de9433df1e9052b5e');
     assert.equal(createdScripts[0].getAttribute('fetchpriority'), 'high');
@@ -345,10 +347,10 @@ test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, and 
     createdScripts[0].onload();
     assert.equal(await p1, true);
 
-    // Navigating or re-rendering MUST NOT inject a duplicate script tag
+    // Re-rendering while active MUST NOT inject a duplicate script tag
     const p2 = await mountAdsterraPlacement({
-      containerEl: makeContainer(REAL_ADSTERRA_NATIVE_CONTAINER_ID),
-      placement: 'community_between_sections',
+      containerEl: container,
+      placement: 'guides_article_inline',
       zone: {
         scriptUrl: REAL_ADSTERRA_NATIVE_SCRIPT_URL,
         containerId: REAL_ADSTERRA_NATIVE_CONTAINER_ID,
@@ -359,7 +361,25 @@ test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, and 
     });
     assert.equal(p2, true);
     assert.equal(createdScripts.length, 1);
-    assert.equal(headChildren.length, 1);
+
+    // Unmounting clears container children; revisiting Guides cleanly re-injects once
+    clearAdsterraContainer(container);
+    assert.equal(container.children.length, 0);
+    const revisitContainer = makeContainer(REAL_ADSTERRA_NATIVE_CONTAINER_ID);
+    const p3 = mountAdsterraPlacement({
+      containerEl: revisitContainer,
+      placement: 'guides_article_inline',
+      zone: {
+        scriptUrl: REAL_ADSTERRA_NATIVE_SCRIPT_URL,
+        containerId: REAL_ADSTERRA_NATIVE_CONTAINER_ID,
+        format: 'native'
+      },
+      decision: ELIGIBLE_COMMUNITY,
+      enabled: true
+    });
+    assert.equal(createdScripts.length, 2);
+    createdScripts[1].onload();
+    assert.equal(await p3, true);
   } finally {
     (globalThis as any).window = prevWin;
     (globalThis as any).document = prevDoc;
@@ -698,6 +718,232 @@ test('10. Allow Advertising activates Consent Mode + Adsterra/AdSense in non-CMP
     assert.equal(eeaDecision.reason, 'blocked_cmp_required');
   } finally {
     (Intl as any).DateTimeFormat = prevTZ;
+    (globalThis as any).window = prevWin;
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+test('11. Friendly iframe renders Units 2/3/4 cleanly and partner eligibility respects consent while decoupling Google CMP/empty-feed rules', async () => {
+  resetAdsterraLoaderStateForTests();
+  const cfg = resolveAdNetworkConfig({});
+
+  // A. Consent denied/unset still blocks BOTH AdSense and Adsterra
+  const eeaConsent: AdConsentState = {
+    decision: 'granted',
+    personalizedAds: true,
+    cmpRequiredRegion: true,
+    hasCertifiedCmpConsent: false
+  };
+  const unsetConsent: AdConsentState = {
+    decision: 'unset',
+    personalizedAds: false,
+    cmpRequiredRegion: false,
+    hasCertifiedCmpConsent: false
+  };
+
+  const unsetAdsense = evaluateAdEligibility({
+    pathname: '/guides',
+    currentTab: 'guides',
+    hasGenuinePublisherContent: true,
+    consentState: unsetConsent
+  });
+  const unsetPartner = evaluatePartnerAdEligibility(
+    {
+      pathname: '/guides',
+      currentTab: 'guides',
+      hasGenuinePublisherContent: true,
+      consentState: unsetConsent
+    },
+    unsetAdsense
+  );
+  assert.equal(unsetAdsense.eligible, false);
+  assert.equal(unsetPartner.eligible, false);
+  assert.equal(unsetPartner.reason, 'blocked_consent_unset');
+  assert.equal(
+    resolvePlacementAssignment('guides_article_inline', cfg, unsetAdsense, undefined, unsetPartner).activeNetwork,
+    null
+  );
+
+  // B. EEA/UK/privacy-masked timezone + explicit opt-in consent: AdSense stays blocked (no TCF CMP), Adsterra renders non-personalized
+  const eeaArenaAdsense = evaluateAdEligibility({
+    pathname: '/arena',
+    currentTab: 'arena',
+    activeCompetitionsCount: 1,
+    consentState: eeaConsent
+  });
+  const eeaArenaPartner = evaluatePartnerAdEligibility(
+    {
+      pathname: '/arena',
+      currentTab: 'arena',
+      activeCompetitionsCount: 1,
+      consentState: eeaConsent
+    },
+    eeaArenaAdsense
+  );
+  assert.equal(eeaArenaAdsense.eligible, false);
+  assert.equal(eeaArenaAdsense.reason, 'blocked_cmp_required');
+  assert.equal(eeaArenaPartner.eligible, true);
+  assert.equal(eeaArenaPartner.allowPersonalizedAds, false);
+
+  const arenaAssign = resolvePlacementAssignment(
+    'arena_discovery_banner',
+    cfg,
+    eeaArenaAdsense,
+    { isDesktopViewport: true },
+    eeaArenaPartner
+  );
+  assert.equal(arenaAssign.activeNetwork, 'adsterra');
+  assert.equal(arenaAssign.adsterraZone?.atOptionsKey, REAL_ADSTERRA_BANNER_728X90_KEY);
+
+  // C. Community with videos=0 and editorial overview keeps AdSense blocked while enabling Adsterra Unit 2 (300x250)
+  const emptyCommAdsense = evaluateAdEligibility({
+    pathname: '/community',
+    currentTab: 'community',
+    communityItemsCount: 0,
+    hasGenuinePublisherContent: true,
+    consentState: GRANTED_CONSENT
+  });
+  const emptyCommPartner = evaluatePartnerAdEligibility(
+    {
+      pathname: '/community',
+      currentTab: 'community',
+      communityItemsCount: 0,
+      hasGenuinePublisherContent: true,
+      consentState: GRANTED_CONSENT
+    },
+    emptyCommAdsense
+  );
+  assert.equal(emptyCommAdsense.eligible, false);
+  assert.equal(emptyCommAdsense.reason, 'blocked_empty_community');
+  assert.equal(emptyCommPartner.eligible, true);
+  assert.equal(emptyCommPartner.reason, 'eligible_community_editorial');
+
+  const commAssign = resolvePlacementAssignment(
+    'community_between_sections',
+    cfg,
+    emptyCommAdsense,
+    undefined,
+    emptyCommPartner
+  );
+  assert.equal(commAssign.activeNetwork, 'adsterra');
+  assert.equal(commAssign.adsterraZone?.atOptionsKey, REAL_ADSTERRA_BANNER_300X250_KEY);
+
+  // D. Friendly iframe writes isolated atOptions + exact script URL via doc.open/write/close & updates creative readiness
+  const writtenFrames: Array<{ html: string; closed: boolean; attrs: Record<string, string> }> = [];
+  const creativeStates: boolean[] = [];
+
+  const prevWin = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).window = {};
+  (globalThis as any).document = {
+    createElement(tag: string) {
+      const attrs: Record<string, string> = {};
+      if (tag === 'iframe') {
+        const record = { html: '', closed: false, attrs };
+        const listeners: Record<string, Array<() => void>> = {};
+        const fakeScriptNode = {
+          addEventListener(ev: string, fn: () => void) {
+            listeners[ev] = listeners[ev] || [];
+            listeners[ev].push(fn);
+          }
+        };
+        const fakeBody = {
+          querySelectorAll() {
+            return [{ tagName: 'IMG', getBoundingClientRect: () => ({ width: 300, height: 250 }) }];
+          }
+        };
+        const frameDoc: any = {
+          body: fakeBody,
+          open() {
+            record.html = '';
+          },
+          write(chunk: string) {
+            record.html += chunk;
+          },
+          close() {
+            record.closed = true;
+            writtenFrames.push(record);
+          },
+          querySelector() {
+            return fakeScriptNode;
+          },
+          __triggerLoad() {
+            (listeners.load || []).forEach((fn) => fn());
+          }
+        };
+        return {
+          tagName: 'IFRAME',
+          style: { cssText: '' },
+          setAttribute(k: string, v: string) {
+            attrs[k] = v;
+          },
+          getAttribute(k: string) {
+            return attrs[k];
+          },
+          contentDocument: frameDoc
+        };
+      }
+      const divChildren: any[] = [];
+      return {
+        tagName: tag.toUpperCase(),
+        children: divChildren,
+        style: { cssText: '' },
+        setAttribute(k: string, v: string) {
+          attrs[k] = v;
+        },
+        replaceChildren() {
+          divChildren.length = 0;
+        },
+        appendChild(node: any) {
+          divChildren.push(node);
+        },
+        querySelector() {
+          return null;
+        }
+      };
+    }
+  };
+
+  try {
+    const containerChildren: any[] = [];
+    const hostContainer = {
+      id: '',
+      children: containerChildren,
+      setAttribute() {},
+      replaceChildren() {
+        containerChildren.length = 0;
+      },
+      appendChild(node: any) {
+        containerChildren.push(node);
+      },
+      querySelector() {
+        return null;
+      }
+    } as unknown as HTMLElement;
+
+    const ok = await mountAdsterraPlacement({
+      containerEl: hostContainer,
+      placement: 'community_between_sections',
+      zone: commAssign.adsterraZone!,
+      decision: emptyCommPartner,
+      enabled: true,
+      onCreativeState: (hasCreative) => creativeStates.push(hasCreative)
+    });
+
+    assert.equal(ok, true);
+    assert.equal(writtenFrames.length, 1);
+    assert.equal(writtenFrames[0].closed, true);
+    assert.ok(writtenFrames[0].html.includes(`"key":"${REAL_ADSTERRA_BANNER_300X250_KEY}"`));
+    assert.ok(writtenFrames[0].html.includes('"height":250'));
+    assert.ok(writtenFrames[0].html.includes('"width":300'));
+    assert.ok(writtenFrames[0].html.includes(`src="${REAL_ADSTERRA_BANNER_300X250_SCRIPT_URL}"`));
+
+    // Trigger inner iframe script load to verify creative readiness callback fires true
+    const targetDiv = containerChildren[0] as any;
+    const hostedIframe = targetDiv.tagName === 'IFRAME' ? targetDiv : targetDiv.children[0];
+    hostedIframe.contentDocument.__triggerLoad();
+    assert.ok(creativeStates.includes(true));
+  } finally {
     (globalThis as any).window = prevWin;
     (globalThis as any).document = prevDoc;
   }

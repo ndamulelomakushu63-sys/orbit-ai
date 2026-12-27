@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useCreatorX } from '../../services/creatorxState';
 import { CREATOR_GUIDES } from '../../data/guidesData';
-import { countWords, evaluateAdEligibility } from '../../services/adEligibility';
+import {
+  AdEligibilityInput,
+  countWords,
+  evaluateAdEligibility,
+  evaluatePartnerAdEligibility
+} from '../../services/adEligibility';
 import { CONSENT_UPDATED_EVENT, getCurrentConsentState } from '../../services/adSenseManager';
 import {
   AdPlacementId,
@@ -20,9 +25,11 @@ interface AdSlotProps {
  *
  * Strictly guarantees:
  * - Renders null (zero empty boxes, zero placeholder ads) unless route, content,
- *   consent, moderation standing, AND real network zone credentials are all valid.
+ *   explicit consent, moderation standing, AND real network zone credentials are valid.
+ * - Evaluates Google AdSense (strict CMP rules) and Adsterra (explicit opt-in consent)
+ *   independently so one network's restriction never blocks the other.
  * - Never renders two ad networks into the same slot simultaneously.
- * - Clear "Advertisement" labeling and generous separation from interactive content.
+ * - Collapses unfilled/blocked slots cleanly to 0px height until real creative DOM renders.
  */
 export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => {
   const {
@@ -41,7 +48,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     privacySettings
   } = useCreatorX();
 
-  const [consentRevision, setConsentRevision] = useState(0);
+  const [revision, setRevision] = useState(0);
   const [hasLiveCreative, setHasLiveCreative] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -57,7 +64,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onStateRevision = () => setConsentRevision((n) => n + 1);
+    const onStateRevision = () => setRevision((n) => n + 1);
     window.addEventListener(CONSENT_UPDATED_EVENT, onStateRevision);
     window.addEventListener('creatorx:route-synced', onStateRevision);
     window.addEventListener('popstate', onStateRevision);
@@ -65,9 +72,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     let mql: MediaQueryList | null = null;
     const handleMediaChange = () => {
       try {
-        setIsDesktopViewport(
-          mql ? mql.matches : window.innerWidth >= 820
-        );
+        setIsDesktopViewport(mql ? mql.matches : window.innerWidth >= 820);
       } catch {
         // Ignore viewport read error
       }
@@ -91,7 +96,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     };
   }, []);
 
-  const { assignment, decision, config } = useMemo(() => {
+  const { assignment, adsenseDecision, partnerDecision, config } = useMemo(() => {
     const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
     const matchedGuide = selectedGuideSlug
       ? CREATOR_GUIDES.find((g) => g.slug === selectedGuideSlug) || null
@@ -140,7 +145,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       reportedIds = [];
     }
 
-    const evalDecision = evaluateAdEligibility({
+    const evalInput: AdEligibilityInput = {
       pathname,
       currentTab,
       isAuthModalOpen: authModalOpen,
@@ -155,19 +160,30 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       selectedCompetitionHasEntries,
       guidesCount: CREATOR_GUIDES.length,
       selectedGuide: guideSummary,
-      hasGenuinePublisherContent: currentTab === 'about' ? true : undefined,
+      hasGenuinePublisherContent:
+        currentTab === 'about' || currentTab === 'community' || currentTab === 'discover'
+          ? true
+          : undefined,
       reportedContentIds: reportedIds,
       consentState: getCurrentConsentState(Boolean(privacySettings.personalizedAds))
-    });
+    };
+
+    const strictAdsenseDecision = evaluateAdEligibility(evalInput);
+    const independentPartnerDecision = evaluatePartnerAdEligibility(evalInput, strictAdsenseDecision);
 
     const netConfig = resolveAdNetworkConfig();
-    const slotAssignment = resolvePlacementAssignment(placement, netConfig, evalDecision, {
-      isDesktopViewport
-    });
+    const slotAssignment = resolvePlacementAssignment(
+      placement,
+      netConfig,
+      strictAdsenseDecision,
+      { isDesktopViewport },
+      independentPartnerDecision
+    );
 
     return {
       assignment: slotAssignment,
-      decision: evalDecision,
+      adsenseDecision: strictAdsenseDecision,
+      partnerDecision: independentPartnerDecision,
       config: netConfig
     };
   }, [
@@ -185,15 +201,21 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     competitionEntries,
     sounds.length,
     privacySettings.personalizedAds,
-    consentRevision,
+    revision,
     isDesktopViewport
   ]);
 
+  const isSlotEligible =
+    assignment.activeNetwork === 'adsense'
+      ? adsenseDecision.eligible
+      : partnerDecision.eligible;
+
   const adSignature =
-    decision.eligible && assignment.activeNetwork
+    isSlotEligible && assignment.activeNetwork
       ? [
           assignment.activeNetwork,
           placement,
+          placement === 'guides_article_inline' ? selectedGuideSlug || 'hub' : '',
           assignment.adsenseSlot?.slotId || '',
           assignment.adsterraZone?.scriptUrl || '',
           assignment.adsterraZone?.atOptionsKey || '',
@@ -204,13 +226,13 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
 
   const latestContextRef = useRef({
     assignment,
-    decision,
+    activeDecision: assignment.activeNetwork === 'adsense' ? adsenseDecision : partnerDecision,
     enabled: config.adsterra.enabled,
     placement
   });
   latestContextRef.current = {
     assignment,
-    decision,
+    activeDecision: assignment.activeNetwork === 'adsense' ? adsenseDecision : partnerDecision,
     enabled: config.adsterra.enabled,
     placement
   };
@@ -226,7 +248,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
 
     const {
       assignment: currentAssignment,
-      decision: currentDecision,
+      activeDecision: currentDecision,
       enabled: adsterraEnabled,
       placement: currentPlacement
     } = latestContextRef.current;
@@ -238,10 +260,20 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       el
     ) {
       const checkPopulated = () => {
-        const nonScriptChildren = Array.from(el.children).filter(
+        const targetNode =
+          (currentAssignment.adsterraZone?.containerId
+            ? el.querySelector(`#${currentAssignment.adsterraZone.containerId}`)
+            : null) || el;
+
+        // For iframe-based banners, creative state is reported by the inner iframe observer.
+        if (currentAssignment.adsterraZone?.format === 'iframe') {
+          return;
+        }
+
+        const nonScriptChildren = Array.from(targetNode.children).filter(
           (node) => node.tagName.toLowerCase() !== 'script'
         );
-        const rect = el.getBoundingClientRect();
+        const rect = targetNode.getBoundingClientRect();
         const hasVisibleContent =
           nonScriptChildren.length > 0 &&
           (rect.height > 12 ||
@@ -261,7 +293,8 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
         placement: currentPlacement,
         zone: currentAssignment.adsterraZone,
         decision: currentDecision,
-        enabled: adsterraEnabled
+        enabled: adsterraEnabled,
+        onCreativeState: (rendered) => setHasLiveCreative(rendered)
       }).then(() => {
         checkPopulated();
       });
@@ -292,7 +325,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     }
   }, [adSignature]);
 
-  if (!decision.eligible || !assignment.activeNetwork) {
+  if (!isSlotEligible || !assignment.activeNetwork) {
     return null;
   }
 
@@ -308,7 +341,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       className={
         showChrome
           ? `my-6 py-4 border-y border-neutral-200/80 bg-neutral-50/50 rounded-xl px-2 sm:px-3 text-center select-none overflow-hidden ${className}`
-          : 'w-full m-0 p-0 border-0 bg-transparent overflow-hidden'
+          : 'w-full h-0 m-0 p-0 border-0 bg-transparent opacity-0 pointer-events-none overflow-hidden'
       }
     >
       {showChrome && (
@@ -330,7 +363,6 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
 
       {assignment.activeNetwork === 'adsterra' && assignment.adsterraZone && (
         <div
-          id={assignment.adsterraZone.containerId || undefined}
           ref={containerRef}
           className={`w-full max-w-full overflow-x-auto flex flex-col items-center justify-center ${
             hasLiveCreative ? 'min-h-[50px]' : 'min-h-0'

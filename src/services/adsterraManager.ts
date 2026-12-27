@@ -3,20 +3,21 @@
  *
  * Guarantees:
  * - Separate, modular runtime isolation from Google AdSense (adSenseManager.ts).
- * - Respects route, content-sufficiency, reported-content, and consent exclusions.
+ * - Respects route, content-sufficiency, reported-content, and explicit opt-in consent.
  * - Rejects untrusted, non-HTTPS, or malformed zone script URLs.
- * - Serializes global `window.atOptions` via FIFO mutex so concurrent banner units
- *   (300x250, 320x50, 728x90) never overwrite each other's configuration.
- * - Prevents duplicate script injections per zone URL across React re-renders & SPA navigation
- *   while allowing cleanly unmounted iframe banners to re-attach when revisiting a screen.
- * - Never injects popunder scripts or forced redirects unless explicitly opted in.
- * - Never breaks app navigation if an ad blocker blocks an external script.
+ * - Executes `atOptions` iframe banner units (300x250, 320x50, 728x90) inside
+ *   isolated same-origin friendly iframes via doc.open/write/close so document.write()
+ *   works natively across Chrome, Opera, Safari, and Android without global atOptions collisions.
+ * - Mounts Unit 1 (Container Ad) cleanly alongside its dedicated #container-... element so
+ *   SPA route revisits re-populate cleanly without ever duplicating active <script> tags.
+ * - Keeps empty/blocked placements visually collapsed (0px height) via creative readiness callback.
  */
 
 import { AdEligibilityDecision } from './adEligibility';
 import { AdPlacementId, AdsterraZoneConfig, isValidAdsterraScriptUrl } from './adNetworkConfig';
 
 const ADSTERRA_SCRIPT_ATTR = 'data-creatorx-adsterra';
+const ADSTERRA_FRAME_ATTR = 'data-creatorx-adsterra-frame';
 const AT_OPTIONS_LOCK_TIMEOUT_MS = 4000;
 
 export interface AdsterraAtOptions {
@@ -72,20 +73,54 @@ function enqueueAtOptionsExecution<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function hasVisibleFrameCreative(frameDoc: Document): boolean {
+  const body = frameDoc.body;
+  if (!body) return false;
+  try {
+    const candidates = body.querySelectorAll('iframe, img, a, svg, canvas, video, ins, div, span');
+    for (const el of Array.from(candidates)) {
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'iframe' || tag === 'img' || tag === 'canvas' || tag === 'video' || tag === 'svg') {
+        const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        if (!rect || rect.height > 10 || rect.width > 10) return true;
+      }
+      if (tag === 'a' || tag === 'ins' || tag === 'div' || tag === 'span') {
+        if ((el.children?.length || 0) > 0 || (el.textContent || '').trim().length > 0) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore query failure in partial environments
+  }
+  return false;
+}
+
 export interface MountAdsterraOptions {
   containerEl: HTMLElement | null;
   placement: AdPlacementId;
   zone: AdsterraZoneConfig;
   decision: AdEligibilityDecision;
   enabled: boolean;
+  onCreativeState?: (hasCreative: boolean) => void;
 }
 
 /**
  * Safely mounts an approved Adsterra Container Ad (native) or Banner Ad (atOptions iframe).
- * Never duplicates active scripts, never lets atOptions collide across units, and never uses raw HTML injection.
+ * Never duplicates active scripts, prevents atOptions collisions across units,
+ * and avoids Chrome/Opera document.write() blocking by running iframe banners in
+ * isolated same-origin friendly iframes.
  */
 export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<boolean> {
-  const { containerEl, placement, zone, decision, enabled } = options;
+  const { containerEl, placement, zone, decision, enabled, onCreativeState } = options;
 
   if (
     typeof window === 'undefined' ||
@@ -96,17 +131,20 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
     !decision.contentEligible ||
     !decision.consentEligible
   ) {
+    onCreativeState?.(false);
     clearAdsterraContainer(containerEl);
     return Promise.resolve(false);
   }
 
   if (!zone || !isValidAdsterraScriptUrl(zone.scriptUrl)) {
+    onCreativeState?.(false);
     clearAdsterraContainer(containerEl);
     return Promise.resolve(false);
   }
 
-  // Ensure exact Adsterra container element ID exists cleanly without duplicating IDs
+  // Ensure exact Adsterra container element exists cleanly without duplicating IDs
   const containerAlreadyHasExactId = containerEl.id === zone.containerId;
+  let targetHost: HTMLElement = containerEl;
   if (!containerAlreadyHasExactId) {
     clearAdsterraContainer(containerEl);
     if (zone.containerId) {
@@ -114,22 +152,22 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
       targetDiv.id = zone.containerId;
       targetDiv.setAttribute('data-adsterra-placement', placement);
       containerEl.appendChild(targetDiv);
+      targetHost = targetDiv;
     }
   } else {
     containerEl.setAttribute('data-adsterra-placement', placement);
   }
 
-  // Prevent duplicate <script> tags while active in DOM or currently loading in-flight
-  if (isAdsterraScriptPresent(zone.scriptUrl)) {
-    return inFlightZoneScripts.get(zone.scriptUrl) || Promise.resolve(true);
-  }
-  const existingInFlight = inFlightZoneScripts.get(zone.scriptUrl);
-  if (existingInFlight) {
-    return existingInFlight;
-  }
-
-  // UNIT 1 (Container / Native script): loads once in document.head with exact attributes
+  // UNIT 1 (Container / Native script): mount once per active container instance
   if (zone.format === 'native') {
+    if (isAdsterraScriptPresent(zone.scriptUrl)) {
+      return inFlightZoneScripts.get(zone.scriptUrl) || Promise.resolve(true);
+    }
+    const existingInFlight = inFlightZoneScripts.get(zone.scriptUrl);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+
     const loadPromise = new Promise<boolean>((resolve) => {
       try {
         const script = document.createElement('script');
@@ -147,13 +185,16 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
         };
         script.onerror = () => {
           inFlightZoneScripts.delete(zone.scriptUrl);
+          onCreativeState?.(false);
           resolve(false);
         };
 
-        const targetParent = document.head || containerEl;
-        targetParent.appendChild(script);
+        // Mount script alongside the container inside containerEl so clearAdsterraContainer removes it cleanly
+        // on unmount and revisiting Guides always re-populates the newly mounted #container-... element.
+        containerEl.appendChild(script);
       } catch {
         inFlightZoneScripts.delete(zone.scriptUrl);
+        onCreativeState?.(false);
         resolve(false);
       }
     });
@@ -162,14 +203,112 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
     return loadPromise;
   }
 
-  // UNITS 2, 3, 4 (atOptions iframe banners): serialize window.atOptions immediately before script executes
+  // UNITS 2, 3, 4 (atOptions iframe banners)
   if (!zone.atOptionsKey || !zone.width || !zone.height) {
+    onCreativeState?.(false);
     return Promise.resolve(false);
   }
 
   const bannerKey = zone.atOptionsKey;
   const bannerWidth = zone.width;
   const bannerHeight = zone.height;
+
+  // Avoid duplicate iframe / script inside the active host element
+  try {
+    const existingFrame = targetHost.querySelector?.(
+      `iframe[${ADSTERRA_FRAME_ATTR}="${bannerKey}"]`
+    );
+    if (existingFrame) {
+      return Promise.resolve(true);
+    }
+  } catch {
+    // Ignore querySelector failure in minimal mock DOMs
+  }
+
+  // Path A: Friendly same-origin iframe (allows document.write() natively in Chrome/Opera/Android
+  // and completely isolates atOptions per unit with zero global race conditions).
+  try {
+    const testFrame = document.createElement('iframe') as HTMLIFrameElement;
+    if (testFrame && testFrame.tagName === 'IFRAME') {
+      testFrame.title = 'Advertisement';
+      testFrame.width = String(bannerWidth);
+      testFrame.height = String(bannerHeight);
+      testFrame.referrerPolicy = 'strict-origin-when-cross-origin';
+      testFrame.setAttribute('scrolling', 'no');
+      testFrame.setAttribute('frameBorder', '0');
+      testFrame.setAttribute(ADSTERRA_FRAME_ATTR, bannerKey);
+      testFrame.setAttribute('data-adsterra-placement', placement);
+      testFrame.style.cssText = `width:${bannerWidth}px;max-width:100%;height:${bannerHeight}px;border:0;overflow:hidden;display:block;margin:0 auto;background:transparent;`;
+
+      targetHost.replaceChildren();
+      targetHost.appendChild(testFrame);
+
+      const frameDoc = testFrame.contentDocument || testFrame.contentWindow?.document;
+      if (frameDoc && typeof frameDoc.open === 'function' && typeof frameDoc.write === 'function') {
+        const atOptionsPayload = JSON.stringify({
+          key: bannerKey,
+          format: 'iframe',
+          height: bannerHeight,
+          width: bannerWidth,
+          params: {}
+        });
+
+        frameDoc.open();
+        frameDoc.write(
+          '<!DOCTYPE html><html><head><base target="_top" /></head>' +
+            '<body style="margin:0;padding:0;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;">' +
+            `<script>var atOptions = ${atOptionsPayload};</script>` +
+            `<script type="text/javascript" data-cfasync="false" src="${escapeHtmlAttr(zone.scriptUrl)}"></script>` +
+            '</body></html>'
+        );
+        frameDoc.close();
+
+        const updateCreativeVisibility = () => {
+          const rendered = hasVisibleFrameCreative(frameDoc);
+          onCreativeState?.(rendered);
+          return rendered;
+        };
+
+        try {
+          if (typeof MutationObserver !== 'undefined' && frameDoc.body) {
+            const obs = new MutationObserver(() => {
+              updateCreativeVisibility();
+            });
+            obs.observe(frameDoc.body, { childList: true, subtree: true, attributes: true });
+          }
+          const innerScript = frameDoc.querySelector(`script[src="${zone.scriptUrl}"]`) as HTMLScriptElement | null;
+          if (innerScript) {
+            innerScript.addEventListener('load', () => {
+              updateCreativeVisibility();
+              setTimeout(updateCreativeVisibility, 400);
+              setTimeout(updateCreativeVisibility, 1500);
+            });
+            innerScript.addEventListener('error', () => {
+              onCreativeState?.(false);
+            });
+          }
+        } catch {
+          // Safe observation fallback
+        }
+
+        setTimeout(updateCreativeVisibility, 600);
+        return Promise.resolve(true);
+      }
+      // If mock DOM created an iframe stub without contentDocument, clean up before fallback
+      targetHost.replaceChildren();
+    }
+  } catch {
+    // Fallback below if iframe creation isn't supported in current environment
+  }
+
+  // Path B: Serialized fallback (used in environments without HTMLIFrameElement.contentDocument)
+  if (isAdsterraScriptPresent(zone.scriptUrl)) {
+    return inFlightZoneScripts.get(zone.scriptUrl) || Promise.resolve(true);
+  }
+  const existingInFlight = inFlightZoneScripts.get(zone.scriptUrl);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
 
   const serializedBannerPromise = enqueueAtOptionsExecution<boolean>(
     () =>
@@ -196,7 +335,6 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
         };
 
         try {
-          // Configure dedicated global atOptions immediately before script execution inside mutex
           window.atOptions = {
             key: bannerKey,
             format: 'iframe',
@@ -216,13 +354,12 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
           timer = setTimeout(() => finish(true), AT_OPTIONS_LOCK_TIMEOUT_MS);
 
           script.onload = () => finish(true);
-          script.onerror = () => finish(false);
+          script.onerror = () => {
+            onCreativeState?.(false);
+            finish(false);
+          };
 
-          const hostNode =
-            containerEl.id === zone.containerId
-              ? containerEl
-              : containerEl.querySelector?.(`#${zone.containerId}`) || containerEl;
-          hostNode.appendChild(script);
+          targetHost.appendChild(script);
         } catch {
           finish(false);
         }

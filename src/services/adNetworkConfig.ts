@@ -415,13 +415,16 @@ export function resolvePlacementAssignment(
   placement: AdPlacementId,
   config: MultiAdNetworkConfig,
   decision: AdEligibilityDecision,
-  viewport?: PlacementViewportContext
+  viewport?: PlacementViewportContext,
+  partnerDecision?: AdEligibilityDecision
 ): ResolvedPlacementAssignment {
-  if (!decision.eligible) {
+  const effectivePartnerDecision = partnerDecision || decision;
+
+  if (!decision.eligible && !effectivePartnerDecision.eligible) {
     return {
       placement,
       activeNetwork: null,
-      reason: decision.reason || 'blocked_ineligible_route'
+      reason: decision.reason || effectivePartnerDecision.reason || 'blocked_ineligible_route'
     };
   }
 
@@ -452,6 +455,10 @@ export function resolvePlacementAssignment(
 
   for (const net of candidateOrder) {
     if (net === 'adsense') {
+      if (!decision.eligible) {
+        lastReason = decision.reason || 'adsense_ineligible';
+        continue;
+      }
       if (!config.adsense.enabled) {
         lastReason = 'adsense_disabled';
         continue;
@@ -473,6 +480,10 @@ export function resolvePlacementAssignment(
     }
 
     if (net === 'adsterra') {
+      if (!effectivePartnerDecision.eligible) {
+        lastReason = effectivePartnerDecision.reason || 'adsterra_ineligible';
+        continue;
+      }
       if (!config.adsterra.enabled) {
         lastReason = 'adsterra_disabled';
         continue;
@@ -491,7 +502,7 @@ export function resolvePlacementAssignment(
     }
 
     const future = config.futureNetworks[net];
-    if (future && future.enabled) {
+    if (future && future.enabled && effectivePartnerDecision.eligible) {
       return {
         placement,
         activeNetwork: future.id,

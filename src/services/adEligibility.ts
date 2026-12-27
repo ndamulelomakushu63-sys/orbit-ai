@@ -423,3 +423,96 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
     return blockedDecision('blocked_evaluation_error', 'error');
   }
 }
+
+/**
+ * Evaluates eligibility for independent partner networks (e.g., Adsterra) without
+ * letting Google-specific policy blocks (like Google's TCF v2.2 CMP requirement or
+ * AdSense's empty-video directory rule when real Community editorial text exists)
+ * suppress user-consented partner placements.
+ *
+ * Still strictly enforces:
+ * - Hard blocks (loading, errors, auth modals, private profiles, reported content,
+ *   login/register/search/inbox/create/profile/mobile/checkout/admin/policy routes)
+ * - Explicit opt-in consent (`consentState.decision === 'granted'`)
+ */
+export function evaluatePartnerAdEligibility(
+  input: AdEligibilityInput,
+  baseDecision?: AdEligibilityDecision
+): AdEligibilityDecision {
+  try {
+    const base = baseDecision || evaluateAdEligibility(input);
+
+    // If strict AdSense evaluation already cleared everything, partner ads are eligible too.
+    if (base.eligible) {
+      return base;
+    }
+
+    // Never override hard non-content/restricted/error blocks or explicit user consent denial.
+    const tab = String(input?.currentTab || '').toLowerCase().trim();
+    const pathname = normalizeEligibilityPath(input?.pathname || '/');
+    if (
+      !input ||
+      (typeof input.httpStatus === 'number' && input.httpStatus >= 400) ||
+      input.isAppInitializing ||
+      input.isAuthModalOpen ||
+      input.isContentLoading ||
+      (input.contentError && String(input.contentError).trim().length > 0) ||
+      input.isPrivateProfile ||
+      input.hasProhibitedOrReportedContent === true ||
+      (input.activeVideoId &&
+        Array.isArray(input.reportedContentIds) &&
+        input.reportedContentIds.includes(input.activeVideoId)) ||
+      (tab && STRICT_BLOCKED_TABS.has(tab)) ||
+      isStrictlyBlockedPath(pathname) ||
+      (tab && UTILITY_POLICY_TABS.has(tab)) ||
+      UTILITY_POLICY_PATHS.has(pathname)
+    ) {
+      return base;
+    }
+
+    // Require explicit user opt-in consent ('granted') — never bypass 'unset' or 'essential'.
+    const consent = input.consentState;
+    if (!consent || consent.decision === 'unset') {
+      return blockedDecision('blocked_consent_unset', base.routeCategory, base.contentEligible, false);
+    }
+    if (consent.decision !== 'granted') {
+      return blockedDecision('blocked_consent_denied', base.routeCategory, base.contentEligible, false);
+    }
+
+    // Check content sufficiency for partner network:
+    // Reuse base.contentEligible, OR allow Community overview when real editorial content is shown.
+    let partnerContentEligible = base.contentEligible;
+    let reason = base.reason;
+    let routeCategory = base.routeCategory;
+
+    if (
+      !partnerContentEligible &&
+      (pathname === '/community' || pathname === '/discover' || tab === 'community' || tab === 'discover') &&
+      input.hasGenuinePublisherContent === true
+    ) {
+      partnerContentEligible = true;
+      routeCategory = 'discovery';
+      reason = 'eligible_community_editorial';
+    }
+
+    if (!partnerContentEligible) {
+      return blockedDecision(base.reason, routeCategory, false, true);
+    }
+
+    // In CMP-required regions without a certified CMP, keep personalizedAds strictly false.
+    const allowPersonalizedAds =
+      Boolean(consent.personalizedAds) && (!consent.cmpRequiredRegion || consent.hasCertifiedCmpConsent);
+
+    return {
+      eligible: true,
+      contentEligible: true,
+      consentEligible: true,
+      allowAdScriptLoad: true,
+      allowPersonalizedAds,
+      routeCategory,
+      reason: reason.startsWith('blocked_') ? 'eligible_partner_consented' : reason
+    };
+  } catch {
+    return blockedDecision('blocked_evaluation_error', 'error');
+  }
+}
