@@ -8,6 +8,7 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
+  Linking,
   Platform,
   Image,
 } from 'react-native';
@@ -40,6 +41,9 @@ export const CreateScreen: React.FC<{ navigation?: any }> = ({ navigation }) => 
   // Selected or Recorded Media
   const [mediaUri, setMediaUri] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<'video' | 'image'>('video');
+  const [selectedAssets, setSelectedAssets] = useState<
+    { uri: string; type: 'video' | 'image'; fileName?: string | null }[]
+  >([]);
 
   // Form Fields
   const [caption, setCaption] = useState('');
@@ -51,20 +55,70 @@ export const CreateScreen: React.FC<{ navigation?: any }> = ({ navigation }) => 
 
   const cameraRef = useRef<any>(null);
 
-  // Handle Pick from Device Gallery (Videos or Photos with multiple selection support)
+  // Handle Pick from Device Gallery (Videos or Photos with genuine permissions & multi-selection)
   const handlePickFromGallery = async () => {
     try {
+      const existing = await ImagePicker.getMediaLibraryPermissionsAsync();
+      let perm = existing;
+      if (!existing.granted) {
+        if (!existing.canAskAgain) {
+          Alert.alert(
+            'Photos & Videos Permission Required',
+            'Media access is disabled. Open Android Settings -> Apps -> Creator X -> Permissions and allow Photos and Videos.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) }
+            ]
+          );
+          return;
+        }
+        perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      }
+
+      if (!perm.granted) {
+        Alert.alert(
+          'Media Access Needed',
+          'Allow Photos and Videos access in Android Settings -> Apps -> Creator X -> Permissions to choose media.',
+          [
+            { text: 'Not Now', style: 'cancel' },
+            { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) }
+          ]
+        );
+        return;
+      }
+
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.All,
         allowsEditing: false,
         allowsMultipleSelection: true,
+        selectionLimit: 10,
         quality: 0.85,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        setMediaUri(asset.uri);
-        setMediaType(asset.type === 'image' ? 'image' : 'video');
+        const normalized = result.assets.map((asset) => ({
+          uri: asset.uri,
+          type: (asset.type === 'image' ? 'image' : 'video') as 'video' | 'image',
+          fileName: asset.fileName
+        }));
+
+        const merged = [...selectedAssets];
+        for (const item of normalized) {
+          if (!merged.some((m) => m.uri === item.uri)) {
+            merged.push(item);
+          }
+        }
+        const capped = merged.slice(0, 10);
+        if (merged.length > 10) {
+          Alert.alert(
+            'Selection Limit',
+            'You can select up to 10 photos and videos per post. The first 10 items were kept.'
+          );
+        }
+
+        setSelectedAssets(capped);
+        setMediaUri(capped[0].uri);
+        setMediaType(capped[0].type);
       }
     } catch (err: any) {
       Alert.alert('Gallery Error', err.message || 'Failed to open media library.');
@@ -135,6 +189,7 @@ export const CreateScreen: React.FC<{ navigation?: any }> = ({ navigation }) => 
   // Discard Media
   const handleDiscardMedia = () => {
     setMediaUri(null);
+    setSelectedAssets([]);
     setRecordSeconds(0);
   };
 
@@ -165,6 +220,7 @@ export const CreateScreen: React.FC<{ navigation?: any }> = ({ navigation }) => 
 
       Alert.alert('Success', isPrivate ? 'Saved as private post.' : 'Published to Creator X!');
       setMediaUri(null);
+      setSelectedAssets([]);
       setCaption('');
       setSelectedArenaId('');
       navigation?.navigate?.('Home');
@@ -192,6 +248,7 @@ export const CreateScreen: React.FC<{ navigation?: any }> = ({ navigation }) => 
 
     Alert.alert('Draft Saved', 'Draft saved to local device storage.');
     setMediaUri(null);
+    setSelectedAssets([]);
     setCaption('');
   };
 
@@ -322,6 +379,85 @@ export const CreateScreen: React.FC<{ navigation?: any }> = ({ navigation }) => 
                 <X size={18} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
+
+            {selectedAssets.length > 0 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8, alignItems: 'center' }}
+              >
+                {selectedAssets.map((asset, idx) => {
+                  const active = asset.uri === mediaUri;
+                  return (
+                    <View key={`${asset.uri}-${idx}`} style={{ position: 'relative' }}>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setMediaUri(asset.uri);
+                          setMediaType(asset.type);
+                        }}
+                        style={{
+                          width: 56,
+                          height: 56,
+                          borderRadius: 8,
+                          overflow: 'hidden',
+                          borderWidth: 2,
+                          borderColor: active ? '#2563EB' : '#E4E4E7',
+                          backgroundColor: '#18181B'
+                        }}
+                      >
+                        <Image source={{ uri: asset.uri }} style={{ width: '100%', height: '100%' }} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => {
+                          const remaining = selectedAssets.filter((a) => a.uri !== asset.uri);
+                          setSelectedAssets(remaining);
+                          if (remaining.length === 0) {
+                            setMediaUri(null);
+                          } else if (active) {
+                            setMediaUri(remaining[0].uri);
+                            setMediaType(remaining[0].type);
+                          }
+                        }}
+                        style={{
+                          position: 'absolute',
+                          top: -4,
+                          right: -4,
+                          width: 18,
+                          height: 18,
+                          borderRadius: 9,
+                          backgroundColor: '#09090B',
+                          alignItems: 'center',
+                          justifyContent: 'center'
+                        }}
+                      >
+                        <X size={10} color="#FFFFFF" />
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
+                {selectedAssets.length < 10 && (
+                  <TouchableOpacity
+                    onPress={handlePickFromGallery}
+                    style={{
+                      width: 56,
+                      height: 56,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: '#D4D4D8',
+                      borderStyle: 'dashed',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: '#FAFAFA'
+                    }}
+                  >
+                    <Upload size={16} color="#2563EB" />
+                  </TouchableOpacity>
+                )}
+                <Text style={{ fontSize: 12, color: '#71717A', fontWeight: '600', marginLeft: 4 }}>
+                  {selectedAssets.length} selected
+                </Text>
+              </ScrollView>
+            )}
 
             {/* Caption */}
             <View style={styles.inputGroup}>

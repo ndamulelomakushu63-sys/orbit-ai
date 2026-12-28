@@ -32,7 +32,7 @@ import {
 } from 'lucide-react';
 import { PendingCreateMediaItem, useCreatorX } from '../../services/creatorxState';
 import { VideoCategory, CreatorSound, VideoDraft } from '../../types';
-import { captureVideoThumbnail } from '../../utils/mediaThumbnail';
+import { captureVideoThumbnail, captureVideoThumbnailQueued } from '../../utils/mediaThumbnail';
 import {
   DEFAULT_MEDIA_EDIT_STATE,
   MediaEditState,
@@ -111,6 +111,119 @@ function extractItemTimestamp(
   }
   return 0;
 }
+
+const MAX_GALLERY_SELECTED_ITEMS = 10;
+
+function buildPendingSyncKey(items: Pick<DeviceMediaItem, 'id' | 'duration' | 'thumbnailUrl'>[]): string {
+  return items
+    .map((i) => `${i.id}:${i.duration || ''}:${i.thumbnailUrl ? 1 : 0}`)
+    .join('|');
+}
+
+function getFileExtLabel(name?: string): string {
+  const ext = (name || '').split('.').pop()?.toUpperCase() || '';
+  if (ext && ext.length <= 5 && /^[A-Z0-9]+$/.test(ext)) return ext;
+  return '';
+}
+
+interface GalleryMediaThumbProps {
+  id: string;
+  url: string;
+  thumbnailUrl?: string;
+  type: 'image' | 'video';
+  name: string;
+  compact?: boolean;
+  onVideoThumbnailCaptured?: (id: string, dataUrl: string) => void;
+}
+
+const GalleryMediaThumb: React.FC<GalleryMediaThumbProps> = ({
+  id,
+  url,
+  thumbnailUrl,
+  type,
+  name,
+  compact = false,
+  onVideoThumbnailCaptured
+}) => {
+  const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
+  const [capturedThumb, setCapturedThumb] = useState<string | undefined>(undefined);
+  const [captureExhausted, setCaptureExhausted] = useState(false);
+
+  // Reset fallback tracking when item identity/URL changes
+  useEffect(() => {
+    setFailedSrcs([]);
+    setCapturedThumb(undefined);
+    setCaptureExhausted(false);
+  }, [id, url, thumbnailUrl]);
+
+  const candidates = useMemo(() => {
+    const raw: string[] = [];
+    if (thumbnailUrl && !failedSrcs.includes(thumbnailUrl)) raw.push(thumbnailUrl);
+    if (capturedThumb && !failedSrcs.includes(capturedThumb) && !raw.includes(capturedThumb)) {
+      raw.push(capturedThumb);
+    }
+    if (type === 'image' && url && !failedSrcs.includes(url) && !raw.includes(url)) {
+      raw.push(url);
+    }
+    return raw;
+  }, [thumbnailUrl, capturedThumb, type, url, failedSrcs]);
+
+  const activeSrc = candidates[0];
+
+  // Queued background thumbnail extraction for videos lacking a working image thumbnail
+  useEffect(() => {
+    if (type !== 'video' || activeSrc || captureExhausted || !url) return;
+    let cancelled = false;
+    captureVideoThumbnailQueued(url)
+      .then((thumb) => {
+        if (cancelled) return;
+        if (thumb) {
+          setCapturedThumb(thumb);
+          onVideoThumbnailCaptured?.(id, thumb);
+        } else {
+          setCaptureExhausted(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCaptureExhausted(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [type, activeSrc, captureExhausted, url, id, onVideoThumbnailCaptured]);
+
+  if (activeSrc) {
+    return (
+      <img
+        src={activeSrc}
+        alt={name}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => {
+          setFailedSrcs((prev) => (prev.includes(activeSrc) ? prev : [...prev, activeSrc]));
+        }}
+        className="w-full h-full object-cover"
+      />
+    );
+  }
+
+  const extLabel = !compact ? getFileExtLabel(name) : '';
+  return (
+    <div className="w-full h-full bg-[#1C1E26] flex flex-col items-center justify-center gap-1 text-[#A0A2AA]">
+      {type === 'video' ? (
+        <Play className={compact ? 'w-3.5 h-3.5 fill-white/70 text-white/70' : 'w-6 h-6 fill-white/70 text-white/70 ml-0.5'} />
+      ) : (
+        <ImageIcon className={compact ? 'w-3.5 h-3.5 text-[#A0A2AA]' : 'w-6 h-6 text-[#A0A2AA]'} />
+      )}
+      {!compact && extLabel && (
+        <span className="text-[10px] font-semibold tracking-wider text-[#A0A2AA]/80">
+          {extLabel}
+        </span>
+      )}
+    </div>
+  );
+};
 
 export const CreateVideoScreen: React.FC = () => {
   const {
@@ -225,7 +338,7 @@ export const CreateVideoScreen: React.FC = () => {
 
   const coverFileInputRef = useRef<HTMLInputElement>(null);
   const lastSyncedPendingKeyRef = useRef<string>(
-    initialHasPending ? pendingCreateMedia.map((i) => i.id).join('|') : ''
+    initialHasPending ? buildPendingSyncKey(pendingCreateMedia) : ''
   );
 
   // Active Studio Media State
@@ -601,9 +714,7 @@ export const CreateVideoScreen: React.FC = () => {
   // Sync device-picked files & background thumbnail enrichment cleanly without losing selection
   useEffect(() => {
     if (editingDraft || createInitialStage === 'live') return;
-    const key = pendingCreateMedia
-      .map((i) => `${i.id}:${i.duration || ''}:${i.thumbnailUrl ? 1 : 0}`)
-      .join('|');
+    const key = buildPendingSyncKey(pendingCreateMedia);
     if (key === lastSyncedPendingKeyRef.current) return;
 
     const prevCount = lastSyncedPendingKeyRef.current
@@ -1089,7 +1200,7 @@ export const CreateVideoScreen: React.FC = () => {
     if (!capturedReviewItem) return;
     const item = capturedReviewItem;
     setDeviceMediaLibrary((prev) => [item, ...prev].slice(0, 60));
-    lastSyncedPendingKeyRef.current = `${item.id}:${item.duration || ''}:${item.thumbnailUrl ? 1 : 0}`;
+    lastSyncedPendingKeyRef.current = buildPendingSyncKey([item]);
     setPendingCreateMedia([item]);
     setPreviewItems([item]);
     setCapturedReviewItem(null);
@@ -1186,6 +1297,15 @@ export const CreateVideoScreen: React.FC = () => {
     });
   };
 
+  const handlePersistCapturedVideoThumbnail = (itemId: string, dataUrl: string) => {
+    setDeviceMediaLibrary((prev) =>
+      prev.map((m) => (m.id === itemId && !m.thumbnailUrl ? { ...m, thumbnailUrl: dataUrl } : m))
+    );
+    setPendingCreateMedia((prev) =>
+      prev.map((m) => (m.id === itemId && !m.thumbnailUrl ? { ...m, thumbnailUrl: dataUrl } : m))
+    );
+  };
+
   const handleToggleGallerySelection = (entry: GalleryGridItem) => {
     if (entry.kind === 'draft' && entry.draft) {
       const d = entry.draft;
@@ -1207,11 +1327,19 @@ export const CreateVideoScreen: React.FC = () => {
     if (!entry.mediaItem) return;
     const item = entry.mediaItem;
     const exists = pendingCreateMedia.some((p) => p.id === item.id);
+    if (!exists && pendingCreateMedia.length >= MAX_GALLERY_SELECTED_ITEMS) {
+      setErrorMessage(
+        `You can select up to ${MAX_GALLERY_SELECTED_ITEMS} photos & videos per post.`
+      );
+      return;
+    }
+
+    setErrorMessage(null);
     const next = exists
       ? pendingCreateMedia.filter((p) => p.id !== item.id)
-      : [...pendingCreateMedia, item].slice(0, 10);
+      : [...pendingCreateMedia, item];
 
-    lastSyncedPendingKeyRef.current = next.map((i) => i.id).join('|');
+    lastSyncedPendingKeyRef.current = buildPendingSyncKey(next);
     setPendingCreateMedia(next);
     setPreviewItems(next);
     setIsSelectMode(next.length > 0);
@@ -1219,9 +1347,10 @@ export const CreateVideoScreen: React.FC = () => {
 
   const handleRemovePendingItem = (itemId: string) => {
     const next = pendingCreateMedia.filter((p) => p.id !== itemId);
-    lastSyncedPendingKeyRef.current = next.map((i) => i.id).join('|');
+    lastSyncedPendingKeyRef.current = buildPendingSyncKey(next);
     setPendingCreateMedia(next);
     setPreviewItems(next);
+    setErrorMessage(null);
     if (next.length === 0) {
       setIsSelectMode(false);
     }
@@ -1247,7 +1376,7 @@ export const CreateVideoScreen: React.FC = () => {
     setErrorMessage(null);
     setAutoCutNotice(null);
     stopCameraStream();
-    lastSyncedPendingKeyRef.current = items.map((i) => i.id).join('|');
+    lastSyncedPendingKeyRef.current = buildPendingSyncKey(items);
     setPreviewItems(items);
     const allPhotos = items.every((i) => i.type === 'image');
     if (items.length > 1 && allPhotos) {
@@ -1311,7 +1440,7 @@ export const CreateVideoScreen: React.FC = () => {
       setSelectedSoundForCreate(autoTrack);
     }
 
-    lastSyncedPendingKeyRef.current = items.map((i) => i.id).join('|');
+    lastSyncedPendingKeyRef.current = buildPendingSyncKey(items);
     setPreviewItems(items);
 
     const allPhotos = items.every((i) => i.type === 'image');
@@ -1396,7 +1525,7 @@ export const CreateVideoScreen: React.FC = () => {
 
   const handleRemoveStudioClip = (itemId: string) => {
     const next = previewItems.filter((item) => item.id !== itemId);
-    lastSyncedPendingKeyRef.current = next.map((i) => i.id).join('|');
+    lastSyncedPendingKeyRef.current = buildPendingSyncKey(next);
     setPreviewItems(next);
     setPendingCreateMedia(next);
 
@@ -1764,13 +1893,6 @@ export const CreateVideoScreen: React.FC = () => {
   const visiblePickerError = errorMessage || createPickerError;
   const latestDeviceOrUpload = deviceMediaLibrary[0] || myUploadItems[0] || null;
   const latestDraftThumb = drafts[0];
-  const latestGalleryPreviewSrc: string | undefined = latestDeviceOrUpload
-    ? latestDeviceOrUpload.thumbnailUrl ||
-      (latestDeviceOrUpload.type === 'image' ? latestDeviceOrUpload.url : undefined)
-    : latestDraftThumb
-    ? latestDraftThumb.thumbnailUrl ||
-      (latestDraftThumb.mediaType === 'image' ? latestDraftThumb.videoUrl : undefined)
-    : undefined;
 
   return (
     <div className="fixed inset-0 z-50 bg-[#090A0D] text-[#FFFFFF] flex flex-col overflow-hidden select-none font-sans">
@@ -1868,22 +1990,15 @@ export const CreateVideoScreen: React.FC = () => {
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="w-10 h-10 rounded-lg bg-[#090A0D] border border-white/10 overflow-hidden flex items-center justify-center shrink-0">
-                              {album.coverUrl ? (
-                                album.coverType === 'video' && album.coverUrl.startsWith('blob:') ? (
-                                  <video
-                                    src={album.coverUrl}
-                                    muted
-                                    playsInline
-                                    preload="metadata"
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <img
-                                    src={album.coverUrl}
-                                    alt={album.title}
-                                    className="w-full h-full object-cover"
-                                  />
-                                )
+                              {album.items[0] ? (
+                                <GalleryMediaThumb
+                                  id={album.items[0].id}
+                                  url={album.items[0].url}
+                                  thumbnailUrl={album.items[0].thumbnailUrl}
+                                  type={album.items[0].type}
+                                  name={album.title}
+                                  compact
+                                />
                               ) : album.id === 'Drafts' ? (
                                 <BookmarkCheck className="w-4 h-4 text-[#A0A2AA]" />
                               ) : (
@@ -2122,21 +2237,16 @@ export const CreateVideoScreen: React.FC = () => {
                           isSelected ? 'ring-2 ring-[#2463EB] ring-inset' : ''
                         }`}
                       >
-                        {entry.type === 'video' && !entry.thumbnailUrl ? (
-                          <video
-                            src={entry.url.startsWith('blob:') ? `${entry.url}#t=0.1` : entry.url}
-                            muted
-                            playsInline
-                            preload="metadata"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <img
-                            src={entry.thumbnailUrl || entry.url}
-                            alt={entry.name}
-                            className="w-full h-full object-cover"
-                          />
-                        )}
+                        <GalleryMediaThumb
+                          id={entry.id}
+                          url={entry.url}
+                          thumbnailUrl={entry.thumbnailUrl}
+                          type={entry.type}
+                          name={entry.name}
+                          onVideoThumbnailCaptured={
+                            entry.kind === 'device' ? handlePersistCapturedVideoThumbnail : undefined
+                          }
+                        />
 
                         {isSelected && <div className="absolute inset-0 bg-[#2463EB]/20" />}
 
@@ -2245,21 +2355,15 @@ export const CreateVideoScreen: React.FC = () => {
                       key={item.id}
                       className="relative w-14 h-14 rounded-lg overflow-hidden bg-[#17181D] border border-white/15 shrink-0"
                     >
-                      {item.type === 'video' && !item.thumbnailUrl ? (
-                        <video
-                          src={item.url}
-                          muted
-                          playsInline
-                          preload="metadata"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <img
-                          src={item.thumbnailUrl || item.url}
-                          alt={item.name}
-                          className="w-full h-full object-cover"
-                        />
-                      )}
+                      <GalleryMediaThumb
+                        id={item.id}
+                        url={item.url}
+                        thumbnailUrl={item.thumbnailUrl}
+                        type={item.type}
+                        name={item.name}
+                        compact
+                        onVideoThumbnailCaptured={handlePersistCapturedVideoThumbnail}
+                      />
                       <button
                         type="button"
                         onClick={(e) => {
@@ -2324,6 +2428,38 @@ export const CreateVideoScreen: React.FC = () => {
               </div>
             </footer>
           )}
+
+          {/* Subtle footer action to open device multi-select picker when items exist in grid and none are selected */}
+          {pendingCreateMedia.length === 0 &&
+            filteredGalleryItems.length > 0 &&
+            selectedAlbumId !== 'Drafts' && (
+              <footer className="bg-[#090A0D] border-t border-white/10 px-3.5 pt-2.5 pb-safe pb-3 shrink-0 z-30">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleTriggerDevicePicker(
+                      galleryTab === 'videos'
+                        ? 'video'
+                        : galleryTab === 'photos'
+                        ? 'image'
+                        : 'all',
+                      true,
+                      true
+                    )
+                  }
+                  className="w-full min-h-[42px] rounded-full bg-[#17181D] hover:bg-[#232429] border border-white/12 text-[#FFFFFF] text-[13px] font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Plus className="w-4 h-4 text-[#2463EB]" />
+                  <span>
+                    {galleryTab === 'videos'
+                      ? 'Add videos from device'
+                      : galleryTab === 'photos'
+                      ? 'Add photos from device'
+                      : 'Add photos & videos'}
+                  </span>
+                </button>
+              </footer>
+            )}
         </div>
       )}
 
@@ -2510,11 +2646,23 @@ export const CreateVideoScreen: React.FC = () => {
                   aria-label="Gallery"
                 >
                   <div className="w-10 h-10 rounded-lg bg-[#17181D] border border-white/25 overflow-hidden flex items-center justify-center">
-                    {latestGalleryPreviewSrc ? (
-                      <img
-                        src={latestGalleryPreviewSrc}
-                        alt="Gallery"
-                        className="w-full h-full object-cover"
+                    {latestDeviceOrUpload ? (
+                      <GalleryMediaThumb
+                        id={latestDeviceOrUpload.id}
+                        url={latestDeviceOrUpload.url}
+                        thumbnailUrl={latestDeviceOrUpload.thumbnailUrl}
+                        type={latestDeviceOrUpload.type}
+                        name="Gallery"
+                        compact
+                      />
+                    ) : latestDraftThumb ? (
+                      <GalleryMediaThumb
+                        id={`draft-${latestDraftThumb.id}`}
+                        url={latestDraftThumb.videoUrl}
+                        thumbnailUrl={latestDraftThumb.thumbnailUrl}
+                        type={latestDraftThumb.mediaType || 'video'}
+                        name="Gallery"
+                        compact
                       />
                     ) : (
                       <ImageIcon className="w-4 h-4 text-[#FFFFFF]" />

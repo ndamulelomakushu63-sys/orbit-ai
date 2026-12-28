@@ -1,5 +1,5 @@
 import { PendingCreateMediaItem } from '../services/creatorxState';
-import { captureVideoThumbnail } from './mediaThumbnail';
+import { captureVideoThumbnailQueued } from './mediaThumbnail';
 
 const DB_NAME = 'creatorx_device_media_v1';
 const DB_VERSION = 2;
@@ -111,10 +111,12 @@ async function filesToPendingMediaItems(
     if (isVideo) {
       duration = await readVideoDurationSafe(url);
       try {
-        thumbnailUrl = await captureVideoThumbnail(url);
+        thumbnailUrl = await captureVideoThumbnailQueued(url);
       } catch {
         thumbnailUrl = undefined;
       }
+    } else {
+      thumbnailUrl = url;
     }
 
     items.push({
@@ -155,6 +157,11 @@ export async function cacheDeviceMediaItems(
           ? item.file.lastModified
           : Date.now() - i;
 
+      const safePersistedThumbnail =
+        item.thumbnailUrl && !item.thumbnailUrl.startsWith('blob:')
+          ? item.thumbnailUrl
+          : undefined;
+
       const record: StoredMediaRecord = {
         key: `${scopeUid}:${item.id}`,
         uid: scopeUid,
@@ -163,7 +170,7 @@ export async function cacheDeviceMediaItems(
         type: item.type,
         mimeType: item.file.type || (item.type === 'image' ? 'image/jpeg' : 'video/mp4'),
         duration: item.duration,
-        thumbnailUrl: item.thumbnailUrl,
+        thumbnailUrl: safePersistedThumbnail,
         albumName: item.albumName || 'Recent Media',
         createdAt: ts,
         blob: item.file
@@ -214,17 +221,23 @@ export async function loadCachedDeviceMediaItems(
                   lastModified: row.createdAt || Date.now()
                 });
           const url = URL.createObjectURL(file);
-          let thumbnailUrl = row.thumbnailUrl;
+          // Discard any stale session-only blob: thumbnail URLs persisted by older versions
+          let thumbnailUrl =
+            row.thumbnailUrl && !row.thumbnailUrl.startsWith('blob:')
+              ? row.thumbnailUrl
+              : row.type === 'image'
+              ? url
+              : undefined;
           let duration = row.duration;
+          if (row.type === 'video' && !duration) {
+            duration = await readVideoDurationSafe(url);
+          }
           if (row.type === 'video' && !thumbnailUrl) {
             try {
-              thumbnailUrl = await captureVideoThumbnail(url);
+              thumbnailUrl = await captureVideoThumbnailQueued(url);
             } catch {
               thumbnailUrl = undefined;
             }
-          }
-          if (row.type === 'video' && !duration) {
-            duration = await readVideoDurationSafe(url);
           }
           restored.push({
             id: row.id,

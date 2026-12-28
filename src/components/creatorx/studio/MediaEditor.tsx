@@ -2589,17 +2589,22 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
                         }`}
                       >
                         {clip.type === 'video' && !clip.thumbnailUrl ? (
-                          <video
-                            src={clip.url}
-                            muted
-                            playsInline
-                            preload="metadata"
-                            className="w-full h-full object-cover"
-                          />
+                          <div className="w-full h-full bg-[#1C1E26] flex items-center justify-center text-white/75">
+                            <Play className="w-3.5 h-3.5 fill-white/70" />
+                          </div>
                         ) : (
                           <img
                             src={clip.thumbnailUrl || clip.url}
                             alt={clip.name}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const el = e.currentTarget;
+                              if (clip.type === 'image' && clip.url && el.src !== clip.url) {
+                                el.src = clip.url;
+                              } else {
+                                el.style.display = 'none';
+                              }
+                            }}
                             className="w-full h-full object-cover"
                           />
                         )}
