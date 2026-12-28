@@ -12,7 +12,11 @@ import { openCookieSettings } from '../../services/adSenseManager';
 
 type DiscoveryCategory = 'all' | 'comedy' | 'music' | 'dance' | 'talent';
 
-export const CommunityScreen: React.FC = () => {
+interface CommunityScreenProps {
+  embeddedInHome?: boolean;
+}
+
+export const CommunityScreen: React.FC<CommunityScreenProps> = ({ embeddedInHome = false }) => {
   const { 
     videos, 
     creators, 
@@ -108,7 +112,7 @@ export const CommunityScreen: React.FC = () => {
   return (
     <div className="h-full w-full bg-white text-neutral-900 overflow-y-auto overflow-x-hidden pb-24">
       {/* Top Header */}
-      <div className="max-w-3xl mx-auto px-4 pt-4 pb-3 space-y-3">
+      <div className={`max-w-3xl mx-auto px-4 pb-3 space-y-3 ${embeddedInHome ? 'pt-[96px]' : 'pt-4'}`}>
         <div className="flex items-center justify-between gap-2">
           <h1 className="text-lg font-semibold text-black tracking-tight min-w-0 truncate">
             Community

@@ -48,6 +48,7 @@ export const REAL_ADSTERRA_BANNER_728X90_SCRIPT_URL =
 export type AdNetworkId = 'adsense' | 'adsterra' | (string & {});
 
 export type AdPlacementId =
+  | 'home_feed_infeed'
   | 'community_between_sections'
   | 'guides_article_inline'
   | 'arena_discovery_banner';
@@ -83,6 +84,7 @@ export interface MultiAdNetworkConfig {
     enabled: boolean;
     allowPopunder: boolean;
     placements: Partial<Record<AdPlacementId, AdsterraZoneConfig>>;
+    homeFeedZones: AdsterraZoneConfig[];
     responsivePlacements: Partial<
       Record<
         AdPlacementId,
@@ -99,6 +101,9 @@ export interface MultiAdNetworkConfig {
 
 export interface PlacementViewportContext {
   isDesktopViewport?: boolean;
+  slotNumber?: number;
+  unavailableUnitKeys?: ReadonlySet<string>;
+  previousUnitKey?: string | null;
 }
 
 export interface ResolvedPlacementAssignment {
@@ -335,7 +340,31 @@ export function resolveAdNetworkConfig(
     containerIdRaw: cleanStr(env.VITE_ADSTERRA_ARENA_CONTAINER_ID)
   });
 
+  // Home Feed In-Feed eligible Adsterra pool (strictly Native format only; never substitutes banner ads or touches Arena 320x50 / 728x90 banners)
+  const explicitHomeScript = cleanStr(env.VITE_ADSTERRA_HOME_FEED_SCRIPT_URL);
+  const explicitHomeContainer = cleanStr(env.VITE_ADSTERRA_HOME_FEED_CONTAINER_ID);
+  const dedicatedHomeZone =
+    explicitHomeScript && explicitHomeContainer
+      ? buildNativeAdsterraZone(explicitHomeScript, explicitHomeContainer)
+      : undefined;
+
+  const homeFeedZones: AdsterraZoneConfig[] = [];
+  const pushUniqueHomeZone = (candidate?: AdsterraZoneConfig) => {
+    if (!candidate || candidate.format !== 'native') return;
+    const candidateId = candidate.containerId || candidate.scriptUrl;
+    if (
+      !homeFeedZones.some(
+        (z) => (z.containerId || z.scriptUrl) === candidateId
+      )
+    ) {
+      homeFeedZones.push(candidate);
+    }
+  };
+  pushUniqueHomeZone(dedicatedHomeZone);
+  pushUniqueHomeZone(guidesZone); // Unit 1: Official Adsterra Native Container Ad (aa466d7d801dc68de9433df1e9052b5e)
+
   const adsterraPlacements: Partial<Record<AdPlacementId, AdsterraZoneConfig>> = {};
+  if (homeFeedZones[0]) adsterraPlacements.home_feed_infeed = homeFeedZones[0];
   if (communityZone) adsterraPlacements.community_between_sections = communityZone;
   if (guidesZone) adsterraPlacements.guides_article_inline = guidesZone;
   if (arenaMobileZone) adsterraPlacements.arena_discovery_banner = arenaMobileZone;
@@ -349,6 +378,9 @@ export function resolveAdNetworkConfig(
   }
 
   const adsenseSlots: Partial<Record<AdPlacementId, string>> = {};
+  if (cleanStr(env.VITE_ADSENSE_SLOT_HOME_FEED)) {
+    adsenseSlots.home_feed_infeed = cleanStr(env.VITE_ADSENSE_SLOT_HOME_FEED);
+  }
   if (cleanStr(env.VITE_ADSENSE_SLOT_COMMUNITY)) {
     adsenseSlots.community_between_sections = cleanStr(env.VITE_ADSENSE_SLOT_COMMUNITY);
   }
@@ -360,9 +392,11 @@ export function resolveAdNetworkConfig(
   }
 
   const placementOverrides: Partial<Record<AdPlacementId, AdPlacementNetworkOverride>> = {};
+  const ovHome = parsePlacementOverride(cleanStr(env.VITE_AD_PLACEMENT_HOME_FEED));
   const ovComm = parsePlacementOverride(cleanStr(env.VITE_AD_PLACEMENT_COMMUNITY));
   const ovGuides = parsePlacementOverride(cleanStr(env.VITE_AD_PLACEMENT_GUIDES));
   const ovArena = parsePlacementOverride(cleanStr(env.VITE_AD_PLACEMENT_ARENA));
+  if (ovHome) placementOverrides.home_feed_infeed = ovHome;
   if (ovComm) placementOverrides.community_between_sections = ovComm;
   if (ovGuides) placementOverrides.guides_article_inline = ovGuides;
   if (ovArena) placementOverrides.arena_discovery_banner = ovArena;
@@ -383,6 +417,7 @@ export function resolveAdNetworkConfig(
       enabled: adsterraEnabled,
       allowPopunder,
       placements: adsterraPlacements,
+      homeFeedZones,
       responsivePlacements
     },
     placementOverrides,
@@ -390,11 +425,47 @@ export function resolveAdNetworkConfig(
   };
 }
 
+export function getAdsterraZoneUnitKey(zone?: AdsterraZoneConfig | null): string {
+  if (!zone) return '';
+  return zone.atOptionsKey || zone.containerId || zone.scriptUrl || '';
+}
+
 function selectAdsterraZoneForPlacement(
   placement: AdPlacementId,
   config: MultiAdNetworkConfig,
   viewport?: PlacementViewportContext
 ): AdsterraZoneConfig | undefined {
+  if (placement === 'home_feed_infeed') {
+    const pool = config.adsterra.homeFeedZones || [];
+    const available = pool.filter((zone) => {
+      const unitKey = getAdsterraZoneUnitKey(zone);
+      return !viewport?.unavailableUnitKeys?.has(unitKey);
+    });
+    if (available.length === 0) return undefined;
+
+    const slotNumber =
+      typeof viewport?.slotNumber === 'number' && viewport.slotNumber >= 1
+        ? Math.floor(viewport.slotNumber)
+        : 1;
+    let index = (slotNumber - 1) % available.length;
+    if (
+      available.length > 1 &&
+      viewport?.previousUnitKey &&
+      getAdsterraZoneUnitKey(available[index]) === viewport.previousUnitKey
+    ) {
+      index = (index + 1) % available.length;
+    }
+
+    const chosen = available[index];
+    if (chosen.format === 'iframe') {
+      return {
+        ...chosen,
+        containerId: `${chosen.containerId}-slot-${slotNumber}`
+      };
+    }
+    return chosen;
+  }
+
   const responsive = config.adsterra.responsivePlacements[placement];
   if (responsive) {
     if (viewport?.isDesktopViewport && responsive.desktop) {

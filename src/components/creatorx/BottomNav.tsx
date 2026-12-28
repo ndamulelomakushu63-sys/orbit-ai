@@ -7,14 +7,13 @@ type BottomNavTabId = 'home' | 'search' | 'create' | 'arena' | 'profile';
 export const CreatorXBottomNav: React.FC = () => {
   const {
     currentTab,
-    feedFilter,
     setCurrentTab,
     setViewingCreatorId,
     setSelectedCompetitionId,
     openCreateStudio
   } = useCreatorX();
 
-  const isDarkNav = (currentTab === 'home' && feedFilter !== 'community') || currentTab === 'create';
+  const isDarkNav = currentTab === 'home' || currentTab === 'create';
 
   const tabs: Array<{
     id: BottomNavTabId;

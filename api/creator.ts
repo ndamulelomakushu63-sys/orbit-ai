@@ -1822,6 +1822,13 @@ async function handleCreatorContent(req: any, res: any) {
 
   if (req.method === 'GET') {
     const requestedCreatorId = typeof req.query?.creatorId === 'string' ? req.query.creatorId : null;
+    const rawOffset = Number(req.query?.videoOffset);
+    const rawLimit = Number(req.query?.videoLimit);
+    const safeOffset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+    const safeLimit =
+      Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(80, Math.floor(rawLimit)) : 80;
+    const isVideoPageRequest = safeOffset > 0 || req.query?.videoLimit !== undefined;
+
     try {
       const { data: publicVideos } = await supabase
         .from('creator_videos')
@@ -1829,7 +1836,21 @@ async function handleCreatorContent(req: any, res: any) {
         .eq('visibility', 'public')
         .eq('is_sample', false)
         .order('created_at', { ascending: false })
-        .limit(80);
+        .range(safeOffset, safeOffset + safeLimit);
+
+      const videoRows = (publicVideos || []).filter((r: any) => !r.is_sample);
+      const hasMore = videoRows.length > safeLimit;
+      const slicedVideos = videoRows.slice(0, safeLimit).map(mapVideoRow);
+      const nextOffset = safeOffset + slicedVideos.length;
+
+      if (isVideoPageRequest && safeOffset > 0) {
+        return res.json({
+          success: true,
+          videos: slicedVideos,
+          hasMore,
+          nextOffset
+        });
+      }
 
       const { data: entries } = await supabase
         .from('competition_entries')
@@ -1869,7 +1890,9 @@ async function handleCreatorContent(req: any, res: any) {
 
       return res.json({
         success: true,
-        videos: (publicVideos || []).filter((r: any) => !r.is_sample).map(mapVideoRow),
+        videos: slicedVideos,
+        hasMore,
+        nextOffset,
         privateVideos,
         drafts,
         entries: (entries || []).map(mapEntryRow),

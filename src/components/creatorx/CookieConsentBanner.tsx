@@ -11,8 +11,9 @@ import {
 import type { AdConsentDecision } from '../../services/adEligibility';
 
 export const CookieConsentBanner: React.FC = () => {
-  const { currentTab, authModalOpen, updatePrivacySettings, setCurrentTab } = useCreatorX();
+  const { currentTab, authModalOpen, videos, updatePrivacySettings, setCurrentTab } = useCreatorX();
   const [visible, setVisible] = useState(false);
+  const [openedManually, setOpenedManually] = useState(false);
   const [savedDecision, setSavedDecision] = useState<AdConsentDecision>('unset');
 
   useEffect(() => {
@@ -36,6 +37,7 @@ export const CookieConsentBanner: React.FC = () => {
       } catch {
         // Ignore storage read issue
       }
+      setOpenedManually(true);
       setVisible(true);
     };
     const handleConsentUpdated = () => {
@@ -44,6 +46,7 @@ export const CookieConsentBanner: React.FC = () => {
       } catch {
         // Ignore storage read issue
       }
+      setOpenedManually(false);
       setVisible(false);
     };
 
@@ -58,10 +61,12 @@ export const CookieConsentBanner: React.FC = () => {
   const isAdminPath =
     typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/admin');
 
+  const hideOnHomeEmptyFeed = currentTab === 'home' && !openedManually && videos.length < 6;
+
   if (
     !visible ||
     authModalOpen ||
-    currentTab === 'home' ||
+    hideOnHomeEmptyFeed ||
     currentTab === 'inbox' ||
     currentTab === 'create' ||
     isAdminPath ||

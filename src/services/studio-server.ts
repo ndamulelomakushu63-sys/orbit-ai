@@ -18,7 +18,7 @@ import {
   searchEpidemicSoundTracks,
   proxyEpidemicAudioStream
 } from "./music-backend";
-import { supabase } from "./supabase";
+import { supabase, isSupabaseConfigured } from "./supabase";
 
 const DATA_DIR = path.resolve(process.cwd(), "data");
 const UPLOADS_DIR = path.resolve(DATA_DIR, "uploads");
@@ -663,6 +663,13 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
   const recentEngagementBuckets = new Map<string, number>();
 
   app.get("/api/creator/content", async (req, res) => {
+    const rawOffset = Number(req.query?.videoOffset);
+    const rawLimit = Number(req.query?.videoLimit);
+    const safeOffset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+    const safeLimit =
+      Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(80, Math.floor(rawLimit)) : 80;
+    const isVideoPageRequest = safeOffset > 0 || req.query?.videoLimit !== undefined;
+
     const auth = await resolveMusicAuth(req, musicAuthDeps).catch(() => ({
       authenticated: false,
       isAdmin: false,
@@ -680,7 +687,9 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
     const privMap = new Map<string, any>();
     const creatorMap = new Map<string, any>();
 
-    (store.videos || []).filter((v) => v?.id && !v.isSample).forEach((v) => videoMap.set(v.id, v));
+    if (safeOffset === 0) {
+      (store.videos || []).filter((v) => v?.id && !v.isSample).forEach((v) => videoMap.set(v.id, v));
+    }
     (store.entries || []).filter((e) => e?.id).forEach((e) => entryMap.set(e.id, e));
     if (uid) {
       (store.privateVideos || []).filter((v) => v?.creatorId === uid).forEach((v) => privMap.set(v.id, v));
@@ -688,14 +697,27 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
 
     const followedSet = new Set<string>(uid ? (acctState.followsByUid[uid] || []) : []);
 
-    try {
-      const [pubRes, entRes, profRes] = await Promise.all([
-        supabase.from('creator_videos').select('*').eq('visibility', 'public').order('created_at', { ascending: false }).limit(80),
-        supabase.from('competition_entries').select('*').eq('status', 'approved').order('submitted_at', { ascending: false }).limit(80),
-        supabase.from('profiles').select('id, name, username, avatar_url, bio').order('created_at', { ascending: false }).limit(60)
+    let remoteHasMore = false;
+    if (isSupabaseConfigured) {
+      try {
+        const [pubRes, entRes, profRes] = await Promise.all([
+        supabase
+          .from('creator_videos')
+          .select('*')
+          .eq('visibility', 'public')
+          .order('created_at', { ascending: false })
+          .range(safeOffset, safeOffset + safeLimit),
+        safeOffset > 0
+          ? Promise.resolve({ error: null, data: null })
+          : supabase.from('competition_entries').select('*').eq('status', 'approved').order('submitted_at', { ascending: false }).limit(80),
+        safeOffset > 0
+          ? Promise.resolve({ error: null, data: null })
+          : supabase.from('profiles').select('id, name, username, avatar_url, bio').order('created_at', { ascending: false }).limit(60)
       ]);
       if (!pubRes.error && Array.isArray(pubRes.data)) {
-        pubRes.data.filter((r: any) => !r.is_sample).forEach((r: any) => {
+        const cleanRemote = pubRes.data.filter((r: any) => !r.is_sample);
+        remoteHasMore = cleanRemote.length > safeLimit;
+        cleanRemote.slice(0, safeLimit).forEach((r: any) => {
           const mapped = mapRowToVideo(r);
           if (!videoMap.has(mapped.id)) videoMap.set(mapped.id, mapped);
         });
@@ -742,8 +764,19 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
           });
         });
       }
-    } catch {
-      // Fallback gracefully to local store when Supabase host is unreachable in local dev
+      } catch {
+        // Fallback gracefully to local store when Supabase host is unreachable in local dev
+      }
+    }
+
+    const returnedVideos = Array.from(videoMap.values());
+    if (isVideoPageRequest && safeOffset > 0) {
+      return res.json({
+        success: true,
+        videos: returnedVideos,
+        hasMore: remoteHasMore,
+        nextOffset: safeOffset + returnedVideos.length
+      });
     }
 
     const userDms = uid
@@ -754,7 +787,9 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
 
     return res.json({
       success: true,
-      videos: Array.from(videoMap.values()),
+      videos: returnedVideos,
+      hasMore: remoteHasMore,
+      nextOffset: safeOffset + returnedVideos.length,
       entries: Array.from(entryMap.values()),
       privateVideos: Array.from(privMap.values()),
       drafts: uid

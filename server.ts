@@ -4870,21 +4870,31 @@ async function setupVite() {
     console.log("Starting server in DEVELOPMENT mode (Vite middleware)...");
     const { createServer: createViteServer } = await import("vite");
 
-    // Standalone Admin Vite development middleware (isolated in try-catch so it cannot block root Vite)
-    try {
-      const adminPath = path.join(process.cwd(), "orbit-ai-admin");
-      if (fs.existsSync(adminPath) && fs.existsSync(path.join(adminPath, "vite.config.ts"))) {
-        const adminVite = await createViteServer({
-          configFile: path.join(adminPath, "vite.config.ts"),
-          server: { middlewareMode: true, hmr: false, ws: false },
-          appType: "spa",
-          base: "/admin/",
-          root: adminPath
-        });
-        app.use("/admin", requireAdminAuthMiddleware, adminVite.middlewares);
-      }
-    } catch (adminErr) {
-      console.warn("Notice: Standalone admin Vite middleware skipped:", adminErr);
+    // Standalone Admin Vite development middleware (lazy-initialized only if /admin is requested)
+    const adminPath = path.join(process.cwd(), "orbit-ai-admin");
+    if (fs.existsSync(adminPath) && fs.existsSync(path.join(adminPath, "vite.config.ts"))) {
+      let adminMiddlewarePromise: Promise<any> | null = null;
+      const getAdminMiddleware = () => {
+        if (!adminMiddlewarePromise) {
+          adminMiddlewarePromise = createViteServer({
+            configFile: path.join(adminPath, "vite.config.ts"),
+            server: { middlewareMode: true, hmr: false, ws: false },
+            appType: "spa",
+            base: "/admin/",
+            root: adminPath
+          })
+            .then((adminVite) => adminVite.middlewares)
+            .catch((adminErr) => {
+              console.warn("Notice: Standalone admin Vite middleware skipped:", adminErr);
+              return (_req: express.Request, _res: express.Response, next: express.NextFunction) => next();
+            });
+        }
+        return adminMiddlewarePromise;
+      };
+      app.use("/admin", requireAdminAuthMiddleware, async (req, res, next) => {
+        const mw = await getAdminMiddleware();
+        return mw(req, res, next);
+      });
     }
 
     // Root Creator X Vite development server
@@ -5098,6 +5108,10 @@ async function setupVite() {
     });
   }
 
+  httpServer.on("error", (err) => {
+    console.error("[Creator X Server HTTP Error]:", err);
+  });
+
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Creator X Server running on http://0.0.0.0:${PORT}`);
     console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
@@ -5135,6 +5149,15 @@ function safeParseJSON(text: string): any {
   }
 }
 
+process.on("unhandledRejection", (reason) => {
+  console.error("[Creator X Unhandled Rejection]:", reason);
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("[Creator X Uncaught Exception]:", err);
+});
+
 setupVite().catch((err) => {
-  console.error("Error starting Vit Express Server:", err);
+  console.error("Error starting Vite Express Server:", err);
+  process.exit(1);
 });

@@ -162,7 +162,10 @@ interface CreatorXContextType {
   finishAppInitializing: () => void;
   feedLoading: boolean;
   feedError: string | null;
+  feedHasMore: boolean;
+  loadingMoreVideos: boolean;
   refreshFeed: () => Promise<void>;
+  loadMoreVideos: () => Promise<void>;
   activeVideoIndex: number;
   setActiveVideoIndex: (index: number) => void;
   isMuted: boolean;
@@ -378,6 +381,7 @@ function getOrCreateGuestVoterId(): string {
 
 function resolveRouteFromPath(pathname: string): {
   tab: CreatorXTab;
+  feedFilter: 'live' | 'following' | 'for_you' | 'community';
   competitionId: string | null;
   guideSlug: string | null;
   creatorHandle: string | null;
@@ -386,6 +390,7 @@ function resolveRouteFromPath(pathname: string): {
   profileSection: 'privacy' | 'earnings' | 'analytics' | null;
 } {
   const baseResult = {
+    feedFilter: 'for_you' as const,
     competitionId: null,
     guideSlug: null,
     creatorHandle: null,
@@ -404,9 +409,10 @@ function resolveRouteFromPath(pathname: string): {
     case '/feed':
     case '/for-you':
     case '/foryou':
+      return { ...baseResult, tab: 'home', feedFilter: 'for_you' };
     case '/following':
     case '/live':
-      return { ...baseResult, tab: 'home' };
+      return { ...baseResult, tab: 'home', feedFilter: 'for_you' };
     case '/search':
     case '/explore':
       return { ...baseResult, tab: 'search' };
@@ -739,6 +745,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ? resolveRouteFromPath(window.location.pathname)
     : {
         tab: 'home' as CreatorXTab,
+        feedFilter: 'for_you' as const,
         competitionId: null,
         guideSlug: null,
         creatorHandle: null,
@@ -1086,7 +1093,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   // Feed Filter: 'live' | 'following' | 'for_you' | 'community'
-  const [feedFilter, setFeedFilter] = useState<'live' | 'following' | 'for_you' | 'community'>('for_you');
+  const [feedFilter, setFeedFilter] = useState<'live' | 'following' | 'for_you' | 'community'>(
+    initialRoute.feedFilter || 'for_you'
+  );
 
   // Sounds & Music Discovery State (zero mock/scraped tracks)
   const [sounds, setSounds] = useState<CreatorSound[]>(() => {
@@ -1193,6 +1202,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const [activeVideoIndex, setActiveVideoIndex] = useState<number>(0);
+  const [feedHasMore, setFeedHasMore] = useState<boolean>(false);
+  const [loadingMoreVideos, setLoadingMoreVideos] = useState<boolean>(false);
+  const serverVideoOffsetRef = useRef<number>(0);
+  const loadingMoreRef = useRef<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(() => {
     const prefs = safeGetStorage<CreatorPrivacySettings | null>("creatorx_privacy_settings", null);
     return prefs?.startMuted !== undefined ? prefs.startMuted : true;
@@ -1842,6 +1855,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     if (Array.isArray(data.videos)) {
       const serverVideos = (data.videos as CreatorVideo[]).filter(v => v?.id && !v.isSample && !SAMPLE_VIDEO_IDS.has(v.id));
+      serverVideoOffsetRef.current =
+        typeof data.nextOffset === 'number' ? data.nextOffset : serverVideos.length;
+      setFeedHasMore(Boolean(data.hasMore));
       setVideos(prev => {
         const cleanPrev = prev.filter(v => v?.id && !v.isSample && !SAMPLE_VIDEO_IDS.has(v.id));
         const serverMap = new Map<string, CreatorVideo>(serverVideos.map(v => [v.id, v]));
@@ -1902,6 +1918,50 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     if (typeof data.profileVisits === 'number') {
       setProfileVisits(data.profileVisits);
+    }
+  };
+
+  const loadMoreVideos = async () => {
+    if (loadingMoreRef.current || !feedHasMore) return;
+    loadingMoreRef.current = true;
+    setLoadingMoreVideos(true);
+    try {
+      const headers: Record<string, string> = {};
+      if (authSessionToken) {
+        headers['Authorization'] = `Bearer ${authSessionToken}`;
+      }
+      const offset = Math.max(0, serverVideoOffsetRef.current);
+      const res = await fetch(`/api/creator/content?videoOffset=${offset}&videoLimit=24`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (!data?.success || !Array.isArray(data.videos)) return;
+
+      const nextPageVideos = (data.videos as CreatorVideo[]).filter(
+        (v) => v?.id && !v.isSample && !SAMPLE_VIDEO_IDS.has(v.id)
+      );
+      serverVideoOffsetRef.current =
+        typeof data.nextOffset === 'number'
+          ? data.nextOffset
+          : offset + nextPageVideos.length;
+      setFeedHasMore(Boolean(data.hasMore));
+
+      if (nextPageVideos.length > 0) {
+        setVideos((prev) => {
+          const existingIds = new Set(prev.map((v) => v.id));
+          const uniqueAdditions = nextPageVideos.filter((v) => !existingIds.has(v.id));
+          if (uniqueAdditions.length === 0) return prev;
+          return [...prev, ...uniqueAdditions];
+        });
+      }
+    } catch {
+      // Fail gracefully without interrupting active feed playback
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreVideos(false);
     }
   };
 
@@ -2264,6 +2324,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const resolved = resolveRouteFromPath(window.location.pathname);
       const qVid = new URLSearchParams(window.location.search).get('video');
       setCurrentTabInternal(resolved.tab);
+      if (resolved.tab === 'home') {
+        setFeedFilter(resolved.feedFilter);
+      }
       setSelectedCompetitionId(resolved.competitionId);
       setSelectedGuideSlug(resolved.guideSlug);
       setViewingCreatorId(resolved.tab === 'profile' ? resolved.creatorHandle : null);
@@ -4384,7 +4447,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         finishAppInitializing,
         feedLoading,
         feedError,
+        feedHasMore,
+        loadingMoreVideos,
         refreshFeed,
+        loadMoreVideos,
         activeVideoIndex,
         setActiveVideoIndex,
         isMuted,
