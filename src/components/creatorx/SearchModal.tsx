@@ -327,11 +327,56 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
               )}
             </section>
           ) : (
-            <div className="py-20 text-center space-y-2">
-              <Search className="w-7 h-7 stroke-[1.5] text-neutral-300 mx-auto" />
-              <p className="text-sm text-neutral-900">
-                Search Creator X
-              </p>
+            <div className="py-14 text-center space-y-4">
+              <Search className="w-7 h-7 stroke-[1.5] text-neutral-400 mx-auto" />
+              <div className="space-y-1">
+                <h2 className="text-sm font-semibold text-black">
+                  Search Creator X
+                </h2>
+                <p className="text-xs text-neutral-600 max-w-xs mx-auto leading-relaxed">
+                  Find creators, short videos, sounds, and live Arena competitions, or browse public destinations below.
+                </p>
+              </div>
+              <nav aria-label="Explore Creator X" className="flex flex-wrap items-center justify-center gap-3 pt-1 text-xs font-semibold text-blue-600">
+                <a
+                  href="/community"
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    setCurrentTab('community');
+                    if (!embedded) onClose();
+                  }}
+                  className="hover:underline"
+                >
+                  Community
+                </a>
+                <span aria-hidden="true" className="text-neutral-300">·</span>
+                <a
+                  href="/arena"
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    setCurrentTab('arena');
+                    if (!embedded) onClose();
+                  }}
+                  className="hover:underline"
+                >
+                  Arena Competitions
+                </a>
+                <span aria-hidden="true" className="text-neutral-300">·</span>
+                <a
+                  href="/guides"
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    setCurrentTab('guides');
+                    if (!embedded) onClose();
+                  }}
+                  className="hover:underline"
+                >
+                  Creator Handbook
+                </a>
+              </nav>
             </div>
           )
         ) : (

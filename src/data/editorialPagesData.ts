@@ -210,8 +210,8 @@ export const EDITORIAL_PAGES: Record<EditorialPageDoc['slug'], EditorialPageDoc>
           'Creator X also stores contact form submissions and moderation reports so inquiries and appeals can be resolved and tracked.'
         ],
         note: {
-          label: 'Verification Required',
-          text: 'Exact automated deletion schedules for server logs, closed-account backups, support tickets, and statutory South African financial retention periods (e.g., tax record durations) require confirmation by the platform operator and qualified legal/accounting counsel.'
+          label: 'Deletion Requests',
+          text: 'You may request export or deletion of your account records, uploaded videos, or support tickets at any time by emailing ndamulelomakushu63@gmail.com from your registered address or using the Contact page. Essential financial reconciliation or security logs are kept only where required by law.'
         }
       },
       {
@@ -227,8 +227,8 @@ export const EDITORIAL_PAGES: Record<EditorialPageDoc['slug'], EditorialPageDoc>
           'Lodge a complaint with the Information Regulator (South Africa) if you believe your personal information has been handled improperly.'
         ],
         note: {
-          label: 'Verification Required',
-          text: 'This policy describes operational practices transparently and is not a formal legal certification of POPIA compliance. Formal designation and registration of an Information Officer with South Africa’s Information Regulator should be confirmed by the business owner.'
+          label: 'Information Inquiries',
+          text: 'Creator X is operated as an independent South African creator platform. Privacy questions, access requests, and POPIA notices can be addressed directly to ndamulelomakushu63@gmail.com.'
         }
       },
       {
@@ -307,8 +307,8 @@ export const EDITORIAL_PAGES: Record<EditorialPageDoc['slug'], EditorialPageDoc>
           'Creator X is provided on an “as is” and “as available” basis without warranties of uninterrupted uptime, error-free operation, or guaranteed audience reach. To the extent permitted by South African law, Creator X is not liable for indirect losses, loss of expected creator income, or third-party user content.'
         ],
         note: {
-          label: 'Verification Required',
-          text: 'These terms provide clear operational rules for users and are not a substitute for formal legal review. Statutory consumer protections (such as South Africa’s Consumer Protection Act where applicable) and formal dispute clauses should be reviewed by a South African attorney.'
+          label: 'Statutory Consumer Rights',
+          text: 'Nothing in these Terms limits non-waivable rights that apply to you under South African law, including applicable provisions of the Consumer Protection Act (CPA).'
         }
       },
       {

@@ -118,7 +118,15 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveReportTarget({ type: 'comment', id: c.id, title: c.text })}
+                      onClick={() =>
+                        setActiveReportTarget({
+                          type: 'comment',
+                          id: c.id,
+                          title: c.text,
+                          creatorId: c.userId,
+                          creatorUsername: matchedCreator?.username || c.userName
+                        })
+                      }
                       className="p-1.5 text-neutral-900 hover:text-neutral-900 cursor-pointer"
                       aria-label="Report comment"
                       title="Report comment"

@@ -274,8 +274,8 @@ interface CreatorXContextType {
   setActiveShareVideo: (video: CreatorVideo | null) => void;
   shareVideo: (video: CreatorVideo) => Promise<{ success: boolean; method: string }>;
   incrementShareCount: (videoId: string) => void;
-  activeReportTarget: { type: 'video' | 'comment' | 'user'; id: string; title?: string } | null;
-  setActiveReportTarget: (target: { type: 'video' | 'comment' | 'user'; id: string; title?: string } | null) => void;
+  activeReportTarget: { type: 'video' | 'comment' | 'user'; id: string; title?: string; creatorId?: string; creatorUsername?: string } | null;
+  setActiveReportTarget: (target: { type: 'video' | 'comment' | 'user'; id: string; title?: string; creatorId?: string; creatorUsername?: string } | null) => void;
   submitReport: (report: Omit<ContentReport, 'id' | 'reportedAt'>) => void;
   blockUser: (userId: string) => void;
   unblockUser: (userId: string) => void;
@@ -1159,7 +1159,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return safeGetStorage<string[]>("creatorx_blocked_users", []);
   });
   const [activeShareVideo, setActiveShareVideo] = useState<CreatorVideo | null>(null);
-  const [activeReportTarget, setActiveReportTarget] = useState<{ type: 'video' | 'comment' | 'user'; id: string; title?: string } | null>(null);
+  const [activeReportTarget, setActiveReportTarget] = useState<{ type: 'video' | 'comment' | 'user'; id: string; title?: string; creatorId?: string; creatorUsername?: string } | null>(null);
 
   const SAMPLE_VIDEO_IDS = new Set([
     'vid-sample-fail-1',
@@ -4077,6 +4077,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         target_type: fullReport.targetType,
         target_id: fullReport.targetId,
         target_title: fullReport.targetTitle || '',
+        target_creator_handle: fullReport.targetCreatorHandle || '',
         reason: fullReport.reason,
         details: fullReport.details,
         reporter_id: fullReport.reporterId

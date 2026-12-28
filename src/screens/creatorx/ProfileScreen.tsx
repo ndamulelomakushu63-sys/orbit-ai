@@ -527,7 +527,9 @@ export const ProfileScreen: React.FC = () => {
                         setActiveReportTarget({
                           type: 'user',
                           id: targetCreator.id,
-                          title: `@${targetCreator.username}`
+                          title: `@${targetCreator.username}`,
+                          creatorId: targetCreator.id,
+                          creatorUsername: targetCreator.username
                         })
                       }
                       className="w-10 h-10 rounded-xl bg-neutral-100 hover:bg-neutral-200 flex items-center justify-center transition-colors cursor-pointer shrink-0"

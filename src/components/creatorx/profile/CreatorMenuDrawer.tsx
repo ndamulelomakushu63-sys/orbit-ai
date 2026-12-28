@@ -146,11 +146,12 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
 
           {/* Brand Campaigns & Creator X Mobile Destinations (visible to all users) */}
           <div className="border-b border-neutral-100 divide-y divide-neutral-100">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                setCurrentTab('campaigns');
+            <a
+              href="/campaigns"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                handleOpenInfoPage('campaigns');
               }}
               className="w-full min-h-[52px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
             >
@@ -159,12 +160,13 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
                 <span className="text-[14px] font-medium text-black truncate">Brand Campaigns</span>
               </div>
               <ChevronRight className="w-4 h-4 text-black shrink-0" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                setCurrentTab('mobile');
+            </a>
+            <a
+              href="/mobile"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                handleOpenInfoPage('mobile');
               }}
               className="w-full min-h-[52px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
             >
@@ -173,7 +175,7 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
                 <span className="text-[14px] font-medium text-black truncate">Creator X Mobile</span>
               </div>
               <ChevronRight className="w-4 h-4 text-black shrink-0" />
-            </button>
+            </a>
           </div>
 
           {/* Primary Communication: Chats / Inbox */}
@@ -391,7 +393,7 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
             <p className="text-xs font-medium text-neutral-900 px-5 pb-1.5">
               Information &amp; legal
             </p>
-            <div className="divide-y divide-neutral-100">
+            <nav aria-label="Information and legal" className="divide-y divide-neutral-100">
               {(
                 [
                   { id: 'about', label: 'About Us', Icon: Info },
@@ -405,10 +407,14 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
                   { id: 'guides', label: 'Creator Handbook', Icon: BookOpen }
                 ] as const
               ).map(({ id, label, Icon }) => (
-                <button
+                <a
                   key={id}
-                  type="button"
-                  onClick={() => handleOpenInfoPage(id)}
+                  href={`/${id}`}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    handleOpenInfoPage(id);
+                  }}
                   className="w-full min-h-[46px] px-5 flex items-center justify-between text-left hover:bg-neutral-50 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
@@ -416,9 +422,9 @@ export const CreatorMenuDrawer: React.FC<CreatorMenuDrawerProps> = ({
                     <span className="text-[14px] font-medium text-black truncate">{label}</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-neutral-900 shrink-0" />
-                </button>
+                </a>
               ))}
-            </div>
+            </nav>
           </div>
 
           {/* Section 4: Account */}

@@ -17,6 +17,7 @@ export const ReportModal: React.FC = () => {
       targetType: activeReportTarget.type,
       targetId: activeReportTarget.id,
       targetTitle: activeReportTarget.title,
+      targetCreatorHandle: activeReportTarget.creatorUsername,
       reason,
       details: details.trim()
     });
@@ -29,7 +30,13 @@ export const ReportModal: React.FC = () => {
   };
 
   const handleBlock = () => {
-    blockUser(activeReportTarget.id);
+    const targetBlockId = activeReportTarget.creatorId || (activeReportTarget.type === 'user' ? activeReportTarget.id : '');
+    if (targetBlockId) {
+      blockUser(targetBlockId);
+    }
+    if (activeReportTarget.creatorUsername) {
+      blockUser(activeReportTarget.creatorUsername);
+    }
     setBlocked(true);
     setTimeout(() => {
       setActiveReportTarget(null);

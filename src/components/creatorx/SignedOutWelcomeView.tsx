@@ -1,6 +1,6 @@
 import React from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
-import { RecentAccountHint } from '../../services/creatorxState';
+import { RecentAccountHint, useCreatorX, CreatorXTab } from '../../services/creatorxState';
 
 interface SignedOutWelcomeViewProps {
   recentAccounts: RecentAccountHint[];
@@ -19,7 +19,14 @@ export const SignedOutWelcomeView: React.FC<SignedOutWelcomeViewProps> = ({
   title = 'Create, compete, and get discovered.',
   subtitle
 }) => {
+  const { setCurrentTab } = useCreatorX();
   const primarySavedAccount = recentAccounts[0] || null;
+
+  const navigatePolicy = (e: React.MouseEvent<HTMLAnchorElement>, tab: CreatorXTab) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    setCurrentTab(tab);
+  };
 
   return (
     <div className="flex-1 w-full bg-white text-black flex flex-col justify-between px-5 sm:px-8 pt-6 pb-8 min-h-[calc(100dvh-10rem)]">
@@ -114,11 +121,31 @@ export const SignedOutWelcomeView: React.FC<SignedOutWelcomeViewProps> = ({
         </div>
       </div>
 
-      {/* Subtle Bottom Helper */}
-      <div className="pt-5 text-center">
+      {/* Subtle Bottom Helper + Legal Links */}
+      <div className="pt-5 text-center space-y-2.5">
         <p className="text-[11px] text-black max-w-[290px] mx-auto">
           Your Creator X drafts, private posts, and Arena entries stay safely linked to your account.
         </p>
+        <nav aria-label="Policies and information" className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1 text-[11px] text-neutral-700">
+          <a href="/about" onClick={(e) => navigatePolicy(e, 'about')} className="hover:text-black hover:underline">
+            About
+          </a>
+          <a href="/guides" onClick={(e) => navigatePolicy(e, 'guides')} className="hover:text-black hover:underline">
+            Handbook
+          </a>
+          <a href="/privacy" onClick={(e) => navigatePolicy(e, 'privacy')} className="hover:text-black hover:underline">
+            Privacy
+          </a>
+          <a href="/terms" onClick={(e) => navigatePolicy(e, 'terms')} className="hover:text-black hover:underline">
+            Terms
+          </a>
+          <a href="/guidelines" onClick={(e) => navigatePolicy(e, 'guidelines')} className="hover:text-black hover:underline">
+            Guidelines
+          </a>
+          <a href="/contact" onClick={(e) => navigatePolicy(e, 'contact')} className="hover:text-black hover:underline">
+            Contact
+          </a>
+        </nav>
       </div>
     </div>
   );

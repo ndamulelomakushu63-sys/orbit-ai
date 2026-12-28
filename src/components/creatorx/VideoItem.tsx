@@ -574,7 +574,9 @@ export const VideoItem: React.FC<VideoItemProps> = ({
             setActiveReportTarget({
               type: 'video',
               id: video.id,
-              title: video.caption || `@${video.creatorUsername}`
+              title: video.caption || `@${video.creatorUsername}`,
+              creatorId: video.creatorId,
+              creatorUsername: video.creatorUsername
             });
           }}
           className="flex flex-col items-center gap-0.5 cursor-pointer group active:scale-90 transition-transform"

@@ -1543,11 +1543,12 @@ async function handleReport(req: any, res: any) {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { id, targetType, targetId, targetTitle, reason, details, reporterId } = req.body || {};
+  const { id, targetType, targetId, targetTitle, targetCreatorHandle, reason, details, reporterId } = req.body || {};
   const validTargetTypes = new Set(['video', 'comment', 'user']);
   const cleanType = validTargetTypes.has(targetType) ? targetType : 'video';
   const cleanTargetId = typeof targetId === 'string' ? targetId.trim().slice(0, 120) : '';
   const cleanTitle = typeof targetTitle === 'string' ? targetTitle.trim().slice(0, 200) : '';
+  const cleanCreatorHandle = typeof targetCreatorHandle === 'string' ? targetCreatorHandle.trim().replace(/^@+/, '').slice(0, 80) : '';
   const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 120) : '';
   const cleanDetails = typeof details === 'string' ? details.trim().slice(0, 2000) : '';
   const auth = await resolveAuthenticatedUser(req);
@@ -1567,7 +1568,7 @@ async function handleReport(req: any, res: any) {
 
   if (supabase) {
     try {
-      const { error } = await supabase.from('content_reports').insert({
+      const baseRecord = {
         id: reportId,
         target_type: cleanType,
         target_id: cleanTargetId,
@@ -1575,8 +1576,17 @@ async function handleReport(req: any, res: any) {
         reason: cleanReason,
         details: cleanDetails,
         reporter_id: cleanReporter
-      });
-      if (!error) savedToSupabase = true;
+      };
+      const withHandle = cleanCreatorHandle
+        ? { ...baseRecord, target_creator_handle: cleanCreatorHandle }
+        : baseRecord;
+      const { error } = await supabase.from('content_reports').insert(withHandle);
+      if (!error) {
+        savedToSupabase = true;
+      } else if (cleanCreatorHandle) {
+        const retry = await supabase.from('content_reports').insert(baseRecord);
+        if (!retry.error) savedToSupabase = true;
+      }
     } catch {
       // Non-fatal if RLS prevents anonymous report insertion
     }
