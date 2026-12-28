@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useCreatorX, CreatorXTab } from '../../services/creatorxState';
 import { CREATOR_GUIDES, GuideArticle, getRelatedGuides } from '../../data/guidesData';
 import { EDITORIAL_PAGES } from '../../data/editorialPagesData';
 import {
+  CONSENT_UPDATED_EVENT,
   isCmpRequiredRegion,
+  openCookieSettings,
   readStoredConsentDecision,
   saveConsentDecision
 } from '../../services/adSenseManager';
@@ -103,6 +105,13 @@ export const CreatorXPublicFooter: React.FC<{ compact?: boolean }> = ({ compact 
               {item.label}
             </a>
           ))}
+          <button
+            type="button"
+            onClick={() => openCookieSettings()}
+            className="text-xs font-medium text-neutral-800 hover:text-black underline underline-offset-4 transition-colors cursor-pointer focus:outline-none"
+          >
+            Cookie settings
+          </button>
         </nav>
       </div>
     </footer>
@@ -203,6 +212,15 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
   const [contactSuccessRef, setContactSuccessRef] = useState<string | null>(null);
 
   const [selectedGuideCategory, setSelectedGuideCategory] = useState<string>('All');
+  const [consentDecision, setConsentDecision] = useState(() => readStoredConsentDecision());
+
+  useEffect(() => {
+    setConsentDecision(readStoredConsentDecision());
+    if (typeof window === 'undefined') return;
+    const syncConsent = () => setConsentDecision(readStoredConsentDecision());
+    window.addEventListener(CONSENT_UPDATED_EVENT, syncConsent);
+    return () => window.removeEventListener(CONSENT_UPDATED_EVENT, syncConsent);
+  }, []);
   const activeGuide: GuideArticle | null = selectedGuideSlug
     ? CREATOR_GUIDES.find((g) => g.slug === selectedGuideSlug) || null
     : null;
@@ -453,7 +471,7 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
                     Manage Advertising Preferences
                   </h2>
                   <p className="text-[13.5px] leading-relaxed text-neutral-700">
-                    Default state is denied under Google Consent Mode v2. Non-essential advertising remains disabled in EEA, UK, and Switzerland until a Google-certified CMP is active.
+                    Default state is denied under Google Consent Mode v2. Choose Allow Advertising to load ads on eligible public pages immediately, or keep Essential Only. Non-essential Google AdSense ads remain disabled in EEA, UK, and Switzerland until a certified CMP is active, and browser ad blockers (such as Opera Mini&apos;s blocker) may block ad scripts independently.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -462,9 +480,10 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
                     onClick={() => {
                       saveConsentDecision('essential', false);
                       updatePrivacySettings({ personalizedAds: false });
+                      setConsentDecision('essential');
                     }}
                     className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      readStoredConsentDecision() !== 'granted'
+                      consentDecision !== 'granted'
                         ? 'bg-neutral-950 text-white'
                         : 'border border-neutral-300 text-neutral-900 hover:border-neutral-950'
                     }`}
@@ -473,26 +492,36 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
                   </button>
                   <button
                     type="button"
-                    role="switch"
-                    aria-checked={Boolean(privacySettings.personalizedAds)}
                     onClick={() => {
-                      const nextPersonalized = !privacySettings.personalizedAds;
                       const cmpRestricted = isCmpRequiredRegion();
-                      saveConsentDecision('granted', nextPersonalized && !cmpRestricted);
-                      updatePrivacySettings({ personalizedAds: nextPersonalized && !cmpRestricted });
+                      const allowPersonalized = !cmpRestricted;
+                      saveConsentDecision('granted', allowPersonalized);
+                      updatePrivacySettings({ personalizedAds: allowPersonalized });
+                      setConsentDecision('granted');
                     }}
                     className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      Boolean(privacySettings.personalizedAds) &&
-                      readStoredConsentDecision() === 'granted'
+                      consentDecision === 'granted'
                         ? 'bg-blue-600 text-white hover:bg-blue-700'
                         : 'border border-neutral-300 text-neutral-900 hover:border-neutral-950'
                     }`}
                   >
-                    {Boolean(privacySettings.personalizedAds) &&
-                    readStoredConsentDecision() === 'granted'
-                      ? 'Personalized Ads: On'
-                      : 'Personalized Ads: Off'}
+                    {consentDecision === 'granted' ? 'Advertising Allowed' : 'Allow Advertising'}
                   </button>
+                  {consentDecision === 'granted' && !isCmpRequiredRegion() && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(privacySettings.personalizedAds)}
+                      onClick={() => {
+                        const nextPersonalized = !privacySettings.personalizedAds;
+                        saveConsentDecision('granted', nextPersonalized);
+                        updatePrivacySettings({ personalizedAds: nextPersonalized });
+                      }}
+                      className="px-3 py-2 rounded-lg text-xs font-medium border border-neutral-300 text-neutral-900 hover:border-neutral-950 transition-colors cursor-pointer"
+                    >
+                      {privacySettings.personalizedAds ? 'Personalized: On' : 'Personalized: Off'}
+                    </button>
+                  )}
                 </div>
               </section>
             }

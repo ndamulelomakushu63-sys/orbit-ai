@@ -8,6 +8,7 @@ import {
   searchPublicCreators
 } from '../../utils/publicContent';
 import { AdSlot } from '../../components/creatorx/AdSlot';
+import { openCookieSettings } from '../../services/adSenseManager';
 
 type DiscoveryCategory = 'all' | 'comedy' | 'music' | 'dance' | 'talent';
 
@@ -452,6 +453,27 @@ export const CommunityScreen: React.FC = () => {
             {videos.length === 0 && <AdSlot placement="community_between_sections" />}
           </section>
         )}
+
+        <div className="pt-4 pb-2 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-600">
+          <button
+            type="button"
+            onClick={() => openCookieSettings()}
+            className="font-medium text-neutral-800 hover:text-black underline underline-offset-4 cursor-pointer"
+          >
+            Cookie settings
+          </button>
+          <a
+            href="/privacy"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              setCurrentTab('privacy');
+            }}
+            className="hover:text-black hover:underline"
+          >
+            Privacy Policy
+          </a>
+        </div>
       </div>
     </div>
   );

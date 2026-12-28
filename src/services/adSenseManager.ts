@@ -21,6 +21,7 @@ import {
 
 export const CONSENT_STORAGE_KEY = 'creatorx_cookie_consent';
 export const CONSENT_UPDATED_EVENT = 'creatorx:consent-updated';
+export const OPEN_COOKIE_SETTINGS_EVENT = 'creatorx:open-cookie-settings';
 
 const ADSENSE_SCRIPT_ATTR = 'data-creatorx-adsense';
 
@@ -107,15 +108,48 @@ export function detectCertifiedCmpConsent(): boolean {
   return hasConsent;
 }
 
+function readConsentFromCookie(): AdConsentDecision | null {
+  if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null;
+  try {
+    const pairs = document.cookie.split(';');
+    for (const part of pairs) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const key = part.slice(0, idx).trim();
+      if (key !== CONSENT_STORAGE_KEY) continue;
+      const raw = decodeURIComponent(part.slice(idx + 1).trim());
+      if (raw === 'granted' || raw === 'all') return 'granted';
+      if (raw === 'essential' || raw === 'denied') return 'essential';
+    }
+  } catch {
+    // Ignore cookie parse failure
+  }
+  return null;
+}
+
+function writeConsentCookie(decision: Exclude<AdConsentDecision, 'unset'>): void {
+  if (typeof document === 'undefined' || typeof document.cookie !== 'string') return;
+  try {
+    const secureFlag =
+      typeof window !== 'undefined' && window.location?.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${CONSENT_STORAGE_KEY}=${encodeURIComponent(
+      decision
+    )}; path=/; max-age=15552000; SameSite=Lax${secureFlag}`;
+  } catch {
+    // Ignore cookie write failure in restricted contexts
+  }
+}
+
 export function readStoredConsentDecision(): AdConsentDecision {
   if (typeof window === 'undefined') return 'unset';
   try {
     const raw = window.localStorage.getItem(CONSENT_STORAGE_KEY);
     if (raw === 'granted' || raw === 'all') return 'granted';
     if (raw === 'essential' || raw === 'denied') return 'essential';
-    return 'unset';
+    const cookieDecision = readConsentFromCookie();
+    return cookieDecision || 'unset';
   } catch {
-    return memoryConsentDecision;
+    return readConsentFromCookie() || memoryConsentDecision;
   }
 }
 
@@ -160,6 +194,7 @@ export function saveConsentDecision(decision: Exclude<AdConsentDecision, 'unset'
     // Storage may be blocked in strict private browsing modes; retain session decision in memory
     memoryConsentDecision = decision;
   }
+  writeConsentCookie(decision);
   const state: AdConsentState = {
     decision,
     personalizedAds: decision === 'granted' && personalizedAds,
@@ -169,6 +204,15 @@ export function saveConsentDecision(decision: Exclude<AdConsentDecision, 'unset'
   updateGoogleConsentMode(state);
   try {
     window.dispatchEvent(new CustomEvent(CONSENT_UPDATED_EVENT, { detail: state }));
+  } catch {
+    // Ignore event dispatch failure
+  }
+}
+
+export function openCookieSettings(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(OPEN_COOKIE_SETTINGS_EVENT));
   } catch {
     // Ignore event dispatch failure
   }

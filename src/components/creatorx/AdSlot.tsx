@@ -49,7 +49,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
   } = useCreatorX();
 
   const [revision, setRevision] = useState(0);
-  const [hasLiveCreative, setHasLiveCreative] = useState(false);
+  const [adScriptBlocked, setAdScriptBlocked] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -83,15 +83,21 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       setIsDesktopViewport(mql.matches);
       if (typeof mql.addEventListener === 'function') {
         mql.addEventListener('change', handleMediaChange);
+      } else if (typeof (mql as unknown as { addListener?: (fn: () => void) => void }).addListener === 'function') {
+        (mql as unknown as { addListener: (fn: () => void) => void }).addListener(handleMediaChange);
       }
     }
+    window.addEventListener('resize', handleMediaChange);
 
     return () => {
       window.removeEventListener(CONSENT_UPDATED_EVENT, onStateRevision);
       window.removeEventListener('creatorx:route-synced', onStateRevision);
       window.removeEventListener('popstate', onStateRevision);
+      window.removeEventListener('resize', handleMediaChange);
       if (mql && typeof mql.removeEventListener === 'function') {
         mql.removeEventListener('change', handleMediaChange);
+      } else if (mql && typeof (mql as unknown as { removeListener?: (fn: () => void) => void }).removeListener === 'function') {
+        (mql as unknown as { removeListener: (fn: () => void) => void }).removeListener(handleMediaChange);
       }
     };
   }, []);
@@ -239,7 +245,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
 
   useEffect(() => {
     const el = containerRef.current;
-    setHasLiveCreative(false);
+    setAdScriptBlocked(false);
 
     if (!adSignature) {
       if (el) clearAdsterraContainer(el);
@@ -259,48 +265,16 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       currentDecision.eligible &&
       el
     ) {
-      const checkPopulated = () => {
-        const targetNode =
-          (currentAssignment.adsterraZone?.containerId
-            ? el.querySelector(`#${currentAssignment.adsterraZone.containerId}`)
-            : null) || el;
-
-        // For iframe-based banners, creative state is reported by the inner iframe observer.
-        if (currentAssignment.adsterraZone?.format === 'iframe') {
-          return;
-        }
-
-        const nonScriptChildren = Array.from(targetNode.children).filter(
-          (node) => node.tagName.toLowerCase() !== 'script'
-        );
-        const rect = targetNode.getBoundingClientRect();
-        const hasVisibleContent =
-          nonScriptChildren.length > 0 &&
-          (rect.height > 12 ||
-            nonScriptChildren.some((node) => {
-              const tag = node.tagName.toLowerCase();
-              return tag === 'iframe' || tag === 'img' || (node.textContent || '').trim().length > 0;
-            }));
-        setHasLiveCreative(hasVisibleContent);
-      };
-
-      const observer =
-        typeof MutationObserver !== 'undefined' ? new MutationObserver(checkPopulated) : null;
-      observer?.observe(el, { childList: true, subtree: true, attributes: true });
-
       void mountAdsterraPlacement({
         containerEl: el,
         placement: currentPlacement,
         zone: currentAssignment.adsterraZone,
         decision: currentDecision,
         enabled: adsterraEnabled,
-        onCreativeState: (rendered) => setHasLiveCreative(rendered)
-      }).then(() => {
-        checkPopulated();
+        onCreativeState: (ok) => setAdScriptBlocked(!ok)
       });
 
       return () => {
-        observer?.disconnect();
         clearAdsterraContainer(el);
       };
     }
@@ -318,7 +292,6 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       try {
         window.adsbygoogle = window.adsbygoogle || [];
         window.adsbygoogle.push({});
-        setHasLiveCreative(true);
       } catch {
         // AdSense push blocked or deferred safely
       }
@@ -329,8 +302,20 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     return null;
   }
 
-  const showChrome = assignment.activeNetwork === 'adsense' || hasLiveCreative;
   const activeKey = assignment.adsterraZone?.atOptionsKey;
+  const zoneHeight = assignment.adsterraZone?.height;
+  const minContainerHeightClass =
+    zoneHeight === 250
+      ? 'min-h-[250px]'
+      : zoneHeight === 90
+      ? 'min-h-[90px]'
+      : zoneHeight === 50
+      ? 'min-h-[50px]'
+      : 'min-h-[90px]';
+
+  if (assignment.activeNetwork === 'adsterra' && adScriptBlocked) {
+    return null;
+  }
 
   return (
     <aside
@@ -338,17 +323,11 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       data-ad-network={assignment.activeNetwork}
       data-ad-placement={placement}
       {...(activeKey ? { 'data-ad-key': activeKey } : {})}
-      className={
-        showChrome
-          ? `my-6 py-4 border-y border-neutral-200/80 bg-neutral-50/50 rounded-xl px-2 sm:px-3 text-center select-none overflow-hidden ${className}`
-          : 'w-full h-0 m-0 p-0 border-0 bg-transparent opacity-0 pointer-events-none overflow-hidden'
-      }
+      className={`my-6 py-4 border-y border-neutral-200/80 bg-neutral-50/50 rounded-xl px-2 sm:px-3 text-center select-none ${className}`}
     >
-      {showChrome && (
-        <p className="text-[10px] font-medium uppercase tracking-wider text-neutral-500 mb-2">
-          Advertisement
-        </p>
-      )}
+      <p className="text-[10px] font-medium uppercase tracking-wider text-neutral-500 mb-2">
+        Advertisement
+      </p>
 
       {assignment.activeNetwork === 'adsense' && assignment.adsenseSlot && (
         <ins
@@ -364,9 +343,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       {assignment.activeNetwork === 'adsterra' && assignment.adsterraZone && (
         <div
           ref={containerRef}
-          className={`w-full max-w-full overflow-x-auto flex flex-col items-center justify-center ${
-            hasLiveCreative ? 'min-h-[50px]' : 'min-h-0'
-          }`}
+          className={`w-full max-w-full overflow-x-auto flex flex-col items-center justify-center ${minContainerHeightClass}`}
         />
       )}
     </aside>

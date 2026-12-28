@@ -313,14 +313,15 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
     let contentReason = 'blocked_unknown_route';
 
     if (
-      (pathname === '/' ||
-        pathname === '/home' ||
-        pathname === '/feed' ||
-        pathname === '/for-you' ||
-        pathname === '/foryou' ||
-        pathname === '/following' ||
-        pathname === '/live') &&
-      (!tab || tab === 'home')
+      tab === 'home' ||
+      (!tab &&
+        (pathname === '/' ||
+          pathname === '/home' ||
+          pathname === '/feed' ||
+          pathname === '/for-you' ||
+          pathname === '/foryou' ||
+          pathname === '/following' ||
+          pathname === '/live'))
     ) {
       routeCategory = 'discovery';
       const videoCount = typeof input.publicVideosCount === 'number' ? input.publicVideosCount : 0;
@@ -330,16 +331,29 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
       } else {
         return blockedDecision('blocked_empty_feed', routeCategory);
       }
-    } else if (pathname === '/guides' || (tab === 'guides' && !input.selectedGuide && !pathname.startsWith('/guides/'))) {
-      routeCategory = 'editorial';
-      const count = typeof input.guidesCount === 'number' ? input.guidesCount : 0;
-      if (count > 0) {
+    } else if (
+      (tab === 'guides' && !input.selectedGuide && (!pathname.startsWith('/guides/') || tab === 'guides')) ||
+      (!tab && pathname === '/guides')
+    ) {
+      if (tab === 'guides' && input.selectedGuide) {
+        const guide = input.selectedGuide;
+        if (!guide || guide.sectionsCount < 1 || guide.wordCount < MIN_GUIDE_WORDS) {
+          return blockedDecision('blocked_insufficient_guide_content', 'editorial');
+        }
+        routeCategory = 'editorial';
         contentEligible = true;
-        contentReason = 'eligible_guides_hub';
+        contentReason = 'eligible_guide_article';
       } else {
-        return blockedDecision('blocked_empty_guides', routeCategory);
+        routeCategory = 'editorial';
+        const count = typeof input.guidesCount === 'number' ? input.guidesCount : 0;
+        if (count > 0) {
+          contentEligible = true;
+          contentReason = 'eligible_guides_hub';
+        } else {
+          return blockedDecision('blocked_empty_guides', routeCategory);
+        }
       }
-    } else if (pathname.startsWith('/guides/') || (tab === 'guides' && input.selectedGuide)) {
+    } else if ((tab === 'guides' && input.selectedGuide) || (!tab && pathname.startsWith('/guides/'))) {
       routeCategory = 'editorial';
       const guide = input.selectedGuide;
       if (!guide || guide.sectionsCount < 1 || guide.wordCount < MIN_GUIDE_WORDS) {
@@ -347,7 +361,7 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
       }
       contentEligible = true;
       contentReason = 'eligible_guide_article';
-    } else if (pathname === '/about' || tab === 'about') {
+    } else if (tab === 'about' || (!tab && pathname === '/about')) {
       routeCategory = 'editorial';
       if (input.hasGenuinePublisherContent === false) {
         return blockedDecision('blocked_empty_about', routeCategory);
@@ -355,10 +369,9 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
       contentEligible = true;
       contentReason = 'eligible_about_editorial';
     } else if (
-      pathname === '/community' ||
-      pathname === '/discover' ||
       tab === 'community' ||
-      tab === 'discover'
+      tab === 'discover' ||
+      (!tab && (pathname === '/community' || pathname === '/discover'))
     ) {
       routeCategory = 'discovery';
       const items = typeof input.communityItemsCount === 'number' ? input.communityItemsCount : 0;
@@ -369,12 +382,9 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
         return blockedDecision('blocked_empty_community', routeCategory);
       }
     } else if (
-      (pathname === '/arena' ||
-        pathname === '/competitions' ||
-        pathname === '/tournaments' ||
-        tab === 'arena') &&
-      !pathname.startsWith('/arena/') &&
-      !input.selectedCompetitionStatus
+      ((tab === 'arena' && !input.selectedCompetitionStatus) ||
+        (!tab && (pathname === '/arena' || pathname === '/competitions' || pathname === '/tournaments'))) &&
+      (!tab ? !pathname.startsWith('/arena/') : true)
     ) {
       routeCategory = 'discovery';
       const activeCount =
@@ -386,8 +396,8 @@ export function evaluateAdEligibility(input: AdEligibilityInput): AdEligibilityD
         return blockedDecision('blocked_empty_arena', routeCategory);
       }
     } else if (
-      pathname.startsWith('/arena/') ||
-      (tab === 'arena' && Boolean(input.selectedCompetitionStatus))
+      (tab === 'arena' && Boolean(input.selectedCompetitionStatus)) ||
+      (!tab && pathname.startsWith('/arena/'))
     ) {
       routeCategory = 'discovery';
       const status = String(input.selectedCompetitionStatus || '').toLowerCase();

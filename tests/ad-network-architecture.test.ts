@@ -19,8 +19,11 @@ import {
 import { AdConsentState, evaluateAdEligibility, evaluatePartnerAdEligibility } from '../src/services/adEligibility';
 import {
   CONSENT_UPDATED_EVENT,
+  OPEN_COOKIE_SETTINGS_EVENT,
   applyAdSenseRoutePolicy,
   getCurrentConsentState,
+  openCookieSettings,
+  readStoredConsentDecision,
   saveConsentDecision
 } from '../src/services/adSenseManager';
 import {
@@ -940,9 +943,96 @@ test('11. Friendly iframe renders Units 2/3/4 cleanly and partner eligibility re
 
     // Trigger inner iframe script load to verify creative readiness callback fires true
     const targetDiv = containerChildren[0] as any;
+    assert.equal(targetDiv.style.width, '100%');
+    assert.equal(targetDiv.style.minHeight, '250px');
     const hostedIframe = targetDiv.tagName === 'IFRAME' ? targetDiv : targetDiv.children[0];
     hostedIframe.contentDocument.__triggerLoad();
     assert.ok(creativeStates.includes(true));
+  } finally {
+    (globalThis as any).window = prevWin;
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+test('12. Returning visits persist choice via localStorage + cookie backup, openCookieSettings dispatches cleanly, and SPA tab transitions beat stale paths', () => {
+  const prevWin = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+
+  let cookieJar = '';
+  const storage = new Map<string, string>();
+  const dispatched: string[] = [];
+
+  (globalThis as any).window = {
+    location: { protocol: 'https:' },
+    localStorage: {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, v)
+    },
+    dataLayer: [],
+    gtag: () => {},
+    dispatchEvent: (ev: { type?: string }) => {
+      dispatched.push(ev?.type || '');
+      return true;
+    }
+  };
+  (globalThis as any).document = {
+    get cookie() {
+      return cookieJar;
+    },
+    set cookie(v: string) {
+      cookieJar = String(v).split(';')[0];
+    }
+  };
+
+  try {
+    // Allow Advertising writes both localStorage & essential cookie backup
+    saveConsentDecision('granted', true);
+    assert.equal(storage.get('creatorx_cookie_consent'), 'granted');
+    assert.equal(cookieJar, 'creatorx_cookie_consent=granted');
+    assert.equal(readStoredConsentDecision(), 'granted');
+
+    // Even if localStorage is cleared on a returning visit, cookie backup keeps choice
+    storage.clear();
+    assert.equal(readStoredConsentDecision(), 'granted');
+
+    // Switching to Essential Only revokes both & blocks ad loading cleanly
+    saveConsentDecision('essential', false);
+    assert.equal(cookieJar, 'creatorx_cookie_consent=essential');
+    assert.equal(readStoredConsentDecision(), 'essential');
+
+    // Cookie settings link event fires cleanly
+    openCookieSettings();
+    assert.ok(dispatched.includes(OPEN_COOKIE_SETTINGS_EVENT));
+
+    // Pre-pushState SPA transition from /guides/article -> Arena tab resolves Arena Hub immediately
+    const guideToArena = evaluateAdEligibility({
+      pathname: '/guides/getting-started',
+      currentTab: 'arena',
+      activeCompetitionsCount: 1,
+      consentState: GRANTED_CONSENT
+    });
+    assert.equal(guideToArena.eligible, true);
+    assert.equal(guideToArena.reason, 'eligible_arena_hub');
+
+    // Decliners NEVER load ads on any page
+    const declinedGuide = evaluateAdEligibility({
+      pathname: '/guides',
+      currentTab: 'guides',
+      guidesCount: 5,
+      consentState: DENIED_CONSENT
+    });
+    const declinedPartner = evaluatePartnerAdEligibility(
+      {
+        pathname: '/guides',
+        currentTab: 'guides',
+        guidesCount: 5,
+        consentState: DENIED_CONSENT
+      },
+      declinedGuide
+    );
+    assert.equal(declinedGuide.eligible, false);
+    assert.equal(declinedPartner.eligible, false);
+    assert.equal(declinedPartner.reason, 'blocked_consent_denied');
   } finally {
     (globalThis as any).window = prevWin;
     (globalThis as any).document = prevDoc;

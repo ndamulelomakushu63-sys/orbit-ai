@@ -15,6 +15,7 @@ import { CompetitionEntryModal } from '../../components/creatorx/CompetitionEntr
 import { CompetitionInfoModal } from '../../components/creatorx/CompetitionInfoModal';
 import { TopInboxButton } from '../../components/creatorx/TopInboxButton';
 import { AdSlot } from '../../components/creatorx/AdSlot';
+import { openCookieSettings } from '../../services/adSenseManager';
 
 type ArenaMainTab = 'live' | 'upcoming' | 'hall_of_fame';
 type EpicFailTab = 'all' | 'leaderboard' | 'info';
@@ -277,7 +278,7 @@ export const ArenaScreen: React.FC = () => {
       selectedCompetition.id === 'arena-epic-fail-2026';
 
     return (
-      <div className="min-h-full w-full bg-white text-black overflow-y-auto overflow-x-hidden pb-24 select-none">
+      <div className="h-full w-full bg-white text-black overflow-y-auto overflow-x-hidden pb-24 select-none">
         {/* Top Header: Back arrow + CREATOR X + Rules (?) & Enter Arena */}
         <header className="max-w-3xl mx-auto px-4 pt-3.5 pb-2 border-b border-neutral-100">
           <div className="flex items-center justify-between gap-2">
@@ -868,6 +869,27 @@ export const ArenaScreen: React.FC = () => {
               })}
             </div>
           )}
+
+          <div className="mt-6 pt-4 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-600">
+            <button
+              type="button"
+              onClick={() => openCookieSettings()}
+              className="font-medium text-neutral-800 hover:text-black underline underline-offset-4 cursor-pointer"
+            >
+              Cookie settings
+            </button>
+            <a
+              href="/cookies"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                setCurrentTab('cookies');
+              }}
+              className="hover:text-black hover:underline"
+            >
+              Cookie Policy
+            </a>
+          </div>
         </main>
 
         {/* Entry modal */}
@@ -896,7 +918,7 @@ export const ArenaScreen: React.FC = () => {
   // Opened when user presses ARENA on bottom navigation
   // =========================================================================
   return (
-    <div className="min-h-full w-full bg-white text-black overflow-y-auto overflow-x-hidden pb-24 select-none">
+    <div className="h-full w-full bg-white text-black overflow-y-auto overflow-x-hidden pb-24 select-none">
       {/* Top Header: CREATOR X */}
       <header className="max-w-3xl mx-auto px-4 pt-4 pb-2">
         <div className="flex items-center justify-between gap-2">
@@ -1180,6 +1202,27 @@ export const ArenaScreen: React.FC = () => {
         )}
 
         <AdSlot placement="arena_discovery_banner" />
+
+        <div className="mt-6 pt-4 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-600">
+          <button
+            type="button"
+            onClick={() => openCookieSettings()}
+            className="font-medium text-neutral-800 hover:text-black underline underline-offset-4 cursor-pointer"
+          >
+            Cookie settings
+          </button>
+          <a
+            href="/cookies"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              setCurrentTab('cookies');
+            }}
+            className="hover:text-black hover:underline"
+          >
+            Cookie Policy
+          </a>
+        </div>
       </main>
 
       {/* Hall of Fame Winner Video Modal */}

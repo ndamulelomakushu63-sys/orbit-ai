@@ -145,17 +145,26 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
   // Ensure exact Adsterra container element exists cleanly without duplicating IDs
   const containerAlreadyHasExactId = containerEl.id === zone.containerId;
   let targetHost: HTMLElement = containerEl;
+  const fallbackMinHeight = zone.format === 'native' ? 90 : zone.height || 50;
   if (!containerAlreadyHasExactId) {
     clearAdsterraContainer(containerEl);
     if (zone.containerId) {
       const targetDiv = document.createElement('div');
       targetDiv.id = zone.containerId;
       targetDiv.setAttribute('data-adsterra-placement', placement);
+      if (targetDiv.style) {
+        targetDiv.style.width = '100%';
+        targetDiv.style.minHeight = `${fallbackMinHeight}px`;
+      }
       containerEl.appendChild(targetDiv);
       targetHost = targetDiv;
     }
   } else {
     containerEl.setAttribute('data-adsterra-placement', placement);
+    if (containerEl.style) {
+      containerEl.style.width = '100%';
+      containerEl.style.minHeight = `${fallbackMinHeight}px`;
+    }
   }
 
   // UNIT 1 (Container / Native script): mount once per active container instance
@@ -163,10 +172,8 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
     if (isAdsterraScriptPresent(zone.scriptUrl)) {
       return inFlightZoneScripts.get(zone.scriptUrl) || Promise.resolve(true);
     }
-    const existingInFlight = inFlightZoneScripts.get(zone.scriptUrl);
-    if (existingInFlight) {
-      return existingInFlight;
-    }
+    // Previous container was unmounted before onload finished; clear stale promise so the new container mounts cleanly.
+    inFlightZoneScripts.delete(zone.scriptUrl);
 
     const loadPromise = new Promise<boolean>((resolve) => {
       try {
@@ -181,6 +188,7 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
 
         script.onload = () => {
           inFlightZoneScripts.delete(zone.scriptUrl);
+          onCreativeState?.(true);
           resolve(true);
         };
         script.onerror = () => {
@@ -256,42 +264,31 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
         frameDoc.open();
         frameDoc.write(
           '<!DOCTYPE html><html><head><base target="_top" /></head>' +
-            '<body style="margin:0;padding:0;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;">' +
+            '<body style="margin:0;padding:0;overflow:hidden;background:transparent;text-align:center;">' +
             `<script>var atOptions = ${atOptionsPayload};</script>` +
             `<script type="text/javascript" data-cfasync="false" src="${escapeHtmlAttr(zone.scriptUrl)}"></script>` +
             '</body></html>'
         );
         frameDoc.close();
 
-        const updateCreativeVisibility = () => {
-          const rendered = hasVisibleFrameCreative(frameDoc);
-          onCreativeState?.(rendered);
-          return rendered;
-        };
-
         try {
-          if (typeof MutationObserver !== 'undefined' && frameDoc.body) {
-            const obs = new MutationObserver(() => {
-              updateCreativeVisibility();
-            });
-            obs.observe(frameDoc.body, { childList: true, subtree: true, attributes: true });
-          }
           const innerScript = frameDoc.querySelector(`script[src="${zone.scriptUrl}"]`) as HTMLScriptElement | null;
           if (innerScript) {
             innerScript.addEventListener('load', () => {
-              updateCreativeVisibility();
-              setTimeout(updateCreativeVisibility, 400);
-              setTimeout(updateCreativeVisibility, 1500);
+              if ((testFrame as { isConnected?: boolean }).isConnected === false) return;
+              onCreativeState?.(true);
             });
             innerScript.addEventListener('error', () => {
+              if ((testFrame as { isConnected?: boolean }).isConnected === false) return;
               onCreativeState?.(false);
             });
+          } else if (hasVisibleFrameCreative(frameDoc)) {
+            onCreativeState?.(true);
           }
         } catch {
-          // Safe observation fallback
+          // Keep visible container unless explicit script error fires
         }
 
-        setTimeout(updateCreativeVisibility, 600);
         return Promise.resolve(true);
       }
       // If mock DOM created an iframe stub without contentDocument, clean up before fallback
