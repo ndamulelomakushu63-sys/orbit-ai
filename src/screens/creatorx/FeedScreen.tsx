@@ -384,7 +384,8 @@ export const FeedScreen: React.FC = () => {
         next.add(slotKey);
         return next;
       });
-      if (unitKey) {
+      // Only rotate unit key out if multiple Home Feed zones exist; never permanently wipe out a single-zone setup on one transient failure
+      if (unitKey && networkConfig.adsterra.homeFeedZones.length > 1) {
         setUnavailableUnitKeys((prev) => {
           if (prev.has(unitKey)) return prev;
           const next = new Set(prev);
@@ -412,7 +413,14 @@ export const FeedScreen: React.FC = () => {
         }
       }
     },
-    [currentItem, safeFeedIndex, feedSequence, activeVideoIndex, setActiveVideoIndex]
+    [
+      currentItem,
+      safeFeedIndex,
+      feedSequence,
+      activeVideoIndex,
+      setActiveVideoIndex,
+      networkConfig.adsterra.homeFeedZones.length
+    ]
   );
 
   // Wheel listener for desktop vertical video scrolling
@@ -603,15 +611,26 @@ export const FeedScreen: React.FC = () => {
             )}
 
             {feedSequence.map((item, idx) => {
-              if (item.kind !== 'ad' || !visitedAdSlotKeys.has(item.key)) {
+              const isCurrentSlot = currentItem?.key === item.key;
+              if (item.kind !== 'ad' || (!isCurrentSlot && !visitedAdSlotKeys.has(item.key))) {
                 return null;
               }
               const assign = adAssignmentsByKey.get(item.key);
               if (!assign || !assign.activeNetwork) return null;
 
+              const currentAssign =
+                currentItem?.kind === 'ad' ? adAssignmentsByKey.get(currentItem.key) : null;
+              const currentIsNative =
+                currentItem?.kind === 'ad' &&
+                currentAssign?.activeNetwork === 'adsterra' &&
+                currentAssign.adsterraZone?.format === 'native';
+              const effectiveNativeSlotKey = currentIsNative
+                ? currentItem.key
+                : activeNativeSlotKey;
+
               const isNativeZone =
                 assign.activeNetwork === 'adsterra' && assign.adsterraZone?.format === 'native';
-              if (isNativeZone && activeNativeSlotKey && activeNativeSlotKey !== item.key) {
+              if (isNativeZone && effectiveNativeSlotKey && effectiveNativeSlotKey !== item.key) {
                 return null;
               }
 

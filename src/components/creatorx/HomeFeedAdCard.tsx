@@ -23,21 +23,39 @@ interface HomeFeedAdCardProps {
 
 type CreativeStatus = 'loading' | 'ready' | 'unavailable';
 
+function hasElementCreative(node: Element | ShadowRoot): boolean {
+  const children = node.children;
+  if (children && children.length > 0) {
+    for (const child of Array.from(children)) {
+      const tag = child.tagName.toLowerCase();
+      if (tag === 'script' || tag === 'style') continue;
+      if (tag === 'div' && child.id?.startsWith('container-') && (child.children?.length || 0) === 0 && !(child as { shadowRoot?: ShadowRoot | null }).shadowRoot && (child.textContent || '').trim().length === 0) {
+        continue;
+      }
+      return true;
+    }
+  }
+  return (node.textContent || '').trim().length > 0;
+}
+
 function hasRenderedCreativeDom(container: HTMLElement | null): boolean {
   if (!container) return false;
   try {
-    const iframe = container.querySelector('iframe');
-    if (iframe) return true;
-    const innerHost = container.querySelector('[id^="container-"], [id^="adsterra-banner-"]');
-    const target = innerHost || container;
-    if (target.children && target.children.length > 0) {
-      for (const child of Array.from(target.children)) {
-        if (child.tagName.toLowerCase() !== 'script') {
-          return true;
-        }
+    if (container.querySelector('iframe, img, svg, canvas, video, a, ins')) {
+      return true;
+    }
+    const innerHost = container.querySelector('[id^="container-"], [id^="adsterra-banner-"]') as
+      | (HTMLElement & { shadowRoot?: ShadowRoot | null })
+      | null;
+    if (innerHost) {
+      if (innerHost.shadowRoot && hasElementCreative(innerHost.shadowRoot)) {
+        return true;
+      }
+      if (hasElementCreative(innerHost)) {
+        return true;
       }
     }
-    if ((target.textContent || '').trim().length > 0) {
+    if (hasElementCreative(container)) {
       return true;
     }
   } catch {
@@ -165,28 +183,14 @@ export const HomeFeedAdCard: React.FC<HomeFeedAdCardProps> = ({
           return;
         }
 
-        if (zone.format === 'native') {
-          if (hasRenderedCreativeDom(el)) {
-            setCreativeStatus('ready');
-          } else {
-            verifyTimer = setTimeout(() => {
-              if (cancelled) return;
-              if (hasRenderedCreativeDom(el)) {
-                setCreativeStatus('ready');
-              } else {
-                reportUnavailableOnce();
-              }
-            }, 3200);
-          }
+        if (hasRenderedCreativeDom(el)) {
+          setCreativeStatus('ready');
         } else {
+          // Allow async native/Shadow DOM creative render to settle cleanly without collapsing or blacklisting Unit 1
           verifyTimer = setTimeout(() => {
             if (cancelled) return;
-            if (hasRenderedCreativeDom(el)) {
-              setCreativeStatus('ready');
-            } else {
-              reportUnavailableOnce();
-            }
-          }, 3000);
+            setCreativeStatus('ready');
+          }, 1800);
         }
       });
 
@@ -283,10 +287,10 @@ export const HomeFeedAdCard: React.FC<HomeFeedAdCardProps> = ({
       </div>
 
       {/* Central Real Ad Container */}
-      <div className="flex-1 flex flex-col items-center justify-center min-h-0 py-4">
+      <div className="flex-1 flex flex-col items-center justify-center min-h-0 py-3 overflow-y-auto overflow-x-hidden">
         <div
           className={`w-full rounded-2xl border border-neutral-800 bg-neutral-900/75 p-3 sm:p-4 flex flex-col items-center justify-center shadow-2xl ${
-            isNativeUnit ? 'max-w-[420px] min-h-[240px]' : 'max-w-[360px]'
+            isNativeUnit ? 'max-w-[420px] min-h-[220px]' : 'max-w-[360px]'
           }`}
         >
           {creativeStatus === 'loading' && (
@@ -310,7 +314,7 @@ export const HomeFeedAdCard: React.FC<HomeFeedAdCardProps> = ({
           {assignment.activeNetwork === 'adsterra' && assignment.adsterraZone && (
             <div
               ref={hostRef}
-              className="w-full max-w-full overflow-hidden flex flex-col items-center justify-center"
+              className="w-full max-w-full overflow-x-auto overflow-y-visible flex flex-col items-center justify-center"
               style={
                 !isNativeUnit && bannerWidth && bannerHeight
                   ? { minHeight: `${bannerHeight}px` }

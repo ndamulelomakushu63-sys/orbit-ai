@@ -350,7 +350,8 @@ test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, avoi
     createdScripts[0].onload();
     assert.equal(await p1, true);
 
-    // Re-rendering while active MUST NOT inject a duplicate script tag
+    // Re-rendering while active MUST NOT inject a duplicate script tag AND still notifies onCreativeState(true)
+    const reuseCreativeStates: boolean[] = [];
     const p2 = await mountAdsterraPlacement({
       containerEl: container,
       placement: 'guides_article_inline',
@@ -360,10 +361,12 @@ test('6. mountAdsterraPlacement uses exact attributes, reuses container ID, avoi
         format: 'native'
       },
       decision: ELIGIBLE_COMMUNITY,
-      enabled: true
+      enabled: true,
+      onCreativeState: (ok) => reuseCreativeStates.push(ok)
     });
     assert.equal(p2, true);
     assert.equal(createdScripts.length, 1);
+    assert.deepEqual(reuseCreativeStates, [true]);
 
     // Unmounting clears container children; revisiting Guides cleanly re-injects once
     clearAdsterraContainer(container);

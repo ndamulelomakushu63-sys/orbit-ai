@@ -42,14 +42,19 @@ export function resetAdsterraLoaderStateForTests(): void {
   atOptionsLockChain = Promise.resolve();
 }
 
-export function isAdsterraScriptPresent(scriptUrl: string): boolean {
+export function isAdsterraScriptPresent(
+  scriptUrl: string,
+  containerEl?: HTMLElement | null
+): boolean {
   if (typeof document === 'undefined' || !scriptUrl) return false;
   try {
-    return Boolean(
-      document.querySelector(
-        `script[src="${scriptUrl}"], script[${ADSTERRA_SCRIPT_ATTR}="true"][src="${scriptUrl}"]`
-      )
-    );
+    const selector = `script[src="${scriptUrl}"], script[${ADSTERRA_SCRIPT_ATTR}="true"][src="${scriptUrl}"]`;
+    if (containerEl && typeof containerEl.querySelector === 'function') {
+      const localMatch = containerEl.querySelector(selector) as { isConnected?: boolean } | null;
+      if (localMatch && localMatch.isConnected !== false) return true;
+    }
+    const match = document.querySelector(selector) as { isConnected?: boolean } | null;
+    return Boolean(match && match.isConnected !== false);
   } catch {
     return false;
   }
@@ -169,8 +174,16 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
 
   // UNIT 1 (Container / Native script): mount once per active container instance
   if (zone.format === 'native') {
-    if (isAdsterraScriptPresent(zone.scriptUrl)) {
-      return inFlightZoneScripts.get(zone.scriptUrl) || Promise.resolve(true);
+    if (isAdsterraScriptPresent(zone.scriptUrl, containerEl)) {
+      const existingInFlight = inFlightZoneScripts.get(zone.scriptUrl);
+      if (existingInFlight) {
+        return existingInFlight.then((ok) => {
+          onCreativeState?.(ok);
+          return ok;
+        });
+      }
+      onCreativeState?.(true);
+      return Promise.resolve(true);
     }
     // Previous container was unmounted before onload finished; clear stale promise so the new container mounts cleanly.
     inFlightZoneScripts.delete(zone.scriptUrl);

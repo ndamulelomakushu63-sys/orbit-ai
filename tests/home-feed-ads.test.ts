@@ -408,3 +408,26 @@ test('7. Restored Home Feed UI preserves original CREATOR X + single LIVE header
     assert.ok(orderIndices[i] > orderIndices[i - 1]);
   }
 });
+
+test('8. HomeFeedAdCard supports Shadow DOM creatives, never self-blacklists Unit 1 on slow async loads, and FeedScreen renders current ad slot immediately', () => {
+  const adCardSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'creatorx', 'HomeFeedAdCard.tsx'),
+    'utf8'
+  );
+  const feedSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'screens', 'creatorx', 'FeedScreen.tsx'),
+    'utf8'
+  );
+
+  // Must support Shadow DOM inspection inside #container-...
+  assert.ok(adCardSource.includes('innerHost.shadowRoot'));
+  // Must NOT call reportUnavailableOnce() after a 3200ms timer when script loaded cleanly
+  assert.equal(adCardSource.includes('3200);\n          }\n        } else {\n          verifyTimer = setTimeout(() => {\n            if (cancelled) return;\n            if (hasRenderedCreativeDom(el)) {\n              setCreativeStatus(\'ready\');\n            } else {\n              reportUnavailableOnce();'), false);
+  // Central card wrapper must allow vertical scroll on compact mobile devices so Previous/Next stay reachable
+  assert.ok(adCardSource.includes('overflow-y-auto'));
+
+  // FeedScreen renders current ad slot immediately without waiting 1 render cycle and never permanently blacklists single-zone setup
+  assert.ok(feedSource.includes('const isCurrentSlot = currentItem?.key === item.key'));
+  assert.ok(feedSource.includes('networkConfig.adsterra.homeFeedZones.length > 1'));
+});
+

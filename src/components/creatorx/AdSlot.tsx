@@ -323,7 +323,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       data-ad-network={assignment.activeNetwork}
       data-ad-placement={placement}
       {...(activeKey ? { 'data-ad-key': activeKey } : {})}
-      className={`my-6 py-4 border-y border-neutral-200/80 bg-neutral-50/50 rounded-xl px-2 sm:px-3 text-center select-none ${className}`}
+      className={`my-6 py-4 border-y border-neutral-200/80 bg-neutral-50/50 rounded-xl px-1 sm:px-1 text-center select-none ${className}`}
     >
       <p className="text-[10px] font-medium uppercase tracking-wider text-neutral-500 mb-2">
         Advertisement

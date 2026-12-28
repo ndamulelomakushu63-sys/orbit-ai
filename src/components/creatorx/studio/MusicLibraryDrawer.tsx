@@ -11,13 +11,14 @@ import {
   Volume2,
   AlertCircle,
   Loader2,
-  Sliders,
   Disc3,
   Image as ImageIcon,
   Clock,
   CheckCircle2,
   XCircle,
-  RefreshCw
+  RefreshCw,
+  ArrowRight,
+  ArrowLeft
 } from 'lucide-react';
 import { useCreatorX } from '../../../services/creatorxState';
 import { CreatorSound } from '../../../types';
@@ -47,13 +48,31 @@ interface MusicLibraryDrawerProps {
   showVolumeMixer?: boolean;
 }
 
-type LibraryTab = 'popular' | 'recent' | 'recommended' | 'epidemic' | 'genres' | 'saved' | 'submit';
+type CategoryTab = 'suggested' | 'mood' | 'genre';
+type SubView = 'browse' | 'saved' | 'submit';
+
+const FALLBACK_MOOD_OPTIONS = [
+  'Happy',
+  'Chill',
+  'Energetic',
+  'Upbeat',
+  'Romantic',
+  'Sad',
+  'Inspirational',
+  'Dark',
+  'Dreamy',
+  'Hopeful'
+] as const;
 
 function formatDuration(sec: number): string {
   const safe = Math.max(0, Math.round(sec || 0));
   const m = Math.floor(safe / 60);
   const s = safe % 60;
   return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+function normalizeFacet(value: string): string {
+  return value.trim().toLowerCase().replace(/[\s_-]+/g, '');
 }
 
 export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
@@ -63,11 +82,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
   onSelectSound,
   musicTrimStart,
   onChangeMusicTrimStart,
-  originalVolume,
-  onChangeOriginalVolume,
-  musicVolume,
-  onChangeMusicVolume,
-  showVolumeMixer = true
+  musicVolume
 }) => {
   const {
     videos,
@@ -79,11 +94,14 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     openAuthModal
   } = useCreatorX();
 
-  const [tab, setTab] = useState<LibraryTab>('popular');
+  const [category, setCategory] = useState<CategoryTab>('suggested');
+  const [subView, setSubView] = useState<SubView>('browse');
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
-  const [sourceScope, setSourceScope] = useState<'all' | 'epidemic' | 'catalogue' | 'original'>('all');
+  const [selectedMood, setSelectedMood] = useState<string>('all');
+  const [sourceScope, setSourceScope] = useState<'all' | 'original'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [failedCoverIds, setFailedCoverIds] = useState<Set<string>>(() => new Set());
 
   // Catalogue tracks from backend DB / local store
   const [isLoadingCatalogue, setIsLoadingCatalogue] = useState(false);
@@ -96,6 +114,11 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
   const [isLoadingMoreEpidemic, setIsLoadingMoreEpidemic] = useState(false);
   const [epidemicTracks, setEpidemicTracks] = useState<CreatorSound[]>([]);
   const [epidemicGenres, setEpidemicGenres] = useState<{ genre: string; slug: string; count: number }[]>([]);
+  const [epidemicMoods, setEpidemicMoods] = useState<{ mood: string; slug: string; count: number }[]>([]);
+  const [epidemicQueryMeta, setEpidemicQueryMeta] = useState<{ genre: string; mood: string }>({
+    genre: 'all',
+    mood: 'all'
+  });
   const [epidemicNextOffset, setEpidemicNextOffset] = useState<number | null>(null);
   const [epidemicError, setEpidemicError] = useState<string | null>(null);
 
@@ -150,6 +173,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
       setAudioError(null);
       setSubmitError(null);
       setSubmitSuccess(null);
+      setSubView('browse');
     }
     return () => {
       stopPreviewAudio();
@@ -165,7 +189,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
 
   // Query Creator X music catalogue + official Epidemic Sound API on open / search / filter change
   useEffect(() => {
-    if (!isOpen || tab === 'submit') return;
+    if (!isOpen || subView === 'submit') return;
 
     if (searchDebounceTimer.current) {
       clearTimeout(searchDebounceTimer.current);
@@ -174,11 +198,11 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     let cancelled = false;
     searchDebounceTimer.current = setTimeout(async () => {
       const qVal = searchQuery.trim() || undefined;
-      const genreVal = selectedGenre !== 'all' ? selectedGenre : undefined;
+      const activeGenre = category === 'genre' && selectedGenre !== 'all' ? selectedGenre : undefined;
+      const activeMood = category === 'mood' && selectedMood !== 'all' ? selectedMood : undefined;
 
-      const shouldFetchCatalogue = tab !== 'epidemic' && sourceScope !== 'epidemic' && sourceScope !== 'original';
-      const shouldFetchEpidemic =
-        tab !== 'saved' && sourceScope !== 'catalogue' && sourceScope !== 'original';
+      const shouldFetchCatalogue = subView === 'saved' || sourceScope !== 'original';
+      const shouldFetchEpidemic = subView === 'browse' && sourceScope !== 'original';
 
       if (shouldFetchCatalogue) {
         setIsLoadingCatalogue(true);
@@ -195,8 +219,8 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
         shouldFetchCatalogue
           ? fetchMusicCatalogue({
               q: qVal,
-              tab: tab === 'saved' ? 'all' : tab,
-              genre: genreVal
+              tab: category === 'suggested' ? 'popular' : 'all',
+              genre: activeGenre
             })
               .then((res) => {
                 if (cancelled) return;
@@ -215,8 +239,9 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
         shouldFetchEpidemic
           ? searchEpidemicMusic({
               q: qVal,
-              genre: genreVal,
-              sort: tab === 'recent' ? 'date' : qVal ? 'relevance' : 'popularity',
+              genre: activeGenre,
+              mood: activeMood,
+              sort: qVal ? 'relevance' : 'popularity',
               limit: 24,
               offset: 0,
               authToken: authSessionToken
@@ -225,6 +250,11 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                 if (cancelled) return;
                 setEpidemicTracks(res.tracks);
                 if (res.genres.length > 0) setEpidemicGenres(res.genres);
+                if (res.moods.length > 0) setEpidemicMoods(res.moods);
+                setEpidemicQueryMeta({
+                  genre: activeGenre || 'all',
+                  mood: activeMood || 'all'
+                });
                 setEpidemicNextOffset(res.nextOffset);
               })
               .catch((err: any) => {
@@ -246,7 +276,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
       cancelled = true;
       if (searchDebounceTimer.current) clearTimeout(searchDebounceTimer.current);
     };
-  }, [isOpen, tab, selectedGenre, searchQuery, sourceScope, reloadNonce, authSessionToken]);
+  }, [isOpen, subView, category, selectedGenre, selectedMood, searchQuery, sourceScope, reloadNonce, authSessionToken]);
 
   const handleLoadMoreEpidemic = async () => {
     if (epidemicNextOffset === null || isLoadingMoreEpidemic) return;
@@ -254,11 +284,13 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     setEpidemicError(null);
     try {
       const qVal = searchQuery.trim() || undefined;
-      const genreVal = selectedGenre !== 'all' ? selectedGenre : undefined;
+      const activeGenre = category === 'genre' && selectedGenre !== 'all' ? selectedGenre : undefined;
+      const activeMood = category === 'mood' && selectedMood !== 'all' ? selectedMood : undefined;
       const res = await searchEpidemicMusic({
         q: qVal,
-        genre: genreVal,
-        sort: tab === 'recent' ? 'date' : qVal ? 'relevance' : 'popularity',
+        genre: activeGenre,
+        mood: activeMood,
+        sort: qVal ? 'relevance' : 'popularity',
         limit: 24,
         offset: epidemicNextOffset,
         authToken: authSessionToken
@@ -279,7 +311,7 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     }
   };
 
-  // Load creator's own music submissions when viewing Submit tab
+  // Load creator's own music submissions when viewing Submit view
   const loadMySubmissions = async () => {
     if (!currentUser || currentUser.uid.startsWith('guest_')) return;
     setLoadingSubmissions(true);
@@ -294,10 +326,10 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen && tab === 'submit' && currentUser && !currentUser.uid.startsWith('guest_')) {
+    if (isOpen && subView === 'submit' && currentUser && !currentUser.uid.startsWith('guest_')) {
       loadMySubmissions();
     }
-  }, [isOpen, tab, currentUser?.uid]);
+  }, [isOpen, subView, currentUser?.uid]);
 
   // Derive real Creator X Original Audio entries strictly from non-sample user videos
   const creatorOriginalTracks = useMemo<CreatorSound[]>(() => {
@@ -330,13 +362,9 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     const q = searchQuery.trim().toLowerCase();
     const map = new Map<string, CreatorSound>();
 
-    const includeEpidemic =
-      tab !== 'recommended' &&
-      (tab === 'epidemic' || sourceScope === 'all' || sourceScope === 'epidemic');
-    const includeCatalogue =
-      tab !== 'epidemic' && (sourceScope === 'all' || sourceScope === 'catalogue');
-    const includeOriginal =
-      tab !== 'epidemic' && (sourceScope === 'all' || sourceScope === 'original');
+    const includeCatalogue = subView === 'saved' || sourceScope === 'all';
+    const includeEpidemic = subView === 'saved' || sourceScope === 'all';
+    const includeOriginal = subView === 'saved' || sourceScope === 'all' || sourceScope === 'original';
 
     if (includeCatalogue) {
       for (const t of catalogueTracks) {
@@ -356,23 +384,37 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
 
     let list = Array.from(map.values());
 
-    if (tab === 'saved') {
+    if (subView === 'saved') {
       list = list.filter((s) => savedSoundIds.includes(s.id));
-    } else if (tab === 'recommended') {
-      list = list.filter((s) => s.isRecommended || s.sourceType === 'admin_catalogue');
-    } else if (tab === 'epidemic') {
-      list = list.filter((s) => s.sourceType === 'epidemic_sound');
+    } else if (sourceScope === 'original') {
+      list = list.filter((s) => s.sourceType === 'original_audio' || s.isOriginalAudio);
     }
 
-    if (selectedGenre !== 'all') {
-      const gLow = selectedGenre.toLowerCase();
-      list = list.filter(
-        (s) =>
-          (s.genre || '').toLowerCase() === gLow ||
-          (s.category || '').toLowerCase() === gLow ||
-          (s.genres || []).some((g) => g.toLowerCase() === gLow) ||
-          (s.moods || []).some((m) => m.toLowerCase() === gLow)
-      );
+    if (subView === 'browse' && category === 'genre' && selectedGenre !== 'all' && sourceScope !== 'original') {
+      const target = normalizeFacet(selectedGenre);
+      const apiMatchedGenre = normalizeFacet(epidemicQueryMeta.genre) === target;
+      list = list.filter((s) => {
+        if (s.sourceType === 'epidemic_sound' && apiMatchedGenre) return true;
+        return (
+          normalizeFacet(s.genre || '') === target ||
+          normalizeFacet(s.category || '') === target ||
+          (s.genres || []).some((g) => normalizeFacet(g) === target) ||
+          (s.moods || []).some((m) => normalizeFacet(m) === target)
+        );
+      });
+    }
+
+    if (subView === 'browse' && category === 'mood' && selectedMood !== 'all' && sourceScope !== 'original') {
+      const target = normalizeFacet(selectedMood);
+      const apiMatchedMood = normalizeFacet(epidemicQueryMeta.mood) === target;
+      list = list.filter((s) => {
+        if (s.sourceType === 'epidemic_sound' && apiMatchedMood) return true;
+        return (
+          (s.moods || []).some((m) => normalizeFacet(m) === target) ||
+          (s.description || '').toLowerCase().includes(selectedMood.toLowerCase()) ||
+          normalizeFacet(s.category || '') === target
+        );
+      });
     }
 
     if (q) {
@@ -387,19 +429,18 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
       );
     }
 
-    if (tab === 'popular') {
+    if (category === 'suggested') {
       list.sort((a, b) => {
-        // Keep Epidemic Sound tracks mixed in naturally while surfacing higher usage items first
+        if (Boolean(a.isRecommended) !== Boolean(b.isRecommended)) return a.isRecommended ? -1 : 1;
         const usageDiff = (b.usageCount || 0) - (a.usageCount || 0);
         if (usageDiff !== 0) return usageDiff;
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       });
-    } else if (tab === 'recent') {
-      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-    } else if (tab === 'recommended') {
+    } else {
       list.sort((a, b) => {
-        if (Boolean(a.isRecommended) !== Boolean(b.isRecommended)) return a.isRecommended ? -1 : 1;
-        return (b.usageCount || 0) - (a.usageCount || 0);
+        const usageDiff = (b.usageCount || 0) - (a.usageCount || 0);
+        if (usageDiff !== 0) return usageDiff;
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
       });
     }
 
@@ -409,8 +450,11 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     epidemicTracks,
     creatorOriginalTracks,
     sourceScope,
-    tab,
+    subView,
+    category,
     selectedGenre,
+    selectedMood,
+    epidemicQueryMeta,
     searchQuery,
     savedSoundIds
   ]);
@@ -480,6 +524,21 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
       setPlayingSoundId(null);
       setAudioError(`Audio playback blocked for "${sound.title}". Tap Play again.`);
     }
+  };
+
+  const handleConfirmSelectSound = (sound: CreatorSound, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    stopPreviewAudio();
+    rememberSound(sound);
+    onSelectSound(sound);
+    onChangeMusicTrimStart(0);
+    onClose();
+  };
+
+  const handleSelectOriginalAudio = () => {
+    stopPreviewAudio();
+    onSelectSound(null);
+    onClose();
   };
 
   const handleSubAudioPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -605,7 +664,6 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
 
   if (!isOpen) return null;
 
-  const maxTrimStart = selectedSound ? Math.max(0, Math.floor((selectedSound.durationSeconds || 15) - 3)) : 0;
   const mergedGenresMap = new Map<string, string>();
   for (const g of availableGenres) {
     if (g.genre) mergedGenresMap.set(g.genre.toLowerCase(), g.genre);
@@ -619,66 +677,238 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
     mergedGenresMap.size > 0
       ? Array.from(mergedGenresMap.values())
       : [...MUSIC_GENRE_OPTIONS];
+
+  const mergedMoodsMap = new Map<string, string>();
+  for (const m of epidemicMoods) {
+    if (m.mood) mergedMoodsMap.set(m.mood.toLowerCase(), m.mood);
+  }
+  for (const t of [...catalogueTracks, ...epidemicTracks]) {
+    for (const m of t.moods || []) {
+      if (m && !mergedMoodsMap.has(m.toLowerCase())) {
+        mergedMoodsMap.set(m.toLowerCase(), m);
+      }
+    }
+  }
+  const moodChips =
+    mergedMoodsMap.size > 0
+      ? Array.from(mergedMoodsMap.values())
+      : [...FALLBACK_MOOD_OPTIONS];
+
   const isBusySearching = isLoadingCatalogue || isLoadingEpidemic;
 
   return (
     <div
-      className="fixed inset-0 z-70 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 select-none"
+      className="fixed inset-0 z-70 bg-black/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 select-none"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-white text-[#090A0D] rounded-t-2xl sm:rounded-2xl sm:border sm:border-neutral-200/80 shadow-2xl flex flex-col max-h-[90vh] overflow-hidden font-sans animate-cx-sheet-up"
+        className="w-full max-w-lg bg-white text-[#090A0D] rounded-t-[24px] sm:rounded-2xl sm:border sm:border-neutral-200/80 shadow-2xl flex flex-col max-h-[90vh] h-[88vh] sm:h-[680px] overflow-hidden font-sans animate-cx-sheet-up"
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Music library"
       >
-        <div className="w-9 h-1 rounded-full bg-neutral-200 sm:hidden mx-auto mt-2.5 shrink-0" />
+        {/* Top Grab Handle */}
+        <div className="w-9 h-1 rounded-full bg-neutral-300 mx-auto mt-2.5 mb-2 shrink-0" />
 
-        {/* Header */}
-        <div className="px-5 py-3.5 border-b border-neutral-100 flex items-center justify-between shrink-0 bg-white">
-          <div className="flex items-center gap-2">
-            <Music className="w-4 h-4 text-[#2463EB] stroke-[1.75]" />
-            <h3 className="text-[15px] font-semibold text-[#090A0D] tracking-[-0.015em]">
-              Music &amp; Sounds
-            </h3>
-          </div>
-          <div className="flex items-center gap-2">
+        {/* Sub-view minimal back bar (Saved / Submit Audio only) */}
+        {subView !== 'browse' ? (
+          <div className="px-4 pt-1 pb-3 flex items-center justify-between gap-2 shrink-0 border-b border-neutral-100">
             <button
               type="button"
-              onClick={() => setTab(tab === 'submit' ? 'popular' : 'submit')}
-              className={`px-3 py-1.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-                tab === 'submit'
-                  ? 'bg-[#090A0D] text-white hover:bg-neutral-800'
-                  : 'border border-neutral-200 bg-white hover:bg-neutral-50 text-[#090A0D]'
-              }`}
+              onClick={() => {
+                setSubView('browse');
+                setSubmitError(null);
+                setSubmitSuccess(null);
+              }}
+              className="flex items-center gap-2 text-[14px] font-medium text-[#090A0D] hover:text-[#2463EB] transition-colors cursor-pointer py-1 pr-2"
             >
-              <Upload className="w-3.5 h-3.5 stroke-[1.75]" />
-              <span>{tab === 'submit' ? 'Browse Music' : 'Submit Audio'}</span>
+              <ArrowLeft className="w-4 h-4 stroke-[2]" />
+              <span>{subView === 'saved' ? 'Saved songs' : 'Submit original audio'}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 flex items-center justify-center text-neutral-500 hover:text-[#090A0D] rounded-lg hover:bg-neutral-100 transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-neutral-500 hover:text-[#090A0D] hover:bg-neutral-100 transition-colors cursor-pointer shrink-0"
               aria-label="Close music library"
             >
-              <X className="w-4 h-4 stroke-[1.75]" />
+              <X className="w-4.5 h-4.5 stroke-[1.9]" />
             </button>
           </div>
-        </div>
+        ) : (
+          <div className="shrink-0 bg-white">
+            {/* Search Row */}
+            <div className="px-4 pt-1 pb-3 flex items-center gap-2">
+              <div className="flex-1 flex items-center gap-2.5 rounded-full bg-neutral-100 focus-within:ring-2 focus-within:ring-[#2463EB]/20 px-4 py-2.5 transition-shadow">
+                <Search className="w-4.5 h-4.5 text-neutral-500 shrink-0 pointer-events-none stroke-[2]" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search songs"
+                  className="w-full bg-transparent text-[15px] text-[#090A0D] placeholder:text-neutral-500 outline-none leading-tight"
+                />
+                {isBusySearching ? (
+                  <Loader2 className="w-4 h-4 text-[#2463EB] animate-spin shrink-0" />
+                ) : searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="text-neutral-400 hover:text-[#090A0D] cursor-pointer p-0.5 rounded-full"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-9 h-9 rounded-full flex items-center justify-center text-neutral-500 hover:text-[#090A0D] hover:bg-neutral-100 transition-colors cursor-pointer shrink-0"
+                aria-label="Close music library"
+              >
+                <X className="w-4.5 h-4.5 stroke-[1.9]" />
+              </button>
+            </div>
 
-        {/* Discovery Header (Search + Tabs + Genres) */}
-        <div className="px-5 pt-3 pb-2 space-y-2.5 border-b border-neutral-100 shrink-0 bg-white">
-          {tab !== 'submit' && (
-            <div className="relative flex items-center gap-2 bg-neutral-100/80 focus-within:bg-white border border-transparent focus-within:border-[#2463EB]/70 rounded-lg px-3 py-1.5 transition-colors">
-              <Search className="w-3.5 h-3.5 text-neutral-400 shrink-0 pointer-events-none" />
+            {/* 3-Category Horizontal Navigation (Suggested · Mood · Genre) */}
+            <div className="px-4 pb-3 flex items-center gap-2.5">
+              {([
+                { id: 'suggested', label: 'Suggested' },
+                { id: 'mood', label: 'Mood' },
+                { id: 'genre', label: 'Genre' }
+              ] as const).map((item) => {
+                const active = category === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setCategory(item.id);
+                      if (item.id === 'suggested') {
+                        setSourceScope('all');
+                      }
+                    }}
+                    className={`px-4 py-1.5 rounded-full text-[13.5px] whitespace-nowrap transition-colors cursor-pointer border ${
+                      active
+                        ? 'bg-blue-50 text-[#2463EB] border-blue-200/80 font-semibold'
+                        : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50 font-medium'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Contextual Mood Filter Strip (only shown when Mood tab is active) */}
+            {category === 'mood' && (
+              <div className="px-4 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMood('all');
+                    setSourceScope('all');
+                  }}
+                  className={`px-3 py-1 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    selectedMood === 'all' && sourceScope === 'all'
+                      ? 'bg-[#090A0D] text-white'
+                      : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200/80'
+                  }`}
+                >
+                  All moods
+                </button>
+                {moodChips.map((mood) => {
+                  const active =
+                    sourceScope !== 'original' && normalizeFacet(selectedMood) === normalizeFacet(mood);
+                  return (
+                    <button
+                      key={mood}
+                      type="button"
+                      onClick={() => {
+                        setSourceScope('all');
+                        setSelectedMood(active ? 'all' : mood);
+                      }}
+                      className={`px-3 py-1 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#090A0D] text-white'
+                          : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200/80'
+                      }`}
+                    >
+                      {mood}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Contextual Genre Filter Strip (only shown when Genre tab is active) */}
+            {category === 'genre' && (
+              <div className="px-4 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedGenre('all');
+                    setSourceScope('all');
+                  }}
+                  className={`px-3 py-1 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    selectedGenre === 'all' && sourceScope === 'all'
+                      ? 'bg-[#090A0D] text-white'
+                      : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200/80'
+                  }`}
+                >
+                  All genres
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSourceScope(sourceScope === 'original' ? 'all' : 'original')}
+                  className={`px-3 py-1 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    sourceScope === 'original'
+                      ? 'bg-[#090A0D] text-white'
+                      : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200/80'
+                  }`}
+                >
+                  Creator Original
+                </button>
+                {genreChips.map((genre) => {
+                  const active =
+                    sourceScope !== 'original' && normalizeFacet(selectedGenre) === normalizeFacet(genre);
+                  return (
+                    <button
+                      key={genre}
+                      type="button"
+                      onClick={() => {
+                        setSourceScope('all');
+                        setSelectedGenre(active ? 'all' : genre);
+                      }}
+                      className={`px-3 py-1 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#090A0D] text-white'
+                          : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200/80'
+                      }`}
+                    >
+                      {genre}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Saved view quick search bar */}
+        {subView === 'saved' && (
+          <div className="px-4 py-2.5 shrink-0">
+            <div className="flex items-center gap-2.5 rounded-full bg-neutral-100 px-4 py-2">
+              <Search className="w-4 h-4 text-neutral-500 shrink-0 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search songs, artists, or genres..."
-                className="w-full py-0.5 bg-transparent text-[13px] text-[#090A0D] placeholder:text-neutral-400 outline-none"
+                placeholder="Search saved songs"
+                className="w-full bg-transparent text-[14px] text-[#090A0D] placeholder:text-neutral-500 outline-none"
               />
-              {isBusySearching ? (
-                <Loader2 className="w-3.5 h-3.5 text-[#2463EB] animate-spin shrink-0" />
-              ) : searchQuery ? (
+              {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
@@ -687,118 +917,28 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
-              ) : null}
-            </div>
-          )}
-
-          {/* Discovery Navigation Tabs */}
-          <div className="flex items-center gap-4 border-b border-neutral-100 overflow-x-auto no-scrollbar pt-0.5">
-            {([
-              { id: 'popular', label: 'Popular' },
-              { id: 'epidemic', label: 'Epidemic Sound' },
-              { id: 'recent', label: 'Recently Added' },
-              { id: 'recommended', label: 'Recommended' },
-              { id: 'genres', label: 'Genres' },
-              { id: 'saved', label: `Saved (${savedSoundIds.length})` },
-              { id: 'submit', label: 'Submit Music' }
-            ] as const).map((t) => {
-              const active = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setTab(t.id);
-                    if (t.id === 'epidemic') {
-                      setSourceScope('epidemic');
-                    } else if (sourceScope === 'epidemic') {
-                      setSourceScope('all');
-                    }
-                  }}
-                  className={`pb-2 border-b-2 transition-colors cursor-pointer whitespace-nowrap text-[12px] ${
-                    active
-                      ? 'border-[#2463EB] text-[#090A0D] font-semibold'
-                      : 'border-transparent text-neutral-500 hover:text-[#090A0D] font-medium'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Genre Filter Row & Source Toggle */}
-          {tab !== 'submit' && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedGenre('all');
-                  if (tab === 'epidemic') setTab('popular');
-                  setSourceScope('all');
-                }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  selectedGenre === 'all' && sourceScope === 'all'
-                    ? 'bg-[#090A0D] text-white'
-                    : 'bg-neutral-100/80 text-neutral-600 hover:text-[#090A0D] hover:bg-neutral-200/70'
-                }`}
-              >
-                All
-              </button>
-              {tab !== 'epidemic' && (
-                <button
-                  type="button"
-                  onClick={() => setSourceScope(sourceScope === 'original' ? 'all' : 'original')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                    sourceScope === 'original'
-                      ? 'bg-[#090A0D] text-white'
-                      : 'bg-neutral-100/80 text-neutral-600 hover:text-[#090A0D] hover:bg-neutral-200/70'
-                  }`}
-                >
-                  Creator Original
-                </button>
               )}
-              {genreChips.map((g) => {
-                const active = selectedGenre.toLowerCase() === g.toLowerCase();
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    onClick={() => {
-                      if (sourceScope === 'original') setSourceScope('all');
-                      setSelectedGenre(active ? 'all' : g);
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#090A0D] text-white'
-                        : 'bg-neutral-100/80 text-neutral-600 hover:text-[#090A0D] hover:bg-neutral-200/70'
-                    }`}
-                  >
-                    {g}
-                  </button>
-                );
-              })}
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Inline Error Banners (Playback / Catalogue / Epidemic Sound API) */}
-        {(audioError || catalogueError || epidemicError) && tab !== 'submit' && (
-          <div className="px-5 pt-2.5 space-y-1.5 shrink-0">
+        {(audioError || catalogueError || epidemicError) && subView !== 'submit' && (
+          <div className="px-4 pt-1 pb-2 space-y-1.5 shrink-0">
             {(audioError || catalogueError) && (
-              <div className="p-2.5 rounded-lg bg-red-50/80 border border-red-200/70 text-[11px] text-red-700 flex items-center gap-2">
+              <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200/70 text-[12px] text-red-700 flex items-center gap-2">
                 <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                <span className="flex-1">{audioError || catalogueError}</span>
+                <span className="flex-1 truncate">{audioError || catalogueError}</span>
               </div>
             )}
-            {epidemicError && (
-              <div className="p-2.5 rounded-lg bg-red-50/80 border border-red-200/70 text-[11px] text-red-700 flex items-center gap-2">
+            {epidemicError && subView === 'browse' && (
+              <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200/70 text-[12px] text-red-700 flex items-center gap-2">
                 <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
                 <span className="flex-1">{epidemicError}</span>
                 <button
                   type="button"
                   onClick={() => setReloadNonce((n) => n + 1)}
-                  className="px-2 py-1 rounded-md bg-white border border-red-200 text-red-700 hover:bg-red-100 text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
+                  className="px-2.5 py-1 rounded-full bg-white border border-red-200 text-red-700 hover:bg-red-100 text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <RefreshCw className="w-3 h-3" />
                   <span>Retry</span>
@@ -808,9 +948,9 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
           </div>
         )}
 
-        {/* BODY: Either Discovery Track List OR Creator Submit View */}
-        {tab === 'submit' ? (
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+        {/* BODY: Track List OR Submit Original Audio View */}
+        {subView === 'submit' ? (
+          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
             <input
               ref={subAudioInputRef}
               type="file"
@@ -826,24 +966,19 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
               className="hidden"
             />
 
-            <div className="space-y-1">
-              <h4 className="text-[14px] font-semibold text-[#090A0D] tracking-[-0.01em]">
-                Submit Original Music for Review
-              </h4>
-              <p className="text-[12px] text-neutral-500 leading-relaxed">
-                Creators may submit original or properly licensed tracks. Submissions enter moderation and appear in Music Discovery once approved.
-              </p>
-            </div>
+            <p className="text-[13px] text-neutral-500 leading-relaxed">
+              Submit original or properly licensed tracks. Approved audio appears in Creator X music search.
+            </p>
 
             {!currentUser || currentUser.uid.startsWith('guest_') ? (
               <div className="py-6 border-y border-neutral-100 space-y-3">
-                <p className="text-[12px] text-neutral-600">
+                <p className="text-[13px] text-neutral-600">
                   Sign in to your Creator X account to submit original audio and track approval status.
                 </p>
                 <button
                   type="button"
                   onClick={() => openAuthModal('login')}
-                  className="px-4 py-2 bg-[#2463EB] hover:bg-[#1D4ED8] text-white text-[12px] font-medium rounded-lg cursor-pointer transition-colors"
+                  className="px-5 py-2.5 bg-[#2463EB] hover:bg-[#1D4ED8] text-white text-[13px] font-medium rounded-full cursor-pointer transition-colors"
                 >
                   Log in to Submit
                 </button>
@@ -852,17 +987,17 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
               <form onSubmit={handleSubmitOriginalMusic} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                    <label className="block text-[12px] font-medium text-neutral-600 mb-1">
                       Audio File (MP3, WAV, M4A, OGG) *
                     </label>
                     <button
                       type="button"
                       onClick={() => subAudioInputRef.current?.click()}
-                      className="w-full px-3.5 py-2.5 border border-dashed border-neutral-300 hover:border-[#2463EB] rounded-lg text-left flex items-center gap-3 cursor-pointer transition-colors bg-neutral-50/50"
+                      className="w-full px-3.5 py-2.5 border border-dashed border-neutral-300 hover:border-[#2463EB] rounded-xl text-left flex items-center gap-3 cursor-pointer transition-colors bg-neutral-50"
                     >
                       <Upload className="w-4 h-4 text-[#2463EB] shrink-0 stroke-[1.75]" />
                       <div className="min-w-0 flex-1">
-                        <p className="text-[12px] font-medium text-[#090A0D] truncate">
+                        <p className="text-[13px] font-medium text-[#090A0D] truncate">
                           {subAudioFile ? subAudioFile.name : 'Choose audio file'}
                         </p>
                         <p className="text-[11px] text-neutral-500 tabular-nums">
@@ -873,16 +1008,18 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-medium text-neutral-600 mb-1">Artwork (Optional)</label>
+                    <label className="block text-[12px] font-medium text-neutral-600 mb-1">
+                      Artwork (Optional)
+                    </label>
                     <button
                       type="button"
                       onClick={() => subCoverInputRef.current?.click()}
-                      className="w-full h-[54px] rounded-lg border border-dashed border-neutral-300 hover:border-[#2463EB] flex items-center justify-center overflow-hidden bg-neutral-50/60 cursor-pointer transition-colors"
+                      className="w-full h-[58px] rounded-xl border border-dashed border-neutral-300 hover:border-[#2463EB] flex items-center justify-center overflow-hidden bg-neutral-50 cursor-pointer transition-colors"
                     >
                       {subCoverPreviewUrl ? (
                         <img src={subCoverPreviewUrl} alt="Artwork" className="w-full h-full object-cover" />
                       ) : (
-                        <div className="flex items-center gap-1.5 text-neutral-500 text-[11px] font-medium">
+                        <div className="flex items-center gap-1.5 text-neutral-500 text-[12px] font-medium">
                           <ImageIcon className="w-3.5 h-3.5 stroke-[1.75]" />
                           <span>Cover Art</span>
                         </div>
@@ -899,36 +1036,36 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-medium text-neutral-600 mb-1">Song Title *</label>
+                    <label className="block text-[12px] font-medium text-neutral-600 mb-1">Song Title *</label>
                     <input
                       type="text"
                       required
                       value={subTitle}
                       onChange={(e) => setSubTitle(e.target.value)}
                       placeholder="Track title"
-                      className="w-full px-3 py-2 text-[12px] border border-neutral-200 rounded-lg outline-none focus:border-[#2463EB] text-[#090A0D] placeholder:text-neutral-400 transition-colors"
+                      className="w-full px-3.5 py-2.5 text-[13px] border border-neutral-200 rounded-xl outline-none focus:border-[#2463EB] text-[#090A0D] placeholder:text-neutral-400 transition-colors"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-neutral-600 mb-1">Artist Name *</label>
+                    <label className="block text-[12px] font-medium text-neutral-600 mb-1">Artist Name *</label>
                     <input
                       type="text"
                       required
                       value={subArtist}
                       onChange={(e) => setSubArtist(e.target.value)}
                       placeholder="Your artist name"
-                      className="w-full px-3 py-2 text-[12px] border border-neutral-200 rounded-lg outline-none focus:border-[#2463EB] text-[#090A0D] placeholder:text-neutral-400 transition-colors"
+                      className="w-full px-3.5 py-2.5 text-[13px] border border-neutral-200 rounded-xl outline-none focus:border-[#2463EB] text-[#090A0D] placeholder:text-neutral-400 transition-colors"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-medium text-neutral-600 mb-1">Genre *</label>
+                    <label className="block text-[12px] font-medium text-neutral-600 mb-1">Genre *</label>
                     <select
                       value={subGenre}
                       onChange={(e) => setSubGenre(e.target.value)}
-                      className="w-full px-3 py-2 text-[12px] border border-neutral-200 rounded-lg bg-white text-[#090A0D] outline-none focus:border-[#2463EB] transition-colors"
+                      className="w-full px-3.5 py-2.5 text-[13px] border border-neutral-200 rounded-xl bg-white text-[#090A0D] outline-none focus:border-[#2463EB] transition-colors"
                     >
                       {MUSIC_GENRE_OPTIONS.map((g) => (
                         <option key={g} value={g}>
@@ -938,39 +1075,38 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-neutral-600 mb-1">Description</label>
+                    <label className="block text-[12px] font-medium text-neutral-600 mb-1">Description</label>
                     <input
                       type="text"
                       value={subDescription}
                       onChange={(e) => setSubDescription(e.target.value)}
                       placeholder="Original beat, vocals, mood..."
-                      className="w-full px-3 py-2 text-[12px] border border-neutral-200 rounded-lg outline-none focus:border-[#2463EB] text-[#090A0D] placeholder:text-neutral-400 transition-colors"
+                      className="w-full px-3.5 py-2.5 text-[13px] border border-neutral-200 rounded-xl outline-none focus:border-[#2463EB] text-[#090A0D] placeholder:text-neutral-400 transition-colors"
                     />
                   </div>
                 </div>
 
-                {/* Mandatory Rights Ownership Confirmation */}
-                <label className="flex items-start gap-2.5 p-3 rounded-lg bg-neutral-50 border border-neutral-200/80 cursor-pointer">
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-neutral-50 border border-neutral-200/80 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={subRightsConfirmed}
                     onChange={(e) => setSubRightsConfirmed(e.target.checked)}
                     className="w-4 h-4 accent-[#2463EB] mt-0.5 shrink-0"
                   />
-                  <span className="text-[11px] text-neutral-600 leading-relaxed">
+                  <span className="text-[12px] text-neutral-600 leading-relaxed">
                     I confirm that I am the creator or hold full legal distribution rights to this audio track and authorize Creator X creators to use it in videos.
                   </span>
                 </label>
 
                 {submitError && (
-                  <div className="p-2.5 rounded-lg bg-red-50/80 border border-red-200/70 text-[11px] text-red-700 flex items-center gap-2">
+                  <div className="p-2.5 rounded-xl bg-red-50 border border-red-200/70 text-[12px] text-red-700 flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{submitError}</span>
                   </div>
                 )}
 
                 {submitSuccess && (
-                  <div className="p-2.5 rounded-lg bg-blue-50/80 border border-blue-200/70 text-[11px] text-[#1D4ED8] flex items-center gap-2">
+                  <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200/70 text-[12px] text-[#1D4ED8] flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-[#2463EB] shrink-0" />
                     <span>{submitSuccess}</span>
                   </div>
@@ -985,9 +1121,13 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full py-2.5 bg-[#2463EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white text-[12px] font-medium rounded-lg cursor-pointer flex items-center justify-center gap-2 transition-colors"
+                  className="w-full py-2.5 bg-[#2463EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white text-[13px] font-medium rounded-full cursor-pointer flex items-center justify-center gap-2 transition-colors"
                 >
-                  {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4 stroke-[1.75]" />}
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4 stroke-[1.75]" />
+                  )}
                   <span>Submit for Moderation Review</span>
                 </button>
               </form>
@@ -996,24 +1136,26 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
             {/* Creator's Submissions Status Tracker */}
             {currentUser && !currentUser.uid.startsWith('guest_') && (
               <div className="pt-4 border-t border-neutral-100 space-y-2">
-                <h5 className="text-[12px] font-semibold text-[#090A0D]">My Submissions</h5>
+                <h5 className="text-[13px] font-semibold text-[#090A0D]">My Submissions</h5>
                 {loadingSubmissions ? (
                   <Loader2 className="w-4 h-4 animate-spin text-[#2463EB]" />
                 ) : mySubmissions.length === 0 ? (
-                  <p className="text-[11px] text-neutral-500">You have not submitted any original music tracks yet.</p>
+                  <p className="text-[12px] text-neutral-500">
+                    You have not submitted any original music tracks yet.
+                  </p>
                 ) : (
                   <div className="divide-y divide-neutral-100">
                     {mySubmissions.map((s) => (
                       <div key={s.id} className="py-2.5 flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-[12px] font-medium text-[#090A0D] truncate">{s.title}</p>
-                          <p className="text-[11px] text-neutral-500 truncate">
+                          <p className="text-[13px] font-medium text-[#090A0D] truncate">{s.title}</p>
+                          <p className="text-[12px] text-neutral-500 truncate">
                             {s.artist} · {s.genre}
                             {s.moderationNote ? ` · Note: ${s.moderationNote}` : ''}
                           </p>
                         </div>
                         <span
-                          className={`text-[11px] font-medium flex items-center gap-1 shrink-0 ${
+                          className={`text-[12px] font-medium flex items-center gap-1 shrink-0 ${
                             s.status === 'approved'
                               ? 'text-[#2463EB]'
                               : s.status === 'rejected'
@@ -1046,79 +1188,31 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
             )}
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-5 py-1.5 divide-y divide-neutral-100">
-            {/* Option for Original Video Audio */}
-            <div
-              onClick={() => {
-                stopPreviewAudio();
-                onSelectSound(null);
-              }}
-              className="py-3 flex items-center justify-between gap-3 cursor-pointer transition-colors"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-lg bg-neutral-100 text-neutral-700 flex items-center justify-center shrink-0">
-                  <Volume2 className="w-4 h-4 stroke-[1.75]" />
-                </div>
-                <div className="min-w-0">
-                  <p
-                    className={`text-[13px] truncate ${
-                      !selectedSound ? 'text-[#2463EB] font-semibold' : 'text-[#090A0D] font-medium'
-                    }`}
-                  >
-                    Original Video / Mic Audio Only
-                  </p>
-                  <p className="text-[11px] text-neutral-500 truncate mt-0.5">No background music added</p>
-                </div>
-              </div>
-              {!selectedSound ? (
-                <span className="px-3 py-1.5 rounded-md bg-[#2463EB] text-white text-[11px] font-medium flex items-center gap-1 shrink-0">
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Selected</span>
-                </span>
-              ) : (
-                <span className="px-3 py-1.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-50 text-[#090A0D] text-[11px] font-medium shrink-0 transition-colors">
-                  Use
-                </span>
-              )}
-            </div>
-
+          <div className="flex-1 overflow-y-auto px-4 pb-2 divide-y divide-neutral-100/80">
             {displayedTracks.length === 0 ? (
-              <div className="py-12 text-center space-y-2.5">
+              <div className="py-16 text-center space-y-2.5">
                 {isBusySearching ? (
                   <>
                     <Loader2 className="w-6 h-6 animate-spin text-[#2463EB] mx-auto" />
-                    <p className="text-[12px] font-medium text-neutral-700">
-                      Searching licensed music...
-                    </p>
+                    <p className="text-[13px] font-medium text-neutral-600">Searching songs...</p>
                   </>
                 ) : (
                   <>
                     <Music className="w-7 h-7 stroke-[1.5] text-neutral-300 mx-auto" />
-                    <p className="text-[13px] font-medium text-[#090A0D]">
-                      {tab === 'saved'
-                        ? 'No saved sounds yet'
+                    <p className="text-[14px] font-medium text-[#090A0D]">
+                      {subView === 'saved'
+                        ? 'No saved songs yet'
                         : searchQuery.trim()
-                        ? 'No matching tracks found'
-                        : tab === 'epidemic'
-                        ? 'No Epidemic Sound tracks available'
-                        : 'No published tracks in this section yet'}
+                        ? 'No matching songs found'
+                        : 'No songs available here yet'}
                     </p>
-                    <p className="text-[11px] text-neutral-500 max-w-xs mx-auto leading-relaxed">
-                      {tab === 'saved'
-                        ? 'Bookmark tracks while browsing to access them quickly here.'
+                    <p className="text-[12px] text-neutral-500 max-w-xs mx-auto leading-relaxed">
+                      {subView === 'saved'
+                        ? 'Preview a song and tap the bookmark icon to save it here.'
                         : epidemicError
                         ? epidemicError
-                        : 'Only licensed tracks appear in Music Discovery. You can submit original audio for review or record with your video sound.'}
+                        : 'Try another search term, switch category, or submit your own original audio.'}
                     </p>
-                    {tab !== 'saved' && tab !== 'epidemic' && (
-                      <button
-                        type="button"
-                        onClick={() => setTab('submit')}
-                        className="px-4 py-2 bg-[#090A0D] hover:bg-neutral-800 text-white text-[12px] font-medium rounded-lg cursor-pointer transition-colors"
-                      >
-                        Submit Original Music
-                      </button>
-                    )}
                   </>
                 )}
               </div>
@@ -1128,115 +1222,101 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                   const isSelected = selectedSound?.id === sound.id;
                   const isPlaying = playingSoundId === sound.id;
                   const isSaved = savedSoundIds.includes(sound.id);
+                  const hasWorkingCover = Boolean(sound.coverUrl) && !failedCoverIds.has(sound.id);
 
                   return (
                     <div
                       key={sound.id}
-                      onClick={() => {
-                        rememberSound(sound);
-                        onSelectSound(sound);
-                        onChangeMusicTrimStart(0);
-                      }}
-                      className="py-3 space-y-2 cursor-pointer group"
+                      onClick={(e) => handleTogglePreview(sound, e)}
+                      className="py-2.5 cursor-pointer group"
                     >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <button
-                            type="button"
-                            onClick={(e) => handleTogglePreview(sound, e)}
-                            className={`w-11 h-11 rounded-lg relative overflow-hidden flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer bg-neutral-100 ${
-                              isPlaying ? 'ring-1 ring-[#2463EB]' : ''
-                            }`}
-                            aria-label={isPlaying ? `Pause ${sound.title}` : `Preview ${sound.title}`}
-                          >
-                            {sound.coverUrl ? (
-                              <>
-                                <img
-                                  src={sound.coverUrl}
-                                  alt={sound.title}
-                                  className="absolute inset-0 w-full h-full object-cover"
-                                />
-                                <div
-                                  className={`absolute inset-0 flex items-center justify-center transition-colors ${
-                                    isPlaying ? 'bg-black/50' : 'bg-black/25 group-hover:bg-black/35'
-                                  }`}
-                                >
-                                  {isPlaying ? (
-                                    <Pause className="w-3.5 h-3.5 fill-white text-white" />
-                                  ) : (
-                                    <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
-                                  )}
-                                </div>
-                              </>
-                            ) : isPlaying ? (
-                              <div className="absolute inset-0 bg-[#090A0D] flex items-center justify-center">
-                                <Pause className="w-3.5 h-3.5 fill-white text-white" />
-                              </div>
-                            ) : (
-                              <Disc3 className="w-5 h-5 text-neutral-500 stroke-[1.6]" />
-                            )}
-                          </button>
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <p
-                                className={`text-[13px] truncate ${
-                                  isSelected ? 'text-[#2463EB] font-semibold' : 'text-[#090A0D] font-medium'
+                      <div className="flex items-center gap-3.5">
+                        {/* Left: Square Album Artwork with Centered Play / Pause Overlay */}
+                        <button
+                          type="button"
+                          onClick={(e) => handleTogglePreview(sound, e)}
+                          className={`w-[52px] h-[52px] rounded-lg relative overflow-hidden flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer bg-neutral-100 ${
+                            isPlaying ? 'ring-2 ring-[#2463EB]/40' : ''
+                          }`}
+                          aria-label={isPlaying ? `Pause ${sound.title}` : `Preview ${sound.title}`}
+                        >
+                          {hasWorkingCover ? (
+                            <>
+                              <img
+                                src={sound.coverUrl}
+                                alt={sound.title}
+                                referrerPolicy="no-referrer"
+                                onError={() => {
+                                  setFailedCoverIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.add(sound.id);
+                                    return next;
+                                  });
+                                }}
+                                className="absolute inset-0 w-full h-full object-cover"
+                              />
+                              <div
+                                className={`absolute inset-0 flex items-center justify-center transition-colors ${
+                                  isPlaying ? 'bg-black/45' : 'bg-black/25 group-hover:bg-black/35'
                                 }`}
                               >
-                                {sound.title}
-                              </p>
-                              {sound.isRecommended && (
-                                <span className="text-[10px] font-medium text-[#2463EB] shrink-0">
-                                  · Recommended
-                                </span>
-                              )}
-                              {sound.sourceType === 'original_audio' && (
-                                <span className="text-[10px] font-medium text-neutral-500 shrink-0">
-                                  · Original
-                                </span>
+                                {isPlaying ? (
+                                  <Pause className="w-4.5 h-4.5 fill-white text-white" />
+                                ) : (
+                                  <Play className="w-4.5 h-4.5 fill-white text-white ml-0.5" />
+                                )}
+                              </div>
+                            </>
+                          ) : (
+                            <div
+                              className={`absolute inset-0 flex items-center justify-center transition-colors ${
+                                isPlaying ? 'bg-[#090A0D]' : 'bg-neutral-100 group-hover:bg-neutral-200/80'
+                              }`}
+                            >
+                              {isPlaying ? (
+                                <Pause className="w-4.5 h-4.5 fill-white text-white" />
+                              ) : (
+                                <Disc3 className="w-5 h-5 text-neutral-400 stroke-[1.6]" />
                               )}
                             </div>
-                            <p className="text-[11px] text-neutral-500 truncate mt-0.5 tabular-nums">
-                              {sound.artist} · {sound.genre || 'Music'} · {formatDuration(sound.durationSeconds || 30)}
-                              {sound.bpm ? ` · ${sound.bpm} BPM` : ''}
-                              {sound.sourceType === 'epidemic_sound' ? ' · Epidemic Sound' : ''}
-                              {sound.usageCount > 0 ? ` · ${sound.usageCount.toLocaleString()} uses` : ''}
-                            </p>
-                          </div>
-                        </div>
+                          )}
+                        </button>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleSaveSound(sound.id, sound);
-                            }}
-                            className={`p-2 rounded-lg transition-colors cursor-pointer ${
-                              isSaved ? 'text-[#2463EB]' : 'text-neutral-300 hover:text-[#090A0D]'
-                            }`}
-                            aria-label={isSaved ? 'Remove from saved sounds' : 'Save sound'}
-                          >
-                            <Bookmark className={`w-4 h-4 stroke-[1.75] ${isSaved ? 'fill-[#2463EB]' : ''}`} />
-                          </button>
-
-                          <span
-                            className={`px-3 py-1.5 rounded-md text-[11px] font-medium transition-colors ${
+                        {/* Middle: Title + Artist · Duration */}
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-[15px] leading-snug truncate ${
                               isSelected
-                                ? 'bg-[#2463EB] text-white'
-                                : 'border border-neutral-200 bg-white text-[#090A0D] group-hover:bg-neutral-50'
+                                ? 'text-[#2463EB] font-semibold'
+                                : 'text-[#090A0D] font-medium'
                             }`}
                           >
-                            {isSelected ? 'Selected' : 'Use'}
-                          </span>
+                            {sound.title}
+                          </p>
+                          <p className="text-[13px] leading-snug text-neutral-500 truncate mt-0.5 tabular-nums">
+                            {sound.artist} · {formatDuration(sound.durationSeconds || 30)}
+                          </p>
                         </div>
+
+                        {/* Right: Single Circular Right-Facing Arrow Selection Button */}
+                        <button
+                          type="button"
+                          onClick={(e) => handleConfirmSelectSound(sound, e)}
+                          className={`w-10 h-10 rounded-full shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-blue-50 text-[#2463EB] ring-1 ring-blue-200 hover:bg-blue-100'
+                              : 'bg-neutral-100 text-[#090A0D] hover:bg-neutral-200'
+                          }`}
+                          aria-label={`Select ${sound.title}`}
+                        >
+                          <ArrowRight className="w-4.5 h-4.5 stroke-[2]" />
+                        </button>
                       </div>
 
-                      {/* Live Preview Scrub Progress Bar */}
+                      {/* Slim Preview Progress & Save Control (revealed only while playing) */}
                       {isPlaying && (
                         <div
-                          className="pl-14 pr-1 flex items-center gap-2.5"
+                          className="pl-[66px] pr-1 pt-2 flex items-center gap-2.5"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <span className="text-[11px] tabular-nums text-neutral-500 w-7">
@@ -1254,105 +1334,87 @@ export const MusicLibraryDrawer: React.FC<MusicLibraryDrawerProps> = ({
                               if (audioRef.current) audioRef.current.currentTime = next;
                             }}
                             className="flex-1 studio-range-light"
+                            aria-label="Preview position"
                           />
                           <span className="text-[11px] tabular-nums text-neutral-500 w-7 text-right">
                             {formatDuration(previewDuration || sound.durationSeconds || 30)}
                           </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleSaveSound(sound.id, sound);
+                            }}
+                            className={`p-1 rounded-full transition-colors cursor-pointer shrink-0 ${
+                              isSaved ? 'text-[#2463EB]' : 'text-neutral-400 hover:text-[#090A0D]'
+                            }`}
+                            aria-label={isSaved ? 'Remove from saved songs' : 'Save song'}
+                          >
+                            <Bookmark
+                              className={`w-4 h-4 stroke-[1.8] ${isSaved ? 'fill-[#2463EB]' : ''}`}
+                            />
+                          </button>
                         </div>
                       )}
                     </div>
                   );
                 })}
 
-                {epidemicNextOffset !== null &&
-                  tab !== 'saved' &&
-                  tab !== 'recommended' &&
-                  sourceScope !== 'catalogue' &&
-                  sourceScope !== 'original' && (
-                    <div className="py-3.5 flex justify-center">
-                      <button
-                        type="button"
-                        onClick={handleLoadMoreEpidemic}
-                        disabled={isLoadingMoreEpidemic}
-                        className="px-4 py-2 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 disabled:opacity-50 text-[12px] font-medium text-[#090A0D] flex items-center gap-2 cursor-pointer transition-colors"
-                      >
-                        {isLoadingMoreEpidemic && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2463EB]" />}
-                        <span>{isLoadingMoreEpidemic ? 'Loading more tracks...' : 'Load more Epidemic Sound tracks'}</span>
-                      </button>
-                    </div>
-                  )}
+                {epidemicNextOffset !== null && subView === 'browse' && sourceScope !== 'original' && (
+                  <div className="py-4 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleLoadMoreEpidemic}
+                      disabled={isLoadingMoreEpidemic}
+                      className="px-4 py-2 rounded-full bg-neutral-100 hover:bg-neutral-200 disabled:opacity-50 text-[12.5px] font-medium text-[#090A0D] flex items-center gap-2 cursor-pointer transition-colors"
+                    >
+                      {isLoadingMoreEpidemic && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2463EB]" />
+                      )}
+                      <span>{isLoadingMoreEpidemic ? 'Loading more...' : 'Load more songs'}</span>
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
         )}
 
-        {/* Active Audio Mixer Footer */}
-        {selectedSound && showVolumeMixer && tab !== 'submit' && (
-          <div className="px-5 py-3.5 border-t border-neutral-200/80 bg-neutral-50/80 space-y-2.5 shrink-0">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 min-w-0">
-                <Sliders className="w-3.5 h-3.5 text-[#2463EB] shrink-0 stroke-[1.75]" />
-                <span className="text-[12px] font-medium text-[#090A0D] truncate">
-                  Active: {selectedSound.title}
-                </span>
-              </div>
+        {/* Quiet Bottom Utility Strip (preserves Original Audio, Saved, and Submit Audio) */}
+        {subView !== 'submit' && (
+          <div className="px-4 py-2.5 border-t border-neutral-100 bg-white flex items-center justify-between gap-3 text-[12px] shrink-0">
+            <button
+              type="button"
+              onClick={handleSelectOriginalAudio}
+              className={`flex items-center gap-1.5 font-medium transition-colors cursor-pointer ${
+                !selectedSound ? 'text-[#2463EB]' : 'text-neutral-500 hover:text-[#090A0D]'
+              }`}
+            >
+              {!selectedSound ? (
+                <Check className="w-3.5 h-3.5 stroke-[2.2]" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 stroke-[1.8]" />
+              )}
+              <span>Original audio only</span>
+            </button>
+
+            <div className="flex items-center gap-4">
+              {subView !== 'saved' && (
+                <button
+                  type="button"
+                  onClick={() => setSubView('saved')}
+                  className="text-neutral-500 hover:text-[#090A0D] font-medium transition-colors cursor-pointer tabular-nums"
+                >
+                  {savedSoundIds.length > 0 ? `Saved (${savedSoundIds.length})` : 'Saved'}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onClose}
-                className="px-3.5 py-1.5 rounded-lg bg-[#2463EB] hover:bg-[#1D4ED8] text-white text-[12px] font-medium cursor-pointer transition-colors shrink-0"
+                onClick={() => setSubView('submit')}
+                className="text-neutral-500 hover:text-[#090A0D] font-medium transition-colors cursor-pointer"
               >
-                Done
+                Submit audio
               </button>
-            </div>
-
-            {maxTrimStart > 0 && (
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-500">
-                  <span>Track Start Offset</span>
-                  <span className="font-medium tabular-nums text-[#090A0D]">{formatDuration(musicTrimStart)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={maxTrimStart}
-                  step={1}
-                  value={musicTrimStart}
-                  onChange={(e) => onChangeMusicTrimStart(Number(e.target.value))}
-                  className="studio-range-light"
-                />
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-500">
-                  <span>Original Audio</span>
-                  <span className="font-medium tabular-nums text-[#090A0D]">{originalVolume}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={originalVolume}
-                  onChange={(e) => onChangeOriginalVolume(Number(e.target.value))}
-                  className="studio-range-light"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px] text-neutral-500">
-                  <span>Music Volume</span>
-                  <span className="font-medium tabular-nums text-[#090A0D]">{musicVolume}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={musicVolume}
-                  onChange={(e) => onChangeMusicVolume(Number(e.target.value))}
-                  className="studio-range-light"
-                />
-              </div>
             </div>
           </div>
         )}
