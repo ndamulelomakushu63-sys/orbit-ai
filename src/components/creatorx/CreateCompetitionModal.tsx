@@ -60,9 +60,9 @@ export const CreateCompetitionModal: React.FC<CreateCompetitionModalProps> = ({
     try {
       const res = createCompetition({
         title,
-        subtitle: subtitle || 'Epic Fail Arena Competition',
+        subtitle: subtitle || 'Creator X Arena Competition',
         description,
-        category: 'epic-fail',
+        category: 'general',
         startDate: new Date(startDate).toISOString(),
         endDate: new Date(endDate).toISOString(),
         rules,
@@ -103,7 +103,7 @@ export const CreateCompetitionModal: React.FC<CreateCompetitionModalProps> = ({
         <div className="px-5 py-3.5 border-b border-neutral-100 flex items-center justify-between shrink-0 bg-white">
           <div className="min-w-0 pr-2">
             <h2 className="text-[16px] font-semibold tracking-tight text-black">
-              Create Epic Fail Competition
+              Create Arena Competition
             </h2>
             <p className="text-xs font-normal text-neutral-900 truncate">
               Host a new tournament for community creators and voters.
@@ -145,7 +145,7 @@ export const CreateCompetitionModal: React.FC<CreateCompetitionModalProps> = ({
                     required
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Epic Fail Arena: Kitchen Disasters"
+                    placeholder="e.g. GWIJO SONG COMPETITION"
                     className="w-full p-2.5 rounded-xl border border-neutral-200 text-black outline-none focus:border-blue-600 text-xs font-medium"
                   />
                 </div>

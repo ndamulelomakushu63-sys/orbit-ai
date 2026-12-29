@@ -452,11 +452,6 @@ export function evaluatePartnerAdEligibility(
   try {
     const base = baseDecision || evaluateAdEligibility(input);
 
-    // If strict AdSense evaluation already cleared everything, partner ads are eligible too.
-    if (base.eligible) {
-      return base;
-    }
-
     // Never override hard non-content/restricted/error blocks or explicit user consent denial.
     const tab = String(input?.currentTab || '').toLowerCase().trim();
     const pathname = normalizeEligibilityPath(input?.pathname || '/');
@@ -487,6 +482,18 @@ export function evaluatePartnerAdEligibility(
     }
     if (consent.decision !== 'granted') {
       return blockedDecision('blocked_consent_denied', base.routeCategory, base.contentEligible, false);
+    }
+
+    // Adsterra units (bicea.org) unconditionally set a 7-day co_*_77 cookie and request high-entropy
+    // Client Hints (Accept-CH) without a documented non-personalized or cookieless flag.
+    // Honor a visitor's explicit rejection of personalized advertising strictly.
+    if (!consent.personalizedAds) {
+      return blockedDecision('blocked_partner_no_non_personalized_mode', base.routeCategory, base.contentEligible, false);
+    }
+
+    // If strict AdSense evaluation already cleared everything with full consent, partner ads are eligible too.
+    if (base.eligible) {
+      return base;
     }
 
     // Check content sufficiency for partner network:

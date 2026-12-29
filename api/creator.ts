@@ -1662,6 +1662,56 @@ async function handleArenaCounts(req: any, res: any) {
   });
 }
 
+async function handleArenaCompetitions(req: any, res: any) {
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', ['GET']);
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+
+  if (!supabase) {
+    return res.json({ success: true, competitions: [] });
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('competitions')
+      .select('*')
+      .eq('is_sample', false)
+      .in('status', ['upcoming', 'live', 'completed', 'ended'])
+      .order('created_at', { ascending: false });
+
+    if (error || !Array.isArray(data)) {
+      return res.json({ success: true, competitions: [] });
+    }
+
+    const competitions = data.map((row: any) => ({
+      id: row.id,
+      slug: row.slug || row.id,
+      title: row.title || '',
+      subtitle: row.subtitle || '',
+      category: row.category || 'general',
+      status: row.status === 'ended' ? 'completed' : (row.status || 'upcoming'),
+      description: row.description || '',
+      coverImage: row.cover_image || '/og-creatorx.svg',
+      startDate: row.start_date || '',
+      endDate: row.end_date || '',
+      eligibility: row.eligibility || '',
+      rules: Array.isArray(row.rules) ? row.rules : [],
+      judgingCriteria: Array.isArray(row.judging_criteria) ? row.judging_criteria : [],
+      prizePool: row.prize_pool || '',
+      prizeDetails: Array.isArray(row.prize_details) ? row.prize_details : [],
+      entryInstructions: Array.isArray(row.entry_instructions) ? row.entry_instructions : [],
+      entriesCount: Number(row.entries_count || 0),
+      totalVotes: Number(row.total_votes || 0),
+      isSample: false
+    }));
+
+    return res.json({ success: true, competitions });
+  } catch {
+    return res.json({ success: true, competitions: [] });
+  }
+}
+
 async function handleArenaVote(req: any, res: any) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
@@ -1705,6 +1755,13 @@ async function handleArenaVote(req: any, res: any) {
       return res.status(404).json({
         success: false,
         error: 'Competition entry not found.'
+      });
+    }
+
+    if (targetEntry.competition_id && targetEntry.competition_id !== competitionId) {
+      return res.status(400).json({
+        success: false,
+        error: 'This entry does not belong to the specified competition.'
       });
     }
 
@@ -2523,6 +2580,9 @@ export default async function handler(req: any, res: any) {
     }
     if (route === 'report' || url.includes('/api/report')) {
       return await handleReport(req, res);
+    }
+    if (route === 'arena-competitions' || url.includes('/api/arena/competitions')) {
+      return await handleArenaCompetitions(req, res);
     }
     if (route === 'arena-votes' || url.includes('/api/arena/votes')) {
       return await handleArenaVotes(req, res);

@@ -431,3 +431,137 @@ test('8. HomeFeedAdCard supports Shadow DOM creatives, never self-blacklists Uni
   assert.ok(feedSource.includes('networkConfig.adsterra.homeFeedZones.length > 1'));
 });
 
+test('9. Container-scoped native script check prevents empty Home Feed slots, empty no-fill cards collapse, and tall ad cards scroll on desktop', async () => {
+  const { mountAdsterraPlacement, isAdsterraScriptPresent, resetAdsterraLoaderStateForTests } = await import(
+    '../src/services/adsterraManager'
+  );
+  resetAdsterraLoaderStateForTests();
+
+  const makeQueryableContainer = (initialId = '') => {
+    const children: any[] = [];
+    const attrs: Record<string, string> = {};
+    return {
+      id: initialId,
+      children,
+      style: {},
+      setAttribute(k: string, v: string) {
+        attrs[k] = v;
+      },
+      getAttribute(k: string) {
+        return attrs[k];
+      },
+      appendChild(node: any) {
+        children.push(node);
+      },
+      replaceChildren() {
+        children.length = 0;
+      },
+      querySelector(selector: string) {
+        for (const child of children) {
+          if (child.tagName === 'SCRIPT' && child.src && selector.includes(child.src)) {
+            return child;
+          }
+        }
+        return null;
+      }
+    } as unknown as HTMLElement & { children: any[] };
+  };
+
+  const createdScripts: any[] = [];
+  const guidesContainer = makeQueryableContainer(REAL_ADSTERRA_NATIVE_CONTAINER_ID);
+  const homeContainer = makeQueryableContainer(REAL_ADSTERRA_NATIVE_CONTAINER_ID);
+  const allContainers = [guidesContainer, homeContainer];
+
+  const prevWin = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).window = {};
+  (globalThis as any).document = {
+    createElement(tag: string) {
+      const attrs: Record<string, string> = {};
+      const node: any = {
+        tagName: tag.toUpperCase(),
+        id: '',
+        src: '',
+        async: false,
+        referrerPolicy: '',
+        style: {},
+        setAttribute(k: string, v: string) {
+          attrs[k] = v;
+        },
+        getAttribute(k: string) {
+          return attrs[k];
+        }
+      };
+      if (tag === 'script') createdScripts.push(node);
+      return node;
+    },
+    querySelector(selector: string) {
+      for (const c of allContainers) {
+        const hit = (c as any).querySelector(selector);
+        if (hit) return hit;
+      }
+      return null;
+    }
+  };
+
+  try {
+    const decision = evaluateAdEligibility({
+      pathname: '/',
+      currentTab: 'home',
+      publicVideosCount: 12,
+      consentState: GRANTED_CONSENT
+    });
+    const zone = {
+      scriptUrl: REAL_ADSTERRA_NATIVE_SCRIPT_URL,
+      containerId: REAL_ADSTERRA_NATIVE_CONTAINER_ID,
+      format: 'native' as const
+    };
+
+    // Mount Unit 1 inside Guides container first
+    const pGuides = mountAdsterraPlacement({
+      containerEl: guidesContainer,
+      placement: 'guides_article_inline',
+      zone,
+      decision,
+      enabled: true
+    });
+    assert.equal(createdScripts.length, 1);
+    createdScripts[0].onload();
+    assert.equal(await pGuides, true);
+
+    // Home Feed container has NO script yet -> MUST NOT falsely match Guides' global script
+    assert.equal(isAdsterraScriptPresent(REAL_ADSTERRA_NATIVE_SCRIPT_URL, guidesContainer), true);
+    assert.equal(isAdsterraScriptPresent(REAL_ADSTERRA_NATIVE_SCRIPT_URL, homeContainer), false);
+
+    const pHome = mountAdsterraPlacement({
+      containerEl: homeContainer,
+      placement: 'home_feed_infeed',
+      zone,
+      decision,
+      enabled: true
+    });
+    assert.equal(createdScripts.length, 2);
+    assert.equal(homeContainer.children.length, 1);
+    createdScripts[1].onload();
+    assert.equal(await pHome, true);
+  } finally {
+    (globalThis as any).window = prevWin;
+    (globalThis as any).document = prevDoc;
+  }
+
+  const adCardSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'creatorx', 'HomeFeedAdCard.tsx'),
+    'utf8'
+  );
+  const feedSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'screens', 'creatorx', 'FeedScreen.tsx'),
+    'utf8'
+  );
+
+  assert.ok(adCardSource.includes('NATIVE_NO_FILL_TIMEOUT_MS'));
+  assert.ok(adCardSource.includes('NATIVE_CLOSED_SHADOW_HEIGHT_THRESHOLD'));
+  assert.ok(adCardSource.includes('attachShadowObserverIfPresent'));
+  assert.ok(adCardSource.includes('data-home-feed-ad-scroll="true"'));
+  assert.ok(feedSource.includes('[data-home-feed-ad-scroll="true"]'));
+});
+

@@ -1041,3 +1041,138 @@ test('12. Returning visits persist choice via localStorage + cookie backup, open
     (globalThis as any).document = prevDoc;
   }
 });
+
+test('13. All 4 consent scenarios enforce AdSense NPA vs Adsterra cookie requirements and persist personalization preference across reloads', async () => {
+  const { readStoredPersonalizationDecision, PERSONALIZATION_STORAGE_KEY } = await import(
+    '../src/services/adSenseManager'
+  );
+
+  const prevWin = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const prevTZ = Intl.DateTimeFormat;
+
+  const storage = new Map<string, string>();
+  const cookies = new Map<string, string>();
+  const gtagCalls: unknown[][] = [];
+
+  (globalThis as any).window = {
+    location: { protocol: 'https:' },
+    localStorage: {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, v)
+    },
+    dataLayer: [],
+    gtag: (...args: unknown[]) => gtagCalls.push(args),
+    adsbygoogle: [],
+    dispatchEvent: () => true
+  };
+  (globalThis as any).document = {
+    get cookie() {
+      return Array.from(cookies.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+    },
+    set cookie(v: string) {
+      const pair = String(v).split(';')[0];
+      const eq = pair.indexOf('=');
+      if (eq !== -1) cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+    }
+  };
+
+  try {
+    (Intl as any).DateTimeFormat = () => ({ resolvedOptions: () => ({ timeZone: 'Africa/Johannesburg' }) });
+
+    const cfg = resolveAdNetworkConfig({
+      VITE_ADSENSE_SLOT_GUIDES: '5544332211'
+    });
+    const baseInput = {
+      pathname: '/guides',
+      currentTab: 'guides',
+      guidesCount: 5
+    };
+
+    // D. Unset — both AdSense and Adsterra blocked
+    const stateD = getCurrentConsentState(false);
+    assert.equal(stateD.decision, 'unset');
+    const adsenseD = evaluateAdEligibility({ ...baseInput, consentState: stateD });
+    const partnerD = evaluatePartnerAdEligibility({ ...baseInput, consentState: stateD }, adsenseD);
+    assert.equal(adsenseD.eligible, false);
+    assert.equal(partnerD.eligible, false);
+    assert.equal(adsenseD.reason, 'blocked_consent_unset');
+    assert.equal(partnerD.reason, 'blocked_consent_unset');
+
+    // A. Accept All — persists BOTH keys; even if caller passes personalizedAdsPref=false after reload, stored 'granted' wins
+    saveConsentDecision('granted', true);
+    assert.equal(storage.get('creatorx_cookie_consent'), 'granted');
+    assert.equal(storage.get(PERSONALIZATION_STORAGE_KEY), 'granted');
+    assert.equal(readStoredPersonalizationDecision(), true);
+
+    const stateAReloaded = getCurrentConsentState(false);
+    assert.equal(stateAReloaded.decision, 'granted');
+    assert.equal(stateAReloaded.personalizedAds, true);
+    const adsenseA = evaluateAdEligibility({ ...baseInput, consentState: stateAReloaded });
+    const partnerA = evaluatePartnerAdEligibility({ ...baseInput, consentState: stateAReloaded }, adsenseA);
+    assert.equal(adsenseA.eligible, true);
+    assert.equal(adsenseA.allowPersonalizedAds, true);
+    assert.equal(partnerA.eligible, true);
+
+    // B. Reject Personalized / Non-Personalized Only — AdSense serves contextual NPA; Adsterra stays blocked
+    saveConsentDecision('granted', false);
+    assert.equal(storage.get('creatorx_cookie_consent'), 'granted');
+    assert.equal(storage.get(PERSONALIZATION_STORAGE_KEY), 'denied');
+    assert.equal(readStoredPersonalizationDecision(), false);
+
+    const lastCallB = gtagCalls[gtagCalls.length - 1] as [string, string, Record<string, string>];
+    assert.equal(lastCallB[2].ad_storage, 'granted');
+    assert.equal(lastCallB[2].ad_user_data, 'denied');
+    assert.equal(lastCallB[2].ad_personalization, 'denied');
+
+    const stateB = getCurrentConsentState(true);
+    assert.equal(stateB.decision, 'granted');
+    assert.equal(stateB.personalizedAds, false);
+    const adsenseB = evaluateAdEligibility({ ...baseInput, consentState: stateB });
+    const partnerB = evaluatePartnerAdEligibility({ ...baseInput, consentState: stateB }, adsenseB);
+    assert.equal(adsenseB.eligible, true);
+    assert.equal(adsenseB.allowPersonalizedAds, false);
+    assert.equal(partnerB.eligible, false);
+    assert.equal(partnerB.reason, 'blocked_partner_no_non_personalized_mode');
+    const guidesAssignB = resolvePlacementAssignment('guides_article_inline', cfg, adsenseB, undefined, partnerB);
+    assert.equal(guidesAssignB.activeNetwork, 'adsense');
+    const commAssignB = resolvePlacementAssignment('community_between_sections', cfg, adsenseB, undefined, partnerB);
+    assert.equal(commAssignB.activeNetwork, null);
+
+    // C. Reject All Optional Advertising (Essential Only) — both AdSense and Adsterra blocked
+    saveConsentDecision('essential', false);
+    const stateC = getCurrentConsentState(false);
+    const adsenseC = evaluateAdEligibility({ ...baseInput, consentState: stateC });
+    const partnerC = evaluatePartnerAdEligibility({ ...baseInput, consentState: stateC }, adsenseC);
+    assert.equal(adsenseC.eligible, false);
+    assert.equal(partnerC.eligible, false);
+    assert.equal(adsenseC.reason, 'blocked_consent_denied');
+    assert.equal(partnerC.reason, 'blocked_consent_denied');
+
+    // Cookie backup survives localStorage wipe
+    storage.clear();
+    assert.equal(readStoredConsentDecision(), 'essential');
+    assert.equal(readStoredPersonalizationDecision(), false);
+
+    // EEA/UK/CH without certified CMP — even attempting ('granted', true) keeps both AdSense and Adsterra blocked
+    (Intl as any).DateTimeFormat = () => ({ resolvedOptions: () => ({ timeZone: 'Europe/London' }) });
+    saveConsentDecision('granted', true);
+    const stateEea = getCurrentConsentState(true);
+    assert.equal(stateEea.cmpRequiredRegion, true);
+    assert.equal(stateEea.personalizedAds, false);
+    const adsenseEea = evaluateAdEligibility({ ...baseInput, consentState: stateEea });
+    const partnerEea = evaluatePartnerAdEligibility({ ...baseInput, consentState: stateEea }, adsenseEea);
+    assert.equal(adsenseEea.eligible, false);
+    assert.equal(adsenseEea.reason, 'blocked_cmp_required');
+    assert.equal(partnerEea.eligible, false);
+    assert.equal(partnerEea.reason, 'blocked_partner_no_non_personalized_mode');
+  } finally {
+    (Intl as any).DateTimeFormat = prevTZ;
+    (globalThis as any).window = prevWin;
+    (globalThis as any).document = prevDoc;
+  }
+});
+
+

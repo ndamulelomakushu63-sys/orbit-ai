@@ -429,6 +429,18 @@ export const FeedScreen: React.FC = () => {
 
     const handleWheel = (e: WheelEvent) => {
       if (activeSound) return;
+
+      // Let desktop users scroll inside tall ad cards before advancing slides
+      const targetEl = e.target as HTMLElement | null;
+      const adScrollEl = targetEl?.closest?.('[data-home-feed-ad-scroll="true"]') as HTMLElement | null;
+      if (adScrollEl && adScrollEl.scrollHeight > adScrollEl.clientHeight + 2) {
+        const atTop = adScrollEl.scrollTop <= 0;
+        const atBottom = adScrollEl.scrollTop + adScrollEl.clientHeight >= adScrollEl.scrollHeight - 2;
+        if ((e.deltaY > 0 && !atBottom) || (e.deltaY < 0 && !atTop)) {
+          return;
+        }
+      }
+
       e.preventDefault();
       if (isScrollingRef.current) return;
 

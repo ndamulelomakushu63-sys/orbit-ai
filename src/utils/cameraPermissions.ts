@@ -197,8 +197,132 @@ function classifyCameraError(err: any, env: CameraEnvironmentInfo): {
   };
 }
 
+export type CameraDeviceTier = 'low' | 'mid' | 'high';
+
+export interface AdaptiveCameraProfile {
+  tier: CameraDeviceTier;
+  idealWidth: number;
+  idealHeight: number;
+  maxWidth: number;
+  maxHeight: number;
+  idealFrameRate: number;
+  maxFrameRate: number;
+  videoBitsPerSecond: number;
+  audioBitsPerSecond: number;
+  recorderTimesliceMs: number;
+}
+
+/**
+ * Selects an adaptive camera capture & encoding profile tuned for device memory,
+ * CPU core count, and mobile browsers so low-end Android phones open the camera
+ * quickly and avoid frame drops, overheating, or memory pressure.
+ */
+export function getAdaptiveCameraProfile(hints?: {
+  deviceMemory?: number;
+  hardwareConcurrency?: number;
+  userAgent?: string;
+}): AdaptiveCameraProfile {
+  const hasNav = typeof navigator !== 'undefined';
+  const nav = hasNav ? (navigator as unknown as { deviceMemory?: number; hardwareConcurrency?: number; userAgent?: string }) : {};
+  const deviceMemory = hints?.deviceMemory ?? nav.deviceMemory;
+  const hardwareConcurrency = hints?.hardwareConcurrency ?? nav.hardwareConcurrency;
+  const ua = hints?.userAgent ?? (nav.userAgent || '');
+  const isMobile = /android|iphone|ipad|ipod|mobile/i.test(ua);
+
+  // Conservative low-end tier: <= 2GB RAM, <= 4 cores on mobile, or very old Android WebView
+  const isLowEnd =
+    (typeof deviceMemory === 'number' && deviceMemory <= 2) ||
+    (isMobile && typeof hardwareConcurrency === 'number' && hardwareConcurrency <= 4) ||
+    /android\s+[4-8]\./i.test(ua);
+
+  if (isLowEnd) {
+    return {
+      tier: 'low',
+      idealWidth: 640,
+      idealHeight: 480,
+      maxWidth: 854,
+      maxHeight: 480,
+      idealFrameRate: 24,
+      maxFrameRate: 24,
+      videoBitsPerSecond: 900_000,
+      audioBitsPerSecond: 96_000,
+      recorderTimesliceMs: 1000
+    };
+  }
+
+  // Mid tier: <= 4GB RAM or standard mobile devices
+  const isMidTier =
+    (typeof deviceMemory === 'number' && deviceMemory <= 4) ||
+    isMobile ||
+    (typeof hardwareConcurrency === 'number' && hardwareConcurrency <= 6);
+
+  if (isMidTier) {
+    return {
+      tier: 'mid',
+      idealWidth: 1280,
+      idealHeight: 720,
+      maxWidth: 1280,
+      maxHeight: 720,
+      idealFrameRate: 24,
+      maxFrameRate: 30,
+      videoBitsPerSecond: 1_800_000,
+      audioBitsPerSecond: 128_000,
+      recorderTimesliceMs: 1000
+    };
+  }
+
+  // High tier: desktop or high-RAM modern phones
+  return {
+    tier: 'high',
+    idealWidth: 1280,
+    idealHeight: 720,
+    maxWidth: 1920,
+    maxHeight: 1080,
+    idealFrameRate: 30,
+    maxFrameRate: 30,
+    videoBitsPerSecond: 2_500_000,
+    audioBitsPerSecond: 128_000,
+    recorderTimesliceMs: 1000
+  };
+}
+
+/**
+ * Builds MediaRecorder options with supported MIME type and adaptive bitrate caps.
+ */
+export function getAdaptiveRecorderOptions(
+  hasAudio: boolean,
+  profile: AdaptiveCameraProfile = getAdaptiveCameraProfile()
+): { mimeType?: string; videoBitsPerSecond: number; audioBitsPerSecond?: number } {
+  const mimeCandidates = hasAudio
+    ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4']
+    : ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+
+  let mimeType: string | undefined;
+  if (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function') {
+    mimeType = mimeCandidates.find((type) => {
+      try {
+        return MediaRecorder.isTypeSupported(type);
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  const options: { mimeType?: string; videoBitsPerSecond: number; audioBitsPerSecond?: number } = {
+    videoBitsPerSecond: profile.videoBitsPerSecond
+  };
+  if (mimeType) {
+    options.mimeType = mimeType;
+  }
+  if (hasAudio) {
+    options.audioBitsPerSecond = profile.audioBitsPerSecond;
+  }
+  return options;
+}
+
 /**
  * Requests VIDEO-ONLY camera stream for live viewfinder preview & Photo capture.
+ * Uses adaptive resolution/frame-rate settings for fast startup on low-end devices.
  * Microphone permission is intentionally NOT requested until video recording starts.
  */
 export async function requestCameraVideoOnlyStream(options: {
@@ -233,6 +357,12 @@ export async function requestCameraVideoOnlyStream(options: {
   }
 
   const { facingMode, preferExactFacing, preferredDeviceId } = options;
+  const profile = getAdaptiveCameraProfile();
+  const adaptiveVideoConstraints: MediaTrackConstraints = {
+    width: { ideal: profile.idealWidth, max: profile.maxWidth },
+    height: { ideal: profile.idealHeight, max: profile.maxHeight },
+    frameRate: { ideal: profile.idealFrameRate, max: profile.maxFrameRate }
+  };
 
   const attempts: MediaStreamConstraints[] = [];
 
@@ -240,8 +370,7 @@ export async function requestCameraVideoOnlyStream(options: {
     attempts.push({
       video: {
         deviceId: { exact: preferredDeviceId },
-        width: { ideal: 1280 },
-        height: { ideal: 720 }
+        ...adaptiveVideoConstraints
       },
       audio: false
     });
@@ -255,8 +384,7 @@ export async function requestCameraVideoOnlyStream(options: {
     attempts.push({
       video: {
         facingMode: { exact: facingMode },
-        width: { ideal: 1280 },
-        height: { ideal: 720 }
+        ...adaptiveVideoConstraints
       },
       audio: false
     });
@@ -269,8 +397,7 @@ export async function requestCameraVideoOnlyStream(options: {
   attempts.push({
     video: {
       facingMode: { ideal: facingMode },
-      width: { ideal: 1280 },
-      height: { ideal: 720 }
+      ...adaptiveVideoConstraints
     },
     audio: false
   });

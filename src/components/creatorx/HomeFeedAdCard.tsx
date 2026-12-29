@@ -38,6 +38,10 @@ function hasElementCreative(node: Element | ShadowRoot): boolean {
   return (node.textContent || '').trim().length > 0;
 }
 
+const NATIVE_NO_FILL_TIMEOUT_MS = 6000;
+const NATIVE_READY_POLL_MS = 400;
+const NATIVE_CLOSED_SHADOW_HEIGHT_THRESHOLD = 105;
+
 function hasRenderedCreativeDom(container: HTMLElement | null): boolean {
   if (!container) return false;
   try {
@@ -53,6 +57,13 @@ function hasRenderedCreativeDom(container: HTMLElement | null): boolean {
       }
       if (hasElementCreative(innerHost)) {
         return true;
+      }
+      if (typeof innerHost.getBoundingClientRect === 'function') {
+        const rect = innerHost.getBoundingClientRect();
+        // Native container starts with minHeight 90px; growth past 105px indicates rendered creative (incl. closed Shadow DOM)
+        if (rect && rect.height > NATIVE_CLOSED_SHADOW_HEIGHT_THRESHOLD) {
+          return true;
+        }
       }
     }
     if (hasElementCreative(container)) {
@@ -150,12 +161,50 @@ export const HomeFeedAdCard: React.FC<HomeFeedAdCardProps> = ({
     ) {
       const zone = assignment.adsterraZone;
 
+      let pollTimer: ReturnType<typeof setInterval> | null = null;
+      let observedShadowRoot: ShadowRoot | null = null;
+      let settledReady = false;
+
+      const stopNativeWatchers = () => {
+        if (verifyTimer) {
+          clearTimeout(verifyTimer);
+          verifyTimer = null;
+        }
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        observer?.disconnect();
+        observer = null;
+      };
+
+      const markReadyIfRendered = (): boolean => {
+        if (cancelled || settledReady) return settledReady;
+        if (hasRenderedCreativeDom(el)) {
+          settledReady = true;
+          stopNativeWatchers();
+          setCreativeStatus('ready');
+          return true;
+        }
+        return false;
+      };
+
+      const attachShadowObserverIfPresent = () => {
+        if (!observer) return;
+        const innerHost = el.querySelector('[id^="container-"], [id^="adsterra-banner-"]') as
+          | (HTMLElement & { shadowRoot?: ShadowRoot | null })
+          | null;
+        if (innerHost?.shadowRoot && innerHost.shadowRoot !== observedShadowRoot) {
+          observedShadowRoot = innerHost.shadowRoot;
+          observer.observe(innerHost.shadowRoot, { childList: true, subtree: true });
+        }
+      };
+
       if (typeof MutationObserver !== 'undefined') {
         observer = new MutationObserver(() => {
           if (cancelled) return;
-          if (hasRenderedCreativeDom(el)) {
-            setCreativeStatus('ready');
-          }
+          attachShadowObserverIfPresent();
+          markReadyIfRendered();
         });
         observer.observe(el, { childList: true, subtree: true });
       }
@@ -169,35 +218,59 @@ export const HomeFeedAdCard: React.FC<HomeFeedAdCardProps> = ({
         onCreativeState: (ok) => {
           if (cancelled) return;
           if (!ok) {
+            stopNativeWatchers();
             reportUnavailableOnce();
             return;
           }
-          if (zone.format === 'iframe' || hasRenderedCreativeDom(el)) {
+          if (zone.format === 'iframe') {
+            settledReady = true;
+            stopNativeWatchers();
             setCreativeStatus('ready');
+          } else {
+            attachShadowObserverIfPresent();
+            markReadyIfRendered();
           }
         }
       }).then((loaded) => {
         if (cancelled) return;
         if (!loaded) {
+          stopNativeWatchers();
           reportUnavailableOnce();
           return;
         }
 
-        if (hasRenderedCreativeDom(el)) {
+        if (zone.format === 'iframe') {
+          settledReady = true;
+          stopNativeWatchers();
           setCreativeStatus('ready');
-        } else {
-          // Allow async native/Shadow DOM creative render to settle cleanly without collapsing or blacklisting Unit 1
-          verifyTimer = setTimeout(() => {
-            if (cancelled) return;
-            setCreativeStatus('ready');
-          }, 1800);
+          return;
         }
+
+        attachShadowObserverIfPresent();
+        if (markReadyIfRendered()) {
+          return;
+        }
+
+        // Poll for Shadow DOM / closed Shadow DOM creative paint and collapse empty no-fill cards after timeout
+        pollTimer = setInterval(() => {
+          if (cancelled) return;
+          attachShadowObserverIfPresent();
+          markReadyIfRendered();
+        }, NATIVE_READY_POLL_MS);
+
+        verifyTimer = setTimeout(() => {
+          if (cancelled || settledReady) return;
+          attachShadowObserverIfPresent();
+          if (!markReadyIfRendered()) {
+            stopNativeWatchers();
+            reportUnavailableOnce();
+          }
+        }, NATIVE_NO_FILL_TIMEOUT_MS);
       });
 
       return () => {
         cancelled = true;
-        if (verifyTimer) clearTimeout(verifyTimer);
-        observer?.disconnect();
+        stopNativeWatchers();
         clearAdsterraContainer(el);
         mountedSignatureRef.current = '';
       };
@@ -287,7 +360,10 @@ export const HomeFeedAdCard: React.FC<HomeFeedAdCardProps> = ({
       </div>
 
       {/* Central Real Ad Container */}
-      <div className="flex-1 flex flex-col items-center justify-center min-h-0 py-3 overflow-y-auto overflow-x-hidden">
+      <div
+        data-home-feed-ad-scroll="true"
+        className="flex-1 flex flex-col items-center justify-center min-h-0 py-3 overflow-y-auto overflow-x-hidden"
+      >
         <div
           className={`w-full rounded-2xl border border-neutral-800 bg-neutral-900/75 p-3 sm:p-4 flex flex-col items-center justify-center shadow-2xl ${
             isNativeUnit ? 'max-w-[420px] min-h-[220px]' : 'max-w-[360px]'

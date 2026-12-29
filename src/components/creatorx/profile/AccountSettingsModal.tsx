@@ -48,7 +48,11 @@ import {
 } from 'lucide-react';
 import { useCreatorX } from '../../../services/creatorxState';
 import { supabase } from '../../../services/supabase';
-import { isCmpRequiredRegion, saveConsentDecision } from '../../../services/adSenseManager';
+import {
+  isCmpRequiredRegion,
+  readStoredConsentDecision,
+  saveConsentDecision
+} from '../../../services/adSenseManager';
 
 export type SettingsSubScreen =
   | 'index'
@@ -1532,9 +1536,16 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
           <div className="divide-y divide-neutral-100">
             <div>
               {renderToggleRow('Personalized ads', Boolean(privacySettings.personalizedAds), () => {
-                const next = !privacySettings.personalizedAds && !isCmpRequiredRegion();
-                saveConsentDecision(next ? 'granted' : 'essential', next);
-                updatePrivacySettings({ personalizedAds: next });
+                const cmpRestricted = isCmpRequiredRegion();
+                const currentDecision = readStoredConsentDecision();
+                if (privacySettings.personalizedAds) {
+                  // Rejecting personalization preserves non-personalized contextual AdSense consent when already granted
+                  saveConsentDecision(currentDecision === 'granted' ? 'granted' : 'essential', false);
+                  updatePrivacySettings({ personalizedAds: false });
+                } else if (!cmpRestricted) {
+                  saveConsentDecision('granted', true);
+                  updatePrivacySettings({ personalizedAds: true });
+                }
               })}
             </div>
             <div className="py-4 flex items-center justify-between gap-3">

@@ -20,6 +20,7 @@ import {
 } from './adEligibility';
 
 export const CONSENT_STORAGE_KEY = 'creatorx_cookie_consent';
+export const PERSONALIZATION_STORAGE_KEY = 'creatorx_ad_personalization';
 export const CONSENT_UPDATED_EVENT = 'creatorx:consent-updated';
 export const OPEN_COOKIE_SETTINGS_EVENT = 'creatorx:open-cookie-settings';
 
@@ -55,6 +56,7 @@ let scriptLoadPromise: Promise<boolean> | null = null;
 let scriptLoadFailed = false;
 let lastDecision: AdEligibilityDecision | null = null;
 let memoryConsentDecision: AdConsentDecision = 'unset';
+let memoryPersonalizationDecision: boolean | null = null;
 
 function ensureGtagStub(): void {
   if (typeof window === 'undefined') return;
@@ -108,7 +110,7 @@ export function detectCertifiedCmpConsent(): boolean {
   return hasConsent;
 }
 
-function readConsentFromCookie(): AdConsentDecision | null {
+function readCookieValue(name: string): string | null {
   if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null;
   try {
     const pairs = document.cookie.split(';');
@@ -116,10 +118,8 @@ function readConsentFromCookie(): AdConsentDecision | null {
       const idx = part.indexOf('=');
       if (idx === -1) continue;
       const key = part.slice(0, idx).trim();
-      if (key !== CONSENT_STORAGE_KEY) continue;
-      const raw = decodeURIComponent(part.slice(idx + 1).trim());
-      if (raw === 'granted' || raw === 'all') return 'granted';
-      if (raw === 'essential' || raw === 'denied') return 'essential';
+      if (key !== name) continue;
+      return decodeURIComponent(part.slice(idx + 1).trim());
     }
   } catch {
     // Ignore cookie parse failure
@@ -127,17 +127,31 @@ function readConsentFromCookie(): AdConsentDecision | null {
   return null;
 }
 
-function writeConsentCookie(decision: Exclude<AdConsentDecision, 'unset'>): void {
+function writeCookieValue(name: string, value: string): void {
   if (typeof document === 'undefined' || typeof document.cookie !== 'string') return;
   try {
     const secureFlag =
       typeof window !== 'undefined' && window.location?.protocol === 'https:' ? '; Secure' : '';
-    document.cookie = `${CONSENT_STORAGE_KEY}=${encodeURIComponent(
-      decision
+    document.cookie = `${name}=${encodeURIComponent(
+      value
     )}; path=/; max-age=15552000; SameSite=Lax${secureFlag}`;
   } catch {
     // Ignore cookie write failure in restricted contexts
   }
+}
+
+function readConsentFromCookie(): AdConsentDecision | null {
+  const raw = readCookieValue(CONSENT_STORAGE_KEY);
+  if (raw === 'granted' || raw === 'all') return 'granted';
+  if (raw === 'essential' || raw === 'denied') return 'essential';
+  return null;
+}
+
+function readPersonalizationFromCookie(): boolean | null {
+  const raw = readCookieValue(PERSONALIZATION_STORAGE_KEY);
+  if (raw === 'granted' || raw === 'true') return true;
+  if (raw === 'denied' || raw === 'false') return false;
+  return null;
 }
 
 export function readStoredConsentDecision(): AdConsentDecision {
@@ -153,14 +167,34 @@ export function readStoredConsentDecision(): AdConsentDecision {
   }
 }
 
-export function getCurrentConsentState(personalizedAdsPref: boolean): AdConsentState {
+export function readStoredPersonalizationDecision(): boolean | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PERSONALIZATION_STORAGE_KEY);
+    if (raw === 'granted' || raw === 'true') return true;
+    if (raw === 'denied' || raw === 'false') return false;
+    const cookieVal = readPersonalizationFromCookie();
+    return cookieVal !== null ? cookieVal : memoryPersonalizationDecision;
+  } catch {
+    const cookieVal = readPersonalizationFromCookie();
+    return cookieVal !== null ? cookieVal : memoryPersonalizationDecision;
+  }
+}
+
+export function getCurrentConsentState(personalizedAdsPref?: boolean): AdConsentState {
   const decision = readStoredConsentDecision();
+  const storedPersonalization = readStoredPersonalizationDecision();
   const cmpRequiredRegion = isCmpRequiredRegion();
   const hasCertifiedCmpConsent = cmpRequiredRegion ? detectCertifiedCmpConsent() : false;
 
+  const resolvedPersonalization =
+    decision === 'granted' &&
+    (!cmpRequiredRegion || hasCertifiedCmpConsent) &&
+    (storedPersonalization !== null ? storedPersonalization : Boolean(personalizedAdsPref));
+
   return {
     decision,
-    personalizedAds: decision === 'granted' && personalizedAdsPref,
+    personalizedAds: resolvedPersonalization,
     cmpRequiredRegion,
     hasCertifiedCmpConsent
   };
@@ -187,19 +221,27 @@ export function updateGoogleConsentMode(consent: AdConsentState): void {
 
 export function saveConsentDecision(decision: Exclude<AdConsentDecision, 'unset'>, personalizedAds: boolean): void {
   if (typeof window === 'undefined') return;
+  const cmpRequiredRegion = isCmpRequiredRegion();
+  const hasCertifiedCmpConsent = cmpRequiredRegion ? detectCertifiedCmpConsent() : false;
+  const effectivePersonalized =
+    decision === 'granted' && personalizedAds && (!cmpRequiredRegion || hasCertifiedCmpConsent);
+
   try {
     window.localStorage.setItem(CONSENT_STORAGE_KEY, decision);
-    memoryConsentDecision = decision;
+    window.localStorage.setItem(PERSONALIZATION_STORAGE_KEY, effectivePersonalized ? 'granted' : 'denied');
   } catch {
     // Storage may be blocked in strict private browsing modes; retain session decision in memory
-    memoryConsentDecision = decision;
   }
-  writeConsentCookie(decision);
+  memoryConsentDecision = decision;
+  memoryPersonalizationDecision = effectivePersonalized;
+  writeCookieValue(PERSONALIZATION_STORAGE_KEY, effectivePersonalized ? 'granted' : 'denied');
+  writeCookieValue(CONSENT_STORAGE_KEY, decision);
+
   const state: AdConsentState = {
     decision,
-    personalizedAds: decision === 'granted' && personalizedAds,
-    cmpRequiredRegion: isCmpRequiredRegion(),
-    hasCertifiedCmpConsent: detectCertifiedCmpConsent()
+    personalizedAds: effectivePersonalized,
+    cmpRequiredRegion,
+    hasCertifiedCmpConsent
   };
   updateGoogleConsentMode(state);
   try {

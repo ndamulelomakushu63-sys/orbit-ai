@@ -508,7 +508,7 @@ export const EDITORIAL_PAGES: Record<EditorialPageDoc['slug'], EditorialPageDoc>
     metaTitle: 'Cookie & Advertising Policy | Creator X',
     metaDescription:
       'Understand essential cookies, Google Consent Mode v2 default-denied behavior, conditional Google AdSense advertising cookies, CMP limits, and POPIA privacy choices.',
-    updatedLine: 'Last updated: December 26, 2026 • Essential storage, Consent Mode v2 & AdSense',
+    updatedLine: 'Last updated: December 28, 2026 • Essential storage, Consent Mode v2, AdSense & Adsterra',
     sections: [
       {
         heading: '1. Essential Cookies and Browser Storage (Always Active)',
@@ -520,7 +520,7 @@ export const EDITORIAL_PAGES: Record<EditorialPageDoc['slug'], EditorialPageDoc>
           headers: ['Purpose', 'Examples', 'Duration / Control'],
           rows: [
             ['Authentication session', 'Supabase session tokens & refresh state', 'Cleared upon sign-out or token expiry'],
-            ['Interface & playback preferences', 'Audio mute state, captions, reduced motion, cookie consent choice', 'Persists in localStorage until cleared'],
+            ['Interface & playback preferences', 'Audio mute state, captions, reduced motion, cookie consent choices (creatorx_cookie_consent, creatorx_ad_personalization)', 'Persists in localStorage and essential cookie backup until cleared'],
             ['Studio draft recovery', 'Unsaved draft edits before publishing', 'Stored locally until published or cleared'],
             ['Arena voting integrity', 'Hashed anti-abuse identifiers for one-vote-per-round checks', 'Required for fair competition enforcement']
           ]
@@ -530,14 +530,15 @@ export const EDITORIAL_PAGES: Record<EditorialPageDoc['slug'], EditorialPageDoc>
         heading: '2. Advertising Networks, Consent Mode v2, and Advertising Cookies',
         paragraphs: [
           'Creator X does not load Google AdSense (publisher ID pub-4390078695601187) or optional third-party ad networks (such as Adsterra) globally across the site. Google Consent Mode v2 is initialized in the page head with ad_storage, ad_user_data, ad_personalization, and analytics_storage set to denied by default, and ad requests paused.',
-          'Advertising scripts are requested only when a visitor opens an eligible public editorial or discovery page containing genuine publisher content and has granted explicit consent. Restricted routes—including login, registration, password recovery, private profiles, inbox, notifications, video creation/upload, admin dashboards, wallet, earnings, mobile checkout, search, utility/policy pages, empty feeds, reported or prohibited content, loading screens, error screens, and 404 pages—never load advertising.',
-          'Creator X enforces strict mutual exclusion per placement so Google AdSense and optional partners like Adsterra never compete or stack inside the same slot, and keeps popunder/forced-redirect formats disabled by default. When advertising is permitted and loaded after consent, Google (including the DoubleClick cookie) and/or the active partner for that placement may use cookies or request identifiers to serve ads, cap frequency, and measure delivery.'
+          'Advertising scripts are requested only when a visitor opens an eligible public editorial or discovery page containing genuine publisher content and has selected an appropriate consent option. Restricted routes—including login, registration, password recovery, private profiles, inbox, notifications, video creation/upload, admin dashboards, wallet, earnings, mobile checkout, search, utility/policy pages, empty feeds, reported or prohibited content, loading screens, error screens, and 404 pages—never load advertising.',
+          'When a visitor chooses Non-Personalized Ads outside EEA/UK/Switzerland, Creator X enables Google AdSense strictly in non-personalized contextual mode (requestNonPersonalizedAds = 1, ad_user_data = denied, ad_personalization = denied) while keeping Adsterra paused. Because Adsterra’s current scripts (bicea.org) unconditionally set a 7-day third-party cookie (co_<zone>_77) and request browser Client Hints (Accept-CH) without a documented cookieless or non-personalized parameter, Adsterra only loads when a visitor chooses Allow All Ads.',
+          'Creator X enforces strict mutual exclusion per placement so Google AdSense and Adsterra never compete or stack inside the same slot, and keeps popunder, social bar, smartlink, and adult advertising formats strictly disabled.'
         ]
       },
       {
         heading: '3. Google-Certified CMP Limitation (EEA, UK & Switzerland)',
         paragraphs: [
-          'Creator X’s built-in preference banner allows visitors to choose Essential Only or Allow Advertising, but it does not substitute for a Google-certified Consent Management Platform (CMP) under IAB TCF v2.2. Consequently, for visitors detected in the EEA, UK, or Switzerland (or where timezone detection is unavailable), Creator X keeps advertising strictly disabled until a Google-certified CMP is integrated.'
+          'Creator X’s built-in preference banner allows visitors outside EEA/UK/Switzerland to choose Essential Only, Non-Personalized Ads, or Allow All Ads, but it does not substitute for a Google-certified Consent Management Platform (CMP) under IAB TCF v2.2. Consequently, for visitors detected in the EEA, UK, or Switzerland (or where timezone detection is unavailable), Creator X keeps both Google AdSense and Adsterra disabled until a Google-certified CMP is integrated.'
         ]
       },
       {

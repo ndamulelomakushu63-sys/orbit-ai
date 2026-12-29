@@ -4190,40 +4190,16 @@ async function setupVite() {
   const ARENA_VOTES_FILE = path.join(process.cwd(), "data", "arena_votes.json");
   const ARENA_COUNTS_FILE = path.join(process.cwd(), "data", "arena_entry_counts.json");
 
-  const INITIAL_BASELINE_COUNTS: Record<string, number> = {};
-
-  function readArenaVotes(): Record<string, Record<string, { entryId: string; votedAt: string }>> {
-    try {
-      if (fs.existsSync(ARENA_VOTES_FILE)) {
-        const raw = fs.readFileSync(ARENA_VOTES_FILE, "utf-8");
-        return JSON.parse(raw);
-      }
-    } catch (e) {
-      console.warn("[Arena Votes] Error reading votes file:", e);
-    }
-    return {};
-  }
-
-  function saveArenaVotes(data: Record<string, Record<string, { entryId: string; votedAt: string }>>) {
-    try {
-      const dir = path.dirname(ARENA_VOTES_FILE);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(ARENA_VOTES_FILE, JSON.stringify(data, null, 2), "utf-8");
-    } catch (e) {
-      console.error("[Arena Votes] Error saving votes file:", e);
-    }
-  }
-
   function readArenaCounts(): Record<string, number> {
     try {
       if (fs.existsSync(ARENA_COUNTS_FILE)) {
         const raw = fs.readFileSync(ARENA_COUNTS_FILE, "utf-8");
-        return { ...INITIAL_BASELINE_COUNTS, ...JSON.parse(raw) };
+        return JSON.parse(raw);
       }
     } catch (e) {
       console.warn("[Arena Counts] Error reading counts file:", e);
     }
-    return { ...INITIAL_BASELINE_COUNTS };
+    return {};
   }
 
   function saveArenaCounts(data: Record<string, number>) {
@@ -4272,21 +4248,13 @@ async function setupVite() {
     return { voterKey: `guest_${ipHash}`, verifiedUid: null };
   }
 
-  // GET /api/arena/votes?userId=...
+  // GET /api/arena/votes
   app.get("/api/arena/votes", async (req, res) => {
     try {
       const { voterKey, verifiedUid } = await resolveArenaVoterIdentity(req);
-      const allVotes = readArenaVotes();
-      const userVotesRaw = allVotes[voterKey] || {};
-      
-      // Map competitionId -> entryId
       const userVotesMap: Record<string, string> = {};
-      Object.entries(userVotesRaw).forEach(([compId, val]) => {
-        userVotesMap[compId] = val.entryId;
-      });
 
-      // Also check Supabase competition_votes for verified users
-      if (verifiedUid) {
+      if (verifiedUid && (await checkSupabaseReachable())) {
         try {
           const { data: dbVotes, error: dbErr } = await supabase
             .from("competition_votes")
@@ -4295,7 +4263,7 @@ async function setupVite() {
 
           if (!dbErr && dbVotes && Array.isArray(dbVotes)) {
             dbVotes.forEach(row => {
-              if (row.competition_id && row.entry_id && !userVotesMap[row.competition_id]) {
+              if (row.competition_id && row.entry_id) {
                 userVotesMap[row.competition_id] = row.entry_id;
               }
             });
@@ -4305,7 +4273,7 @@ async function setupVite() {
 
       return res.json({
         success: true,
-        userId: voterKey,
+        userId: verifiedUid || voterKey,
         votes: userVotesMap
       });
     } catch (err: any) {
@@ -4315,9 +4283,21 @@ async function setupVite() {
   });
 
   // GET /api/arena/entry-counts
-  app.get("/api/arena/entry-counts", (req, res) => {
+  app.get("/api/arena/entry-counts", async (_req, res) => {
     try {
-      const counts = readArenaCounts();
+      const counts: Record<string, number> = {};
+      if (await checkSupabaseReachable()) {
+        try {
+          const { data } = await supabase
+            .from("competition_entries")
+            .select("id, votes_count");
+          if (Array.isArray(data)) {
+            for (const row of data) {
+              if (row.id) counts[row.id] = Number(row.votes_count || 0);
+            }
+          }
+        } catch {}
+      }
       return res.json({
         success: true,
         counts
@@ -4328,11 +4308,56 @@ async function setupVite() {
     }
   });
 
-  // POST /api/arena/vote - 1 VOTE PER COMPETITION STRICT ENFORCEMENT
+  // GET /api/arena/competitions - Genuine non-sample competitions from Supabase only
+  app.get("/api/arena/competitions", async (_req, res) => {
+    try {
+      const reachable = await checkSupabaseReachable();
+      if (!reachable) {
+        return res.json({ success: true, competitions: [] });
+      }
+      const { data, error } = await supabase
+        .from("competitions")
+        .select("*")
+        .eq("is_sample", false)
+        .in("status", ["upcoming", "live", "completed", "ended"])
+        .order("created_at", { ascending: false });
+
+      if (error || !Array.isArray(data)) {
+        return res.json({ success: true, competitions: [] });
+      }
+
+      const competitions = data.map((row: any) => ({
+        id: row.id,
+        slug: row.slug || row.id,
+        title: row.title || "",
+        subtitle: row.subtitle || "",
+        category: row.category || "general",
+        status: row.status === "ended" ? "completed" : (row.status || "upcoming"),
+        description: row.description || "",
+        coverImage: row.cover_image || "/og-creatorx.svg",
+        startDate: row.start_date || "",
+        endDate: row.end_date || "",
+        eligibility: row.eligibility || "",
+        rules: Array.isArray(row.rules) ? row.rules : [],
+        judgingCriteria: Array.isArray(row.judging_criteria) ? row.judging_criteria : [],
+        prizePool: row.prize_pool || "",
+        prizeDetails: Array.isArray(row.prize_details) ? row.prize_details : [],
+        entryInstructions: Array.isArray(row.entry_instructions) ? row.entry_instructions : [],
+        entriesCount: Number(row.entries_count || 0),
+        totalVotes: Number(row.total_votes || 0),
+        isSample: false
+      }));
+
+      return res.json({ success: true, competitions });
+    } catch {
+      return res.json({ success: true, competitions: [] });
+    }
+  });
+
+  // POST /api/arena/vote - AUTHENTICATED, 1 VOTE PER USER PER COMPETITION, NO SELF-VOTING
   app.post("/api/arena/vote", async (req, res) => {
     try {
       const { competitionId, entryId } = req.body || {};
-      const { voterKey, verifiedUid } = await resolveArenaVoterIdentity(req);
 
       if (!competitionId || !entryId || typeof competitionId !== "string" || typeof entryId !== "string") {
         return res.status(400).json({
@@ -4341,83 +4366,96 @@ async function setupVite() {
         });
       }
 
-      const allVotes = readArenaVotes();
-      if (!allVotes[voterKey]) {
-        allVotes[voterKey] = {};
+      const { verifiedUid } = await resolveArenaVoterIdentity(req);
+      if (!verifiedUid) {
+        return res.status(401).json({
+          success: false,
+          code: "AUTH_REQUIRED",
+          error: "Sign in or create an account to vote in Creator X Arena."
+        });
       }
 
-      // Check if user has already voted in this competition
-      const existingVote = allVotes[voterKey][competitionId];
-      if (existingVote) {
+      const reachable = await checkSupabaseReachable();
+      if (!reachable) {
+        return res.status(503).json({
+          success: false,
+          error: "Arena voting database service is not configured."
+        });
+      }
+
+      const { data: targetEntry } = await supabase
+        .from("competition_entries")
+        .select("id, creator_id, competition_id, votes_count")
+        .eq("id", entryId)
+        .maybeSingle();
+
+      if (!targetEntry) {
+        return res.status(404).json({
+          success: false,
+          error: "Competition entry not found."
+        });
+      }
+
+      if (targetEntry.competition_id && targetEntry.competition_id !== competitionId) {
+        return res.status(400).json({
+          success: false,
+          error: "This entry does not belong to the specified competition."
+        });
+      }
+
+      if (targetEntry.creator_id && targetEntry.creator_id === verifiedUid) {
+        return res.status(403).json({
+          success: false,
+          error: "You cannot vote for your own entry."
+        });
+      }
+
+      const { data: dbExisting } = await supabase
+        .from("competition_votes")
+        .select("entry_id")
+        .eq("competition_id", competitionId)
+        .or(`voter_id.eq.${verifiedUid},user_id.eq.${verifiedUid}`)
+        .maybeSingle();
+
+      if (dbExisting && dbExisting.entry_id) {
         return res.status(409).json({
           success: false,
           error: "You have already cast your vote in this competition. Only 1 vote per competition is allowed.",
-          votedEntryId: existingVote.entryId,
+          votedEntryId: dbExisting.entry_id,
           competitionId
         });
       }
 
-      // Check DB for existing vote if authenticated
-      if (verifiedUid) {
-        try {
-          const { data: dbExisting } = await supabase
-            .from("competition_votes")
-            .select("entry_id")
-            .eq("competition_id", competitionId)
-            .or(`voter_id.eq.${verifiedUid},user_id.eq.${verifiedUid}`)
-            .maybeSingle();
+      const { error: insertErr } = await supabase.from("competition_votes").insert({
+        id: `vote_${competitionId}_${verifiedUid}`,
+        voter_id: verifiedUid,
+        user_id: verifiedUid,
+        competition_id: competitionId,
+        entry_id: entryId,
+        vote_type: "up",
+        created_at: new Date().toISOString()
+      });
 
-          if (dbExisting && dbExisting.entry_id) {
-            allVotes[voterKey][competitionId] = {
-              entryId: dbExisting.entry_id,
-              votedAt: new Date().toISOString()
-            };
-            saveArenaVotes(allVotes);
-            return res.status(409).json({
-              success: false,
-              error: "You have already cast your vote in this competition. Only 1 vote per competition is allowed.",
-              votedEntryId: dbExisting.entry_id,
-              competitionId
-            });
-          }
-        } catch {}
+      if (insertErr) {
+        return res.status(409).json({
+          success: false,
+          error: "Vote already recorded for this competition.",
+          competitionId
+        });
       }
 
-      // Record the vote
-      allVotes[voterKey][competitionId] = {
-        entryId,
-        votedAt: new Date().toISOString()
-      };
-      saveArenaVotes(allVotes);
-
-      // Increment positive count for the participant
-      const counts = readArenaCounts();
-      counts[entryId] = (counts[entryId] || INITIAL_BASELINE_COUNTS[entryId] || 0) + 1;
-      saveArenaCounts(counts);
-
-      // Asynchronously record in Supabase for authenticated users
-      if (verifiedUid) {
-        try {
-          await supabase.from("competition_votes").upsert({
-            id: `vote_${competitionId}_${verifiedUid}`,
-            voter_id: verifiedUid,
-            user_id: verifiedUid,
-            competition_id: competitionId,
-            entry_id: entryId,
-            vote_type: "up",
-            created_at: new Date().toISOString()
-          }, { onConflict: "competition_id,voter_id" });
-        } catch (dbSaveErr) {
-          console.warn("[Arena Vote Supabase Sync Warning]:", dbSaveErr);
-        }
-      }
+      const nextTotal = Math.max(0, Number(targetEntry.votes_count || 0)) + 1;
+      await supabase
+        .from("competition_entries")
+        .update({ votes_count: nextTotal })
+        .eq("id", entryId);
 
       return res.json({
         success: true,
         message: "Vote cast successfully!",
         competitionId,
         entryId,
-        totalVotes: counts[entryId]
+        totalVotes: nextTotal
       });
 
     } catch (err: any) {
@@ -4461,15 +4499,7 @@ async function setupVite() {
     },
     "/arena": {
       title: "Arena Competitions & Leaderboards | Creator X",
-      description: "Compete and cast your verified vote in live Creator X Arena competitions including Epic Fail Arena and Star Search."
-    },
-    "/arena/epic-fail-arena": {
-      title: "Epic Fail Arena | Creator X",
-      description: "Watch, enter, and vote in Epic Fail Arena comedy competitions on Creator X."
-    },
-    "/arena/creator-x-star-search": {
-      title: "Creator X Star Search | Talent Competition",
-      description: "Discover vocalists, musicians, and performers competing in Creator X Star Search."
+      description: "Compete and cast your verified vote in official Creator X Arena competitions."
     },
     "/campaigns": {
       title: "Brand Campaigns | Creator X",

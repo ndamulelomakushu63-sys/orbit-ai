@@ -23,8 +23,6 @@ export const PUBLIC_SITEMAP_ENTRIES: SitemapEntry[] = [
   { path: '/', lastmod: '2026-12-26', changefreq: 'daily', priority: '1.0' },
   { path: '/community', lastmod: '2026-12-26', changefreq: 'daily', priority: '0.8' },
   { path: '/arena', lastmod: '2026-12-26', changefreq: 'daily', priority: '0.9' },
-  { path: '/arena/epic-fail-arena', lastmod: '2026-12-26', changefreq: 'weekly', priority: '0.8' },
-  { path: '/arena/creator-x-star-search', lastmod: '2026-12-26', changefreq: 'weekly', priority: '0.8' },
   { path: '/guides', lastmod: '2026-12-26', changefreq: 'weekly', priority: '0.9' },
   ...CREATOR_GUIDES.map((g) => ({
     path: `/guides/${g.slug}`,

@@ -28,7 +28,11 @@ import {
   Eye,
   Loader2,
   ChevronDown,
-  Layers
+  Layers,
+  Pause,
+  RotateCcw,
+  Volume2,
+  SlidersHorizontal
 } from 'lucide-react';
 import { PendingCreateMediaItem, useCreatorX } from '../../services/creatorxState';
 import { VideoCategory, CreatorSound, VideoDraft } from '../../types';
@@ -50,8 +54,9 @@ import {
   CameraPermissionStatus,
   GalleryPermissionResult,
   GalleryPermissionStatus,
-  delayMs,
   detectCameraEnvironment,
+  getAdaptiveCameraProfile,
+  getAdaptiveRecorderOptions,
   openDeviceMediaSettingsGuidance,
   queryBrowserPermission,
   queryDeviceMediaLibraryPermission,
@@ -60,6 +65,10 @@ import {
   requestMicrophoneAudioOnlyStream,
   stopMediaStreamTracks
 } from '../../utils/cameraPermissions';
+import {
+  CameraAudioMixerHandle,
+  createCameraAudioMixer
+} from '../../utils/cameraAudioMixer';
 import { fetchMusicCatalogue, searchEpidemicMusic } from '../../services/musicApi';
 import { MediaEditor, MediaExportResult } from '../../components/creatorx/studio/MediaEditor';
 import { MusicLibraryDrawer } from '../../components/creatorx/studio/MusicLibraryDrawer';
@@ -313,6 +322,10 @@ export const CreateVideoScreen: React.FC = () => {
   const recordingSecondsRef = useRef(0);
   const activeDeviceIdRef = useRef<string | undefined>(undefined);
   const videoDevicesRef = useRef<MediaDeviceInfo[]>([]);
+  const cameraRequestGenRef = useRef(0);
+  const cameraAudioMixerRef = useRef<CameraAudioMixerHandle | null>(null);
+  const cameraPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const cameraBakedMusicRef = useRef(false);
 
   const [activeCameraStream, setActiveCameraStream] = useState<MediaStream | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraCaptureMode>('15s');
@@ -324,6 +337,12 @@ export const CreateVideoScreen: React.FC = () => {
     useState<CameraPermissionStatus>('checking');
   const [cameraError, setCameraError] = useState<{ title: string; message: string } | null>(null);
   const [micMutedNotice, setMicMutedNotice] = useState<string | null>(null);
+  const [cameraMusicNotice, setCameraMusicNotice] = useState<string | null>(null);
+  const [cameraMusicVolume, setCameraMusicVolume] = useState(75);
+  const [cameraMicVolume, setCameraMicVolume] = useState(100);
+  const [isCameraPreviewingMusic, setIsCameraPreviewingMusic] = useState(false);
+  const [showCameraVolumeMixer, setShowCameraVolumeMixer] = useState(false);
+  const [cameraBakedMusic, setCameraBakedMusic] = useState(false);
   const [supportsFlip, setSupportsFlip] = useState(false);
   const [supportsTorch, setSupportsTorch] = useState(false);
   const [isFlashOn, setIsFlashOn] = useState(false);
@@ -599,7 +618,29 @@ export const CreateVideoScreen: React.FC = () => {
     return baseItems;
   }, [realAlbumsList, selectedAlbumId, allDeviceAndUploadItems, galleryTab]);
 
+  const stopCameraMusicPreview = () => {
+    const previewEl = cameraPreviewAudioRef.current;
+    if (previewEl) {
+      try {
+        previewEl.pause();
+        previewEl.currentTime = 0;
+      } catch {}
+    }
+    setIsCameraPreviewingMusic(false);
+  };
+
+  const stopCameraAudioMixer = () => {
+    if (cameraAudioMixerRef.current) {
+      try {
+        cameraAudioMixerRef.current.stop();
+      } catch {}
+      cameraAudioMixerRef.current = null;
+    }
+  };
+
   const stopCameraStream = () => {
+    // Invalidate any in-flight getUserMedia request so late streams are immediately stopped.
+    cameraRequestGenRef.current += 1;
     if (timerIntervalRef.current) {
       clearInterval(timerIntervalRef.current);
       timerIntervalRef.current = null;
@@ -609,6 +650,8 @@ export const CreateVideoScreen: React.FC = () => {
       liveTimerRef.current = null;
     }
     setIsLiveBroadcasting(false);
+    stopCameraMusicPreview();
+    stopCameraAudioMixer();
     if (mediaRecorderRef.current) {
       mediaRecorderRef.current.onstop = null;
       if (mediaRecorderRef.current.state !== 'inactive') {
@@ -628,7 +671,7 @@ export const CreateVideoScreen: React.FC = () => {
     setIsFlashOn(false);
   };
 
-  const inspectCapabilities = async (stream: MediaStream) => {
+  const inspectCapabilities = (stream: MediaStream, reqId: number) => {
     try {
       const videoTrack = stream.getVideoTracks()[0];
       const caps =
@@ -637,16 +680,23 @@ export const CreateVideoScreen: React.FC = () => {
           : null;
 
       setSupportsTorch(Boolean(caps?.torch));
-
       const facingModesCap = Array.isArray(caps?.facingMode) ? caps.facingMode : [];
-      let cameras: MediaDeviceInfo[] = [];
-      if (navigator.mediaDevices?.enumerateDevices) {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        cameras = devices.filter((d) => d.kind === 'videoinput');
-        videoDevicesRef.current = cameras;
+      if (facingModesCap.length > 1) {
+        setSupportsFlip(true);
       }
 
-      setSupportsFlip(cameras.length > 1 || facingModesCap.length > 1);
+      // Run enumerateDevices asynchronously so it never blocks camera preview display.
+      if (navigator.mediaDevices?.enumerateDevices) {
+        navigator.mediaDevices
+          .enumerateDevices()
+          .then((devices) => {
+            if (reqId !== cameraRequestGenRef.current) return;
+            const cameras = devices.filter((d) => d.kind === 'videoinput');
+            videoDevicesRef.current = cameras;
+            setSupportsFlip(cameras.length > 1 || facingModesCap.length > 1);
+          })
+          .catch(() => {});
+      }
     } catch {
       setSupportsTorch(false);
       setSupportsFlip(false);
@@ -666,15 +716,20 @@ export const CreateVideoScreen: React.FC = () => {
     micStreamRef.current = stopMediaStreamTracks(micStreamRef.current);
     setActiveCameraStream(null);
 
-    if (options?.preferExactFacing) {
-      await delayMs(140);
-    }
+    const reqId = ++cameraRequestGenRef.current;
 
     const result = await requestCameraVideoOnlyStream({
       facingMode: targetFacing,
       preferExactFacing: options?.preferExactFacing,
       preferredDeviceId: options?.preferredDeviceId
     });
+
+    // If user left the camera or initiated another request while awaiting permission/hardware,
+    // immediately release this late-resolving stream to prevent leaks and camera-LED staying on.
+    if (reqId !== cameraRequestGenRef.current) {
+      stopMediaStreamTracks(result.stream);
+      return;
+    }
 
     if (result.stream) {
       mediaStreamRef.current = result.stream;
@@ -685,7 +740,7 @@ export const CreateVideoScreen: React.FC = () => {
       }
       setCameraPermissionState('granted');
       setCameraError(null);
-      await inspectCapabilities(result.stream);
+      inspectCapabilities(result.stream, reqId);
     } else {
       setCameraPermissionState(result.status);
       setCameraError({
@@ -895,26 +950,27 @@ export const CreateVideoScreen: React.FC = () => {
         return;
       }
 
-      const perm = await queryBrowserPermission('camera');
-      if (!active) return;
-
-      if (perm.statusObj) {
-        permStatusObj = perm.statusObj;
-        permStatusObj.onchange = () => {
-          if (!active || (stage !== 'camera' && stage !== 'live')) return;
-          if (permStatusObj?.state === 'granted' && !mediaStreamRef.current) {
-            startCameraStream({ facing: facingMode });
-          } else if (permStatusObj?.state === 'denied') {
-            stopCameraStream();
-            setCameraPermissionState('denied');
-            setCameraError({
-              title: 'Camera Permission Needed',
-              message:
-                'Camera permission is blocked in browser settings. Enable Camera access and tap Retry Camera.'
-            });
-          }
-        };
-      }
+      // Attach permission change listener in the background without blocking camera startup.
+      queryBrowserPermission('camera')
+        .then((perm) => {
+          if (!active || !perm.statusObj) return;
+          permStatusObj = perm.statusObj;
+          permStatusObj.onchange = () => {
+            if (!active || (stageRef.current !== 'camera' && stageRef.current !== 'live')) return;
+            if (permStatusObj?.state === 'granted' && !mediaStreamRef.current) {
+              startCameraStream({ facing: facingMode });
+            } else if (permStatusObj?.state === 'denied') {
+              stopCameraStream();
+              setCameraPermissionState('denied');
+              setCameraError({
+                title: 'Camera Permission Needed',
+                message:
+                  'Camera permission is blocked in browser settings. Enable Camera access and tap Retry Camera.'
+              });
+            }
+          };
+        })
+        .catch(() => {});
 
       await startCameraStream({ facing: facingMode });
     };
@@ -937,7 +993,8 @@ export const CreateVideoScreen: React.FC = () => {
     if (
       stage !== 'publish' ||
       !selectedSound?.audioUrl ||
-      (exportedResult?.mediaType === 'video' && exportedResult?.editorBakedAudio)
+      (exportedResult?.mediaType === 'video' && (exportedResult?.editorBakedAudio || cameraBakedMusic)) ||
+      (finalPublishMediaTypeRef.current === 'video' && cameraBakedMusic)
     ) {
       audio.pause();
       if (!selectedSound?.audioUrl) {
@@ -971,7 +1028,74 @@ export const CreateVideoScreen: React.FC = () => {
       audio.removeEventListener('loadedmetadata', handleLoaded);
       audio.pause();
     };
-  }, [stage, selectedSound?.audioUrl, exportedResult?.mediaType, exportedResult?.editorBakedAudio]);
+  }, [stage, selectedSound?.audioUrl, exportedResult?.mediaType, exportedResult?.editorBakedAudio, cameraBakedMusic]);
+
+  // Keep camera preview audio volume in sync while user adjusts Music slider
+  useEffect(() => {
+    if (cameraPreviewAudioRef.current) {
+      cameraPreviewAudioRef.current.volume = Math.max(0, Math.min(1, cameraMusicVolume / 100));
+    }
+    if (cameraAudioMixerRef.current) {
+      cameraAudioMixerRef.current.setMusicVolume(cameraMusicVolume);
+    }
+  }, [cameraMusicVolume]);
+
+  // Keep active recording mixer mic gain in sync while user adjusts Mic slider
+  useEffect(() => {
+    if (cameraAudioMixerRef.current) {
+      cameraAudioMixerRef.current.setMicVolume(cameraMicVolume);
+    }
+  }, [cameraMicVolume]);
+
+  // Stop camera music preview if the track changes or user leaves camera stage
+  useEffect(() => {
+    if (stage !== 'camera') {
+      stopCameraMusicPreview();
+    }
+  }, [stage, selectedSound?.audioUrl]);
+
+  const handleToggleCameraMusicPreview = async () => {
+    if (!selectedSound?.audioUrl) return;
+    const audio = cameraPreviewAudioRef.current;
+    if (!audio) return;
+    if (isCameraPreviewingMusic) {
+      audio.pause();
+      setIsCameraPreviewingMusic(false);
+      return;
+    }
+    try {
+      if (audio.src !== selectedSound.audioUrl) {
+        audio.src = selectedSound.audioUrl;
+      }
+      audio.volume = Math.max(0, Math.min(1, cameraMusicVolume / 100));
+      const seekStart = Math.max(0, editState.musicTrimStart || 0);
+      if (audio.currentTime < seekStart) {
+        try { audio.currentTime = seekStart; } catch {}
+      }
+      await audio.play();
+      setIsCameraPreviewingMusic(true);
+      setCameraMusicNotice(null);
+    } catch {
+      setIsCameraPreviewingMusic(false);
+      setCameraMusicNotice('Could not play this track preview right now.');
+    }
+  };
+
+  const handleRestartCameraMusicPreview = async () => {
+    const audio = cameraPreviewAudioRef.current;
+    if (!audio || !selectedSound?.audioUrl) return;
+    try {
+      if (audio.src !== selectedSound.audioUrl) {
+        audio.src = selectedSound.audioUrl;
+      }
+      audio.currentTime = Math.max(0, editState.musicTrimStart || 0);
+      audio.volume = Math.max(0, Math.min(1, cameraMusicVolume / 100));
+      await audio.play();
+      setIsCameraPreviewingMusic(true);
+    } catch {
+      setIsCameraPreviewingMusic(false);
+    }
+  };
 
   const handleFlipCamera = async (e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -1052,29 +1176,68 @@ export const CreateVideoScreen: React.FC = () => {
     if (!mediaStreamRef.current || isRecording) return;
     recordedChunksRef.current = [];
     setMicMutedNotice(null);
-    const maxSeconds = cameraMode === '15s' ? 15 : 60;
+    setCameraMusicNotice(null);
+    cameraBakedMusicRef.current = false;
+    setCameraBakedMusic(false);
+    stopCameraMusicPreview();
+    stopCameraAudioMixer();
 
-    let combinedTracks: MediaStreamTrack[] = [...mediaStreamRef.current.getVideoTracks()];
+    const maxSeconds = cameraMode === '15s' ? 15 : 60;
+    const profile = getAdaptiveCameraProfile();
+
+    const videoTracks: MediaStreamTrack[] = [...mediaStreamRef.current.getVideoTracks()];
     micStreamRef.current = stopMediaStreamTracks(micStreamRef.current);
 
     const micResult = await requestMicrophoneAudioOnlyStream();
     if (micResult.stream) {
       micStreamRef.current = micResult.stream;
-      combinedTracks = [...combinedTracks, ...micResult.stream.getAudioTracks()];
     } else if (micResult.warning) {
       setMicMutedNotice(micResult.warning);
     }
 
+    let audioTracks: MediaStreamTrack[] = micResult.stream
+      ? [...micResult.stream.getAudioTracks()]
+      : [];
+
+    // If a music track is selected in Camera, mix it live with the microphone into the
+    // recorded video stream via Web Audio API (no acoustic mic feedback).
+    if (selectedSound?.audioUrl) {
+      try {
+        const mixer = await createCameraAudioMixer({
+          audioUrl: selectedSound.audioUrl,
+          micStream: micResult.stream,
+          musicVolume: cameraMusicVolume,
+          micVolume: cameraMicVolume,
+          startOffsetSec: editState.musicTrimStart || 0,
+          onError: (msg) => setCameraMusicNotice(msg)
+        });
+        cameraAudioMixerRef.current = mixer;
+        if (mixer.notice) {
+          setCameraMusicNotice(mixer.notice);
+        }
+        const mixedTracks = mixer.outputStream.getAudioTracks();
+        if (mixedTracks.length > 0 && (mixer.musicBakedIntoRecording || mixer.micIncluded)) {
+          audioTracks = mixedTracks;
+        }
+        cameraBakedMusicRef.current = mixer.musicBakedIntoRecording;
+        setCameraBakedMusic(mixer.musicBakedIntoRecording);
+      } catch {
+        setCameraMusicNotice('Could not mix the selected track into recording. Recording microphone audio only.');
+      }
+    }
+
     try {
-      const recordStream = new MediaStream(combinedTracks);
+      const recordStream = new MediaStream([...videoTracks, ...audioTracks]);
       const hasAudio = recordStream.getAudioTracks().length > 0;
-      const mimeTypes = hasAudio
-        ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4']
-        : ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
-      const selectedMime = mimeTypes.find((type) => MediaRecorder.isTypeSupported(type)) || '';
-      const recorder = selectedMime
-        ? new MediaRecorder(recordStream, { mimeType: selectedMime })
-        : new MediaRecorder(recordStream);
+      const recorderOpts = getAdaptiveRecorderOptions(hasAudio, profile);
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(recordStream, recorderOpts);
+      } catch {
+        recorder = recorderOpts.mimeType
+          ? new MediaRecorder(recordStream, { mimeType: recorderOpts.mimeType })
+          : new MediaRecorder(recordStream);
+      }
 
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
@@ -1082,33 +1245,41 @@ export const CreateVideoScreen: React.FC = () => {
         }
       };
 
-      recorder.onstop = async () => {
+      recorder.onstop = () => {
         const mime = recorder.mimeType || 'video/webm';
         const blob = new Blob(recordedChunksRef.current, { type: mime });
+        recordedChunksRef.current = [];
         const url = URL.createObjectURL(blob);
         const dur = Math.max(1, recordingSecondsRef.current || 3);
-        let thumb: string | undefined;
-        try {
-          thumb = await captureVideoThumbnail(url);
-        } catch {
-          thumb = undefined;
-        }
+        const capturedId = `cam-${Date.now()}`;
         const capturedItem: DeviceMediaItem = {
-          id: `cam-${Date.now()}`,
+          id: capturedId,
           file: new File([blob], `camera_${Date.now()}.webm`, { type: mime }),
           url,
           type: 'video',
           name: 'Camera recording',
           duration: dur,
-          thumbnailUrl: thumb,
           albumName: 'Recent Media'
         };
+        stopCameraAudioMixer();
         micStreamRef.current = stopMediaStreamTracks(micStreamRef.current);
         stopCameraStream();
+        // Show review immediately on low-end devices; generate thumbnail in background.
         setCapturedReviewItem(capturedItem);
+        captureVideoThumbnail(url)
+          .then((thumb) => {
+            if (!thumb) return;
+            setCapturedReviewItem((prev) =>
+              prev && prev.id === capturedId ? { ...prev, thumbnailUrl: thumb } : prev
+            );
+          })
+          .catch(() => {});
       };
 
-      recorder.start(150);
+      recorder.start(profile.recorderTimesliceMs);
+      if (cameraAudioMixerRef.current) {
+        void cameraAudioMixerRef.current.start();
+      }
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
       setRecordingSeconds(0);
@@ -1123,6 +1294,7 @@ export const CreateVideoScreen: React.FC = () => {
         }
       }, 1000);
     } catch {
+      stopCameraAudioMixer();
       micStreamRef.current = stopMediaStreamTracks(micStreamRef.current);
       setCameraError({
         title: 'Recording Unsupported',
@@ -1132,6 +1304,8 @@ export const CreateVideoScreen: React.FC = () => {
   };
 
   const handleStopRecording = () => {
+    stopCameraAudioMixer();
+    stopCameraMusicPreview();
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     }
@@ -1884,6 +2058,8 @@ export const CreateVideoScreen: React.FC = () => {
 
   const finalPublishMediaUrl = exportedResult?.mediaUrl || rawMediaUrl;
   const finalPublishMediaType = exportedResult?.mediaType || mediaType;
+  const finalPublishMediaTypeRef = useRef<'video' | 'image'>(finalPublishMediaType);
+  finalPublishMediaTypeRef.current = finalPublishMediaType;
   const finalPublishDuration = exportedResult?.durationSeconds || mediaDurationHint || 15;
   const effectiveCoverThumbnail =
     customCoverUrl ||
@@ -1905,6 +2081,12 @@ export const CreateVideoScreen: React.FC = () => {
       />
 
       <audio ref={publishMusicAudioRef} crossOrigin="anonymous" className="hidden" />
+      <audio
+        ref={cameraPreviewAudioRef}
+        preload="metadata"
+        onEnded={() => setIsCameraPreviewingMusic(false)}
+        className="hidden"
+      />
 
       {/* ================================================================= */}
       {/* 1. MEDIA SELECTION GALLERY (TIKTOK REFERENCE STRUCTURE)           */}
@@ -2536,6 +2718,130 @@ export const CreateVideoScreen: React.FC = () => {
             </div>
           </div>
 
+          {/* Selected Music Control Bar & Independent Music/Mic Volume Controls */}
+          {selectedSound && !capturedReviewItem && (
+            <div className="relative z-20 mx-auto mt-1.5 px-2.5 py-1.5 rounded-2xl bg-[#090A0D]/75 backdrop-blur-md border border-white/15 max-w-[92vw] w-fit flex flex-col gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isRecording}
+                  onClick={handleToggleCameraMusicPreview}
+                  className="w-7 h-7 rounded-full bg-[#FFFFFF] text-[#090A0D] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+                  aria-label={isCameraPreviewingMusic ? 'Pause preview' : 'Preview track'}
+                  title={isCameraPreviewingMusic ? 'Pause preview' : 'Preview track'}
+                >
+                  {isCameraPreviewingMusic ? (
+                    <Pause className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isRecording}
+                  onClick={() => setShowMusicDrawer(true)}
+                  className="flex items-center gap-1.5 min-w-0 max-w-[160px] text-left cursor-pointer disabled:opacity-70"
+                  title="Change selected track"
+                >
+                  <Music className="w-3.5 h-3.5 text-[#E32636] shrink-0" />
+                  <span className="text-[11px] font-semibold text-[#FFFFFF] truncate">
+                    {selectedSound.title}
+                  </span>
+                </button>
+
+                {!isRecording && (
+                  <button
+                    type="button"
+                    onClick={handleRestartCameraMusicPreview}
+                    className="w-7 h-7 rounded-full hover:bg-white/15 text-[#FFFFFF] flex items-center justify-center shrink-0 cursor-pointer"
+                    aria-label="Restart track"
+                    title="Restart track"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowCameraVolumeMixer((v) => !v)}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                    showCameraVolumeMixer ? 'bg-[#E32636] text-[#FFFFFF]' : 'hover:bg-white/15 text-[#FFFFFF]'
+                  }`}
+                  aria-label="Audio levels"
+                  title="Music & Mic levels"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </button>
+
+                {!isRecording && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopCameraMusicPreview();
+                      setSelectedSound(null);
+                      setSelectedSoundForCreate(null);
+                      cameraBakedMusicRef.current = false;
+                      setCameraBakedMusic(false);
+                      setCameraMusicNotice(null);
+                      setShowCameraVolumeMixer(false);
+                    }}
+                    className="w-7 h-7 rounded-full hover:bg-white/15 text-neutral-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                    aria-label="Remove track"
+                    title="Remove track"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {showCameraVolumeMixer && (
+                <div className="pt-1.5 border-t border-white/10 grid grid-cols-2 gap-3 min-w-[230px]">
+                  <label className="space-y-1">
+                    <span className="flex items-center justify-between text-[10px] font-semibold text-neutral-200">
+                      <span className="flex items-center gap-1">
+                        <Volume2 className="w-3 h-3 text-[#E32636]" /> Music
+                      </span>
+                      <span className="tabular-nums">{cameraMusicVolume}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={cameraMusicVolume}
+                      onChange={(e) => setCameraMusicVolume(Number(e.target.value))}
+                      className="w-full accent-[#E32636] cursor-pointer h-1.5"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="flex items-center justify-between text-[10px] font-semibold text-neutral-200">
+                      <span className="flex items-center gap-1">
+                        <Mic className="w-3 h-3 text-white" /> Mic
+                      </span>
+                      <span className="tabular-nums">{cameraMicVolume}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={cameraMicVolume}
+                      onChange={(e) => setCameraMicVolume(Number(e.target.value))}
+                      className="w-full accent-white cursor-pointer h-1.5"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+
+          {cameraMusicNotice && cameraPermissionState === 'granted' && (
+            <div className="relative z-20 mx-auto mt-1.5 px-3 py-1 rounded-full bg-[#090A0D]/80 border border-white/15 text-[#FFFFFF] text-[11px] flex items-center gap-1.5 max-w-[90vw]">
+              <AlertCircle className="w-3.5 h-3.5 text-[#E32636] shrink-0" />
+              <span className="truncate">{cameraMusicNotice}</span>
+            </div>
+          )}
+
           {micMutedNotice && cameraPermissionState === 'granted' && (
             <div className="relative z-20 mx-auto mt-2 px-3 py-1 rounded-full bg-[#090A0D]/80 border border-white/15 text-[#FFFFFF] text-[11px] flex items-center gap-1.5 max-w-[90vw]">
               <MicOff className="w-3.5 h-3.5 text-[#E32636] shrink-0" />
@@ -3032,11 +3338,13 @@ export const CreateVideoScreen: React.FC = () => {
           multiImageUrls={multiImageUrls}
           editState={editState}
           onChangeEditState={setEditState}
-          selectedSound={selectedSound}
+          selectedSound={cameraBakedMusic && selectionOrigin === 'camera' ? null : selectedSound}
           onOpenMusicLibrary={() => setShowMusicDrawer(true)}
           onClearSound={() => {
             setSelectedSound(null);
             setSelectedSoundForCreate(null);
+            cameraBakedMusicRef.current = false;
+            setCameraBakedMusic(false);
           }}
           onApplyAiCaptionAndTags={(aiCaption, aiTags) => {
             if (aiCaption) setCaption(aiCaption);
@@ -3064,7 +3372,10 @@ export const CreateVideoScreen: React.FC = () => {
             setStage(selectionOrigin === 'camera' ? 'camera' : 'gallery');
           }}
           onContinueToPublish={(result) => {
-            setExportedResult(result);
+            setExportedResult({
+              ...result,
+              editorBakedAudio: Boolean(result.editorBakedAudio || (cameraBakedMusic && selectionOrigin === 'camera'))
+            });
             if (!customCoverUrl && result.thumbnailDataUrl) {
               setCustomCoverUrl(result.thumbnailDataUrl);
               setCoverCandidatePreview(result.thumbnailDataUrl);
@@ -3215,7 +3526,7 @@ export const CreateVideoScreen: React.FC = () => {
             <div className="space-y-2.5 pb-4 border-b border-neutral-200">
               <span className="text-xs font-semibold text-[#090A0D]">Hashtags</span>
               <div className="flex flex-wrap items-center gap-1.5">
-                {['CreatorX', 'EpicFailArena', 'StarSearch', 'Comedy', 'Music'].map((tag) => (
+                {['CreatorX', 'Gwijo', 'Singing', 'Comedy', 'Music'].map((tag) => (
                   <button
                     key={tag}
                     type="button"
@@ -3611,22 +3922,37 @@ export const CreateVideoScreen: React.FC = () => {
         onClose={() => setShowMusicDrawer(false)}
         selectedSound={selectedSound}
         onSelectSound={(s) => {
+          stopCameraMusicPreview();
           setSelectedSound(s);
           setSelectedSoundForCreate(s);
+          setCameraMusicNotice(null);
+          // Selecting a new track outside camera means the new track is not yet baked in.
+          if (stage !== 'camera') {
+            cameraBakedMusicRef.current = false;
+            setCameraBakedMusic(false);
+          }
         }}
         musicTrimStart={editState.musicTrimStart}
         onChangeMusicTrimStart={(sec) =>
           setEditState((p) => ({ ...p, musicTrimStart: sec }))
         }
-        originalVolume={editState.originalVolume}
-        onChangeOriginalVolume={(vol) =>
-          setEditState((p) => ({ ...p, originalVolume: vol }))
-        }
-        musicVolume={editState.musicVolume}
-        onChangeMusicVolume={(vol) =>
-          setEditState((p) => ({ ...p, musicVolume: vol }))
-        }
-        showVolumeMixer={stage === 'edit' || stage === 'publish'}
+        originalVolume={stage === 'camera' ? cameraMicVolume : editState.originalVolume}
+        onChangeOriginalVolume={(vol) => {
+          if (stage === 'camera') {
+            setCameraMicVolume(vol);
+          } else {
+            setEditState((p) => ({ ...p, originalVolume: vol }));
+          }
+        }}
+        musicVolume={stage === 'camera' ? cameraMusicVolume : editState.musicVolume}
+        onChangeMusicVolume={(vol) => {
+          if (stage === 'camera') {
+            setCameraMusicVolume(vol);
+          } else {
+            setEditState((p) => ({ ...p, musicVolume: vol }));
+          }
+        }}
+        showVolumeMixer={stage === 'camera' || stage === 'edit' || stage === 'publish'}
       />
     </div>
   );

@@ -16,9 +16,14 @@ import { CompetitionInfoModal } from '../../components/creatorx/CompetitionInfoM
 import { TopInboxButton } from '../../components/creatorx/TopInboxButton';
 import { AdSlot } from '../../components/creatorx/AdSlot';
 import { openCookieSettings } from '../../services/adSenseManager';
+import {
+  GWIJO_COMPETITION_CONFIG,
+  GWIJO_COMPETITION_ID,
+  formatCompetitionSchedule
+} from '../../data/gwijoCompetition';
 
 type ArenaMainTab = 'live' | 'upcoming' | 'hall_of_fame';
-type EpicFailTab = 'all' | 'leaderboard' | 'info';
+type CompetitionTab = 'all' | 'leaderboard' | 'info';
 
 export const ArenaScreen: React.FC = () => {
   const { 
@@ -40,7 +45,7 @@ export const ArenaScreen: React.FC = () => {
 
   // Navigation states
   const [mainTab, setMainTab] = useState<ArenaMainTab>('live');
-  const [epicFailTab, setEpicFailTab] = useState<EpicFailTab>('all');
+  const [epicFailTab, setEpicFailTab] = useState<CompetitionTab>('all');
   const [viewerParticipantIndex, setViewerParticipantIndex] = useState<number | null>(null);
   const [voteFeedbackNotice, setVoteFeedbackNotice] = useState<string | null>(null);
 
@@ -68,9 +73,7 @@ export const ArenaScreen: React.FC = () => {
   // Helper to normalize competition ID
   const normalizeCompId = (id?: string | null): string => {
     if (!id) return '';
-    if (id === 'epic-fail-arena' || id === 'arena-epic-fail-2026') return 'arena-epic-fail-2026';
-    if (id === 'creator-x-star-search' || id === 'arena-star-search-2026') return 'arena-star-search-2026';
-    return id;
+    return id.trim();
   };
 
   // Selected competition data
@@ -80,18 +83,10 @@ export const ArenaScreen: React.FC = () => {
 
   // Active competition participants
   const activeCompetitionParticipants = useMemo(() => {
-    if (!selectedCompetition) {
-      return competitionEntries.filter(e => 
-        e.competitionId === 'arena-epic-fail-2026' || e.competitionId === 'epic-fail-arena'
-      );
-    }
-    const entries = competitionEntries.filter(e => 
-      e.competitionId === selectedCompetition.id || 
-      e.competitionId === selectedCompetition.slug ||
-      (selectedCompetition.slug === 'epic-fail-arena' && (e.competitionId === 'arena-epic-fail-2026' || e.competitionId === 'epic-fail-arena')) ||
-      (selectedCompetition.slug === 'creator-x-star-search' && (e.competitionId === 'arena-star-search-2026' || e.competitionId === 'creator-x-star-search'))
+    if (!selectedCompetition) return [];
+    return competitionEntries.filter(
+      e => e.competitionId === selectedCompetition.id || e.competitionId === selectedCompetition.slug
     );
-    return entries;
   }, [competitionEntries, selectedCompetition]);
 
   // Leaderboard ranking: sorted strictly by positive vote totals
@@ -238,7 +233,14 @@ export const ArenaScreen: React.FC = () => {
   }, [competitions]);
 
   const upcomingCompetitions = useMemo(() => {
-    return competitions.filter(c => c.status === 'upcoming');
+    const dbUpcoming = competitions.filter(c => c.status === 'upcoming');
+    const hasGwijoRecord = competitions.some(
+      c => c.id === GWIJO_COMPETITION_ID || c.slug === GWIJO_COMPETITION_ID
+    );
+    if (!hasGwijoRecord) {
+      return [GWIJO_COMPETITION_CONFIG, ...dbUpcoming];
+    }
+    return dbUpcoming;
   }, [competitions]);
 
   const completedCompetitions = useMemo(() => {
@@ -273,13 +275,11 @@ export const ArenaScreen: React.FC = () => {
   // Opened when user selects a competition from LIVE
   // =========================================================================
   if (selectedCompetition) {
-    const isEpicFailSelected =
-      selectedCompetition.slug === 'epic-fail-arena' ||
-      selectedCompetition.id === 'arena-epic-fail-2026';
+    const prizeSummary = selectedCompetition.prizeDetails?.[0];
 
     return (
       <div className="h-full w-full bg-white text-black overflow-y-auto overflow-x-hidden pb-24 select-none">
-        {/* Top Header: Back arrow + CREATOR X + Rules (?) & Enter Arena */}
+        {/* Top Header: Back arrow + CREATOR X + Rules & Enter Competition */}
         <header className="max-w-3xl mx-auto px-4 pt-3.5 pb-2 border-b border-neutral-100">
           <div className="flex items-center justify-between gap-2">
             <button
@@ -303,72 +303,63 @@ export const ArenaScreen: React.FC = () => {
                 title={`Learn more about ${selectedCompetition.title}`}
                 aria-label={`Learn more about ${selectedCompetition.title}`}
               >
-                {isEpicFailSelected ? 'Rules' : '?'}
+                Rules
               </button>
 
-              <button
-                onClick={() => setIsEntryModalOpen(true)}
-                className="flex items-center gap-1 px-3.5 min-h-[36px] bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                title={isEpicFailSelected ? 'Enter Arena' : 'Submit entry'}
-              >
-                <Plus className="w-3.5 h-3.5 stroke-[2]" />
-                <span>{isEpicFailSelected ? 'Enter Arena' : 'Enter'}</span>
-              </button>
+              {selectedCompetition.status === 'live' && (
+                <button
+                  onClick={() => setIsEntryModalOpen(true)}
+                  className="flex items-center gap-1 px-3.5 min-h-[36px] bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                  title="Submit entry"
+                >
+                  <Plus className="w-3.5 h-3.5 stroke-[2]" />
+                  <span>Enter</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Competition Overview Strip for Epic Fail Arena */}
-          {isEpicFailSelected && (
-            <div className="pt-3 pb-3 space-y-3 border-b border-neutral-100">
-              <div className="space-y-1">
-                <h1 className="text-lg font-semibold tracking-tight text-black">
-                  Epic Fail Arena
-                </h1>
-                <p className="text-xs sm:text-sm text-neutral-900 leading-relaxed">
-                  Everyone has a moment when things don&apos;t go according to plan. Upload your funniest genuine fail, entertain the community, and compete for exciting cash prizes.
-                </p>
+          {/* Competition Overview Strip */}
+          <div className="pt-3 pb-3 space-y-2.5 border-b border-neutral-100">
+            <div className="space-y-1">
+              <h1 className="text-lg font-semibold tracking-tight text-black">
+                {selectedCompetition.title}
+              </h1>
+              <p className="text-xs sm:text-sm text-neutral-900 leading-relaxed">
+                {selectedCompetition.description}
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-xs">
+              <div className="flex flex-wrap items-center gap-4">
+                {prizeSummary && (
+                  <span className="font-semibold text-black tabular-nums">
+                    {prizeSummary.place}: <span className="text-red-600">{prizeSummary.reward}</span>
+                  </span>
+                )}
+                <span className="text-neutral-600">
+                  {formatCompetitionSchedule(selectedCompetition)}
+                </span>
               </div>
 
-              {/* Clean Minimal Cash Prize Highlight */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                <div className="flex flex-wrap items-center gap-6">
-                  <div className="py-0.5">
-                    <span className="text-[11px] font-medium text-blue-600 block">
-                      Monthly Grand Competition
-                    </span>
-                    <span className="text-base font-semibold text-black tabular-nums tracking-tight">
-                      First Prize: R 5,000
-                    </span>
-                  </div>
-                  <div className="py-0.5">
-                    <span className="text-[11px] font-medium text-neutral-900 block">
-                      Weekly Competition
-                    </span>
-                    <span className="text-xs sm:text-sm font-semibold text-black tabular-nums">
-                      1st: R 500 · 2nd: R 200
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedInfoCompetition(selectedCompetition)}
-                    className="font-semibold text-blue-600 hover:underline cursor-pointer"
-                  >
-                    Learn More
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEpicFailTab('info')}
-                    className="font-medium text-neutral-900 hover:text-black hover:underline cursor-pointer"
-                  >
-                    Rules &amp; How to Enter
-                  </button>
-                </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSelectedInfoCompetition(selectedCompetition)}
+                  className="font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  Learn More
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEpicFailTab('info')}
+                  className="font-medium text-neutral-900 hover:text-black hover:underline cursor-pointer"
+                >
+                  Rules &amp; How to Enter
+                </button>
               </div>
             </div>
-          )}
+          </div>
 
           {/* Navigation Options: All | Leaderboard | Rules & Info */}
           <div className="flex items-center gap-6 text-xs sm:text-[13px] pt-2 overflow-x-auto no-scrollbar">
@@ -444,13 +435,15 @@ export const ArenaScreen: React.FC = () => {
                     Approved creator submissions for {selectedCompetition.title} will appear here as soon as participants enter. Creator X does not display sample participants, mock votes, or fabricated standings.
                   </p>
                   <div className="flex flex-wrap items-center gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setIsEntryModalOpen(true)}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                    >
-                      {isEpicFailSelected ? 'Enter Arena' : 'Submit an entry'}
-                    </button>
+                    {selectedCompetition.status === 'live' && (
+                      <button
+                        type="button"
+                        onClick={() => setIsEntryModalOpen(true)}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                      >
+                        Submit an entry
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setEpicFailTab('info')}
@@ -606,158 +599,76 @@ export const ArenaScreen: React.FC = () => {
             /* RULES & INFO SCREEN: Complete Competition Information          */
             /* ============================================================== */
             <div className="py-4 space-y-6 text-xs sm:text-sm text-black">
-              {isEpicFailSelected ? (
-                <>
-                  {/* Description */}
-                  <section className="space-y-1.5 border-b border-neutral-100 pb-4">
-                    <h2 className="text-xs font-medium text-neutral-900">
-                      Competition description
-                    </h2>
-                    <p className="text-neutral-900 leading-relaxed">
-                      Everyone has a moment when things don&apos;t go according to plan. Upload your funniest genuine fail, entertain the community, and compete for exciting cash prizes.
-                    </p>
-                  </section>
+              <section className="space-y-1.5 border-b border-neutral-100 pb-4">
+                <h2 className="text-xs font-medium text-neutral-900">
+                  Competition description
+                </h2>
+                <p className="text-neutral-900 leading-relaxed">{selectedCompetition.description}</p>
+              </section>
 
-                  {/* Prize Structure */}
-                  <section className="space-y-3 border-b border-neutral-100 pb-4">
-                    <h2 className="text-xs font-medium text-neutral-900">
-                      Prize structure
-                    </h2>
-
-                    <div className="pb-2 border-b border-neutral-100 space-y-0.5">
-                      <p className="text-[11px] font-medium text-blue-600">
-                        Monthly Grand Competition
-                      </p>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-sm font-semibold text-black">First Prize</span>
-                        <span className="text-xl font-semibold text-black tabular-nums tracking-tight">R 5,000</span>
+              {selectedCompetition.prizeDetails && selectedCompetition.prizeDetails.length > 0 && (
+                <section className="space-y-2 border-b border-neutral-100 pb-4">
+                  <h2 className="text-xs font-medium text-neutral-900">
+                    Prize structure
+                  </h2>
+                  <div className="space-y-2">
+                    {selectedCompetition.prizeDetails.map((tier, idx) => (
+                      <div key={idx} className="space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-black">{tier.place}</span>
+                          <span className="font-semibold text-red-600 tabular-nums">{tier.reward}</span>
+                        </div>
+                        {tier.description && (
+                          <p className="text-xs text-neutral-700 leading-relaxed">{tier.description}</p>
+                        )}
                       </div>
-                    </div>
-
-                    <div className="space-y-1.5 pt-1">
-                      <p className="text-[11px] font-medium text-neutral-900">
-                        Weekly Competition
-                      </p>
-                      <div className="flex items-center justify-between py-1 border-b border-neutral-100">
-                        <span className="font-medium text-black">First Prize</span>
-                        <span className="font-semibold text-black tabular-nums">R 500</span>
-                      </div>
-                      <div className="flex items-center justify-between py-1">
-                        <span className="font-medium text-black">Second Prize</span>
-                        <span className="font-semibold text-black tabular-nums">R 200</span>
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* Competition Rules */}
-                  <section className="space-y-2 border-b border-neutral-100 pb-4">
-                    <h2 className="text-xs font-medium text-neutral-900">
-                      Competition rules
-                    </h2>
-                    <ol className="space-y-2 text-neutral-900">
-                      <li className="flex items-start gap-2.5">
-                        <span className="font-semibold text-black tabular-nums">1.</span>
-                        <span>Participants must submit original and entertaining fail videos.</span>
-                      </li>
-                      <li className="flex items-start gap-2.5">
-                        <span className="font-semibold text-black tabular-nums">2.</span>
-                        <span>All submissions must be safe, respectful and appropriate.</span>
-                      </li>
-                      <li className="flex items-start gap-2.5">
-                        <span className="font-semibold text-black tabular-nums">3.</span>
-                        <span>Each registered user is allowed one vote per competition entry.</span>
-                      </li>
-                      <li className="flex items-start gap-2.5">
-                        <span className="font-semibold text-black tabular-nums">4.</span>
-                        <span>Fake votes, manipulated engagement and duplicate accounts are prohibited.</span>
-                      </li>
-                    </ol>
-                  </section>
-
-                  {/* How to Enter */}
-                  <section className="space-y-2.5 border-b border-neutral-100 pb-4">
-                    <h2 className="text-xs font-medium text-neutral-900">
-                      How to enter
-                    </h2>
-                    <ol className="space-y-2 text-neutral-900">
-                      <li className="flex items-start gap-2.5">
-                        <span className="font-semibold text-blue-600 tabular-nums">1.</span>
-                        <span>Select Enter Arena.</span>
-                      </li>
-                      <li className="flex items-start gap-2.5">
-                        <span className="font-semibold text-blue-600 tabular-nums">2.</span>
-                        <span>Upload your Epic Fail video.</span>
-                      </li>
-                      <li className="flex items-start gap-2.5">
-                        <span className="font-semibold text-blue-600 tabular-nums">3.</span>
-                        <span>Read and accept the competition rules.</span>
-                      </li>
-                      <li className="flex items-start gap-2.5">
-                        <span className="font-semibold text-blue-600 tabular-nums">4.</span>
-                        <span>Submit your entry and allow the community to vote.</span>
-                      </li>
-                    </ol>
-                    <div className="pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setIsEntryModalOpen(true)}
-                        className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                      >
-                        Enter Arena
-                      </button>
-                    </div>
-                  </section>
-
-                  {/* Voting Process */}
-                  <section className="space-y-1.5 border-b border-neutral-100 pb-4">
-                    <h2 className="text-xs font-medium text-neutral-900">
-                      Voting process
-                    </h2>
-                    <p className="text-neutral-900 leading-relaxed">
-                      Registered Creator X users watch Epic Fail Arena entries and cast verified votes in the Arena. Creators cannot vote on their own entries, and anti-abuse protections block duplicate accounts, automated voting, and manipulated engagement.
-                    </p>
-                  </section>
-
-                  {/* Winner Announcement & Schedule */}
-                  <section className="space-y-1.5">
-                    <h2 className="text-xs font-medium text-neutral-900">
-                      Winner announcement &amp; schedule
-                    </h2>
-                    <p className="text-neutral-900 leading-relaxed">
-                      Round winners are confirmed after community voting closes and entries pass anti-abuse verification. Cash prizes are processed following winner eligibility confirmation.
-                    </p>
-                    <p className="text-xs text-neutral-900">
-                      Eligibility: {selectedCompetition.eligibility || 'Registered Creator X users aged 18+ submitting original content.'}
-                    </p>
-                  </section>
-                </>
-              ) : (
-                <>
-                  <section className="space-y-1.5 border-b border-neutral-100 pb-4">
-                    <h2 className="text-xs font-medium text-neutral-900">
-                      Competition description
-                    </h2>
-                    <p className="text-neutral-900 leading-relaxed">{selectedCompetition.description}</p>
-                  </section>
-                  <section className="space-y-2 border-b border-neutral-100 pb-4">
-                    <h2 className="text-xs font-medium text-neutral-900">
-                      Competition rules
-                    </h2>
-                    <ol className="space-y-1.5 text-neutral-900">
-                      {(selectedCompetition.rules || []).map((rule, idx) => (
-                        <li key={idx}>{idx + 1}. {rule}</li>
-                      ))}
-                    </ol>
-                  </section>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedInfoCompetition(selectedCompetition)}
-                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors"
-                  >
-                    View Full Competition Details
-                  </button>
-                </>
+                    ))}
+                  </div>
+                </section>
               )}
+
+              <section className="space-y-2 border-b border-neutral-100 pb-4">
+                <h2 className="text-xs font-medium text-neutral-900">
+                  Competition rules
+                </h2>
+                <ol className="space-y-2 text-neutral-900">
+                  {(selectedCompetition.rules || []).map((rule, idx) => (
+                    <li key={idx} className="flex items-start gap-2.5">
+                      <span className="font-semibold text-black tabular-nums">{idx + 1}.</span>
+                      <span>{rule}</span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+
+              <section className="space-y-1.5 border-b border-neutral-100 pb-4">
+                <h2 className="text-xs font-medium text-neutral-900">
+                  Voting &amp; integrity
+                </h2>
+                <p className="text-neutral-900 leading-relaxed">
+                  Registered Creator X users cast <strong>one verified vote per competition</strong>. Contestants cannot vote for their own entries, and anti-manipulation checks disqualify duplicate, automated, or suspicious votes before any winner is confirmed.
+                </p>
+              </section>
+
+              <section className="space-y-1.5">
+                <h2 className="text-xs font-medium text-neutral-900">
+                  Schedule &amp; eligibility
+                </h2>
+                <p className="text-xs text-neutral-900">
+                  Schedule: <strong className="font-semibold">{formatCompetitionSchedule(selectedCompetition)}</strong>
+                </p>
+                <p className="text-xs text-neutral-900">
+                  Eligibility: {selectedCompetition.eligibility || 'Registered Creator X users submitting original content.'}
+                </p>
+              </section>
+
+              <button
+                type="button"
+                onClick={() => setSelectedInfoCompetition(selectedCompetition)}
+                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors"
+              >
+                View Full Competition Details
+              </button>
             </div>
           ) : (
             <div className="divide-y divide-neutral-100">
@@ -976,7 +887,7 @@ export const ArenaScreen: React.FC = () => {
                 </p>
               </div>
             ) : liveCompetitions.map((comp) => {
-              const isEpicFail = comp.slug === 'epic-fail-arena' || comp.id === 'arena-epic-fail-2026';
+              const firstPrize = comp.prizeDetails?.[0];
               return (
                 <div 
                   key={comp.id}
@@ -988,25 +899,20 @@ export const ArenaScreen: React.FC = () => {
                       <h3 className="text-sm sm:text-base font-semibold tracking-tight text-black group-hover:text-neutral-900 transition-colors">
                         {comp.title}
                       </h3>
-                      <span className="text-[11px] font-medium text-blue-600 capitalize">
+                      <span className="text-[11px] font-medium text-red-600 capitalize">
                         · Live
                       </span>
                     </div>
-                    <p className={`text-xs text-neutral-900 leading-relaxed ${isEpicFail ? '' : 'line-clamp-2'}`}>
+                    <p className="text-xs text-neutral-900 leading-relaxed line-clamp-2">
                       {comp.description}
                     </p>
-                    {isEpicFail && (
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs">
-                        <span className="font-semibold text-blue-600 tabular-nums">
-                          Published Grand Prize: R 5,000
-                        </span>
-                        <span className="font-medium text-neutral-900 tabular-nums">
-                          Weekly round: 1st R 500 · 2nd R 200
-                        </span>
-                      </div>
+                    {firstPrize && (
+                      <p className="text-xs font-semibold text-black tabular-nums">
+                        {firstPrize.place}: <span className="text-red-600">{firstPrize.reward}</span>
+                      </p>
                     )}
                     <p className="text-[11px] text-neutral-600">
-                      Voting: 1 verified vote per registered member per competition · No self-voting
+                      {formatCompetitionSchedule(comp)} · 1 verified vote per member per competition
                     </p>
                   </div>
 
@@ -1018,7 +924,7 @@ export const ArenaScreen: React.FC = () => {
                       }}
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
                     >
-                      {isEpicFail ? 'Enter Arena' : 'Enter Competition'}
+                      Enter Competition
                     </button>
 
                     <button
@@ -1049,32 +955,40 @@ export const ArenaScreen: React.FC = () => {
                 </p>
               </div>
             ) : (
-              upcomingCompetitions.map((comp) => (
-                <div key={comp.id} className="py-4 flex items-start justify-between gap-4">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <h3 className="text-sm sm:text-base font-semibold tracking-tight text-neutral-900">
-                      {comp.title}
-                    </h3>
-                    <p className="text-xs text-neutral-900 font-medium">
-                      Upcoming · Starts {new Date(comp.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                    </p>
-                    <p className="text-xs text-neutral-900 line-clamp-2 pt-0.5 font-normal leading-relaxed">
-                      {comp.description}
-                    </p>
-                  </div>
+              upcomingCompetitions.map((comp) => {
+                const firstPrize = comp.prizeDetails?.[0];
+                return (
+                  <div key={comp.id} className="py-4 flex items-start justify-between gap-4">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h3 className="text-sm sm:text-base font-semibold tracking-tight text-black">
+                        {comp.title}
+                      </h3>
+                      <p className="text-xs text-neutral-700 font-medium">
+                        Upcoming · {formatCompetitionSchedule(comp)}
+                      </p>
+                      <p className="text-xs text-neutral-900 pt-0.5 font-normal leading-relaxed">
+                        {comp.description}
+                      </p>
+                      {firstPrize && (
+                        <p className="text-xs font-semibold text-black pt-0.5 tabular-nums">
+                          {firstPrize.place}: <span className="text-red-600">{firstPrize.reward}</span>
+                        </p>
+                      )}
+                    </div>
 
-                  <div className="shrink-0 pt-0.5">
-                    <button
-                      onClick={() => setSelectedInfoCompetition(comp)}
-                      className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full border border-neutral-200 text-neutral-900 hover:text-black hover:border-neutral-400 flex items-center justify-center text-xs font-semibold transition-colors cursor-pointer"
-                      title={`About ${comp.title}`}
-                      aria-label={`About ${comp.title}`}
-                    >
-                      ?
-                    </button>
+                    <div className="shrink-0 pt-0.5">
+                      <button
+                        onClick={() => setSelectedInfoCompetition(comp)}
+                        className="px-3 min-h-[36px] rounded-xl border border-neutral-200 text-neutral-900 hover:text-black hover:border-neutral-400 flex items-center justify-center text-xs font-semibold transition-colors cursor-pointer"
+                        title={`About ${comp.title}`}
+                        aria-label={`About ${comp.title}`}
+                      >
+                        Details
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}

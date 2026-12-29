@@ -5,6 +5,8 @@ import { ArenaCompetition, CompetitionEntry } from '../../types';
 import { captureVideoThumbnail } from '../../utils/mediaThumbnail';
 import { supabase } from '../../services/supabase';
 import {
+  getAdaptiveCameraProfile,
+  getAdaptiveRecorderOptions,
   requestCameraVideoOnlyStream,
   requestMicrophoneAudioOnlyStream,
   stopMediaStreamTracks
@@ -38,6 +40,7 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
   const micStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+  const cameraRequestGenRef = useRef(0);
 
   const [videoSourceType, setVideoSourceType] = useState<'upload' | 'record' | 'existing'>('upload');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -65,6 +68,7 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
 
   // Clean up camera & mic stream and timer on unmount or mode switch
   const stopCameraStream = () => {
+    cameraRequestGenRef.current += 1;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -103,7 +107,12 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
   const startCamera = async () => {
     setErrorMessage(null);
     mediaStreamRef.current = stopMediaStreamTracks(mediaStreamRef.current);
+    const reqId = ++cameraRequestGenRef.current;
     const result = await requestCameraVideoOnlyStream({ facingMode: 'user' });
+    if (reqId !== cameraRequestGenRef.current) {
+      stopMediaStreamTracks(result.stream);
+      return;
+    }
     if (result.stream) {
       mediaStreamRef.current = result.stream;
       setIsCameraActive(true);
@@ -120,6 +129,7 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
   const startRecording = async () => {
     if (!mediaStreamRef.current) return;
     recordedChunksRef.current = [];
+    const profile = getAdaptiveCameraProfile();
 
     let combinedTracks: MediaStreamTrack[] = [...mediaStreamRef.current.getVideoTracks()];
     micStreamRef.current = stopMediaStreamTracks(micStreamRef.current);
@@ -131,13 +141,16 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
 
     try {
       const recordStream = new MediaStream(combinedTracks);
-      const mimeCandidates = recordStream.getAudioTracks().length > 0
-        ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4']
-        : ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
-      const chosenMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-      const recorder = chosenMime
-        ? new MediaRecorder(recordStream, { mimeType: chosenMime })
-        : new MediaRecorder(recordStream);
+      const hasAudio = recordStream.getAudioTracks().length > 0;
+      const recorderOpts = getAdaptiveRecorderOptions(hasAudio, profile);
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(recordStream, recorderOpts);
+      } catch {
+        recorder = recorderOpts.mimeType
+          ? new MediaRecorder(recordStream, { mimeType: recorderOpts.mimeType })
+          : new MediaRecorder(recordStream);
+      }
 
       recorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) {
@@ -148,15 +161,20 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
       recorder.onstop = () => {
         const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || 'video/webm' });
         const url = URL.createObjectURL(blob);
-        setVideoPreviewUrl(url);
+        setVideoPreviewUrl((prev) => {
+          if (prev && prev.startsWith('blob:')) {
+            try { URL.revokeObjectURL(prev); } catch {}
+          }
+          return url;
+        });
         micStreamRef.current = stopMediaStreamTracks(micStreamRef.current);
         stopCameraStream();
         if (!entryTitle) {
-          setEntryTitle(`Fail Entry ${new Date().toLocaleDateString()}`);
+          setEntryTitle(`${competition.title} Entry ${new Date().toLocaleDateString()}`);
         }
       };
 
-      recorder.start(200);
+      recorder.start(profile.recorderTimesliceMs);
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
       setRecordDuration(0);
@@ -355,9 +373,7 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
         <div className="px-5 py-3.5 border-b border-neutral-100 flex items-center justify-between shrink-0 bg-white">
           <div className="min-w-0 pr-2">
             <h2 className="text-[16px] font-semibold tracking-tight text-black">
-              {competition.slug === 'epic-fail-arena' || competition.id === 'arena-epic-fail-2026'
-                ? 'Enter Arena'
-                : 'Enter Competition'}
+              Enter Competition
             </h2>
             <p className="text-xs font-normal text-neutral-900 truncate max-w-xs">
               {competition.title}
@@ -640,7 +656,7 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
                     required
                     value={entryTitle}
                     onChange={(e) => setEntryTitle(e.target.value)}
-                    placeholder="E.g., Kitchen Skateboard Attempt #1"
+                    placeholder="E.g., My Gwijo Performance"
                     className="w-full p-2.5 rounded-xl border border-neutral-200 text-black outline-none focus:border-blue-600 text-xs font-medium"
                   />
                 </div>
@@ -653,7 +669,7 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
                     rows={2}
                     value={caption}
                     onChange={(e) => setCaption(e.target.value)}
-                    placeholder="Tell voters about what happened in your video clip..."
+                    placeholder="Tell voters about your performance..."
                     className="w-full p-2.5 rounded-xl border border-neutral-200 text-black outline-none focus:border-blue-600 text-xs"
                   />
                 </div>
@@ -665,21 +681,17 @@ export const CompetitionEntryModal: React.FC<CompetitionEntryModalProps> = ({
                   Competition rules
                 </span>
                 <ol className="text-xs text-neutral-900 space-y-1.5 leading-relaxed">
-                  {competition.slug === 'epic-fail-arena' || competition.id === 'arena-epic-fail-2026' ? (
-                    <>
-                      <li>1. Participants must submit original and entertaining fail videos.</li>
-                      <li>2. All submissions must be safe, respectful and appropriate.</li>
-                      <li>3. Each registered user is allowed one vote per competition entry.</li>
-                      <li>4. Fake votes, manipulated engagement and duplicate accounts are prohibited.</li>
-                    </>
-                  ) : (
-                    <>
-                      <li>1. Original submissions only; no stolen or copyrighted material.</li>
-                      <li>2. Submissions must comply with Creator X community guidelines.</li>
-                      <li>3. Each registered user is allowed one vote per competition round.</li>
-                      <li>4. Fake votes or duplicate accounts are prohibited.</li>
-                    </>
-                  )}
+                  {(competition.rules && competition.rules.length > 0
+                    ? competition.rules
+                    : [
+                        'Original submissions only; no stolen or copyrighted material.',
+                        'Submissions must comply with Creator X community guidelines.',
+                        'Each registered user is allowed one verified vote per competition (no self-voting).',
+                        'Fake votes, automated voting, or duplicate accounts are prohibited.'
+                      ]
+                  ).map((rule, idx) => (
+                    <li key={idx}>{idx + 1}. {rule}</li>
+                  ))}
                 </ol>
                 <label className="flex items-start gap-2.5 cursor-pointer pt-2 border-t border-neutral-100">
                   <input

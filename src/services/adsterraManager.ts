@@ -51,7 +51,7 @@ export function isAdsterraScriptPresent(
     const selector = `script[src="${scriptUrl}"], script[${ADSTERRA_SCRIPT_ATTR}="true"][src="${scriptUrl}"]`;
     if (containerEl && typeof containerEl.querySelector === 'function') {
       const localMatch = containerEl.querySelector(selector) as { isConnected?: boolean } | null;
-      if (localMatch && localMatch.isConnected !== false) return true;
+      return Boolean(localMatch && localMatch.isConnected !== false);
     }
     const match = document.querySelector(selector) as { isConnected?: boolean } | null;
     return Boolean(match && match.isConnected !== false);

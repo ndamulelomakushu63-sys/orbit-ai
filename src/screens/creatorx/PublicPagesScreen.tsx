@@ -8,6 +8,7 @@ import {
   isCmpRequiredRegion,
   openCookieSettings,
   readStoredConsentDecision,
+  readStoredPersonalizationDecision,
   saveConsentDecision
 } from '../../services/adSenseManager';
 import {
@@ -213,11 +214,18 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
 
   const [selectedGuideCategory, setSelectedGuideCategory] = useState<string>('All');
   const [consentDecision, setConsentDecision] = useState(() => readStoredConsentDecision());
+  const [consentPersonalized, setConsentPersonalized] = useState(
+    () => readStoredConsentDecision() === 'granted' && readStoredPersonalizationDecision() === true
+  );
 
   useEffect(() => {
-    setConsentDecision(readStoredConsentDecision());
+    const syncConsent = () => {
+      const next = readStoredConsentDecision();
+      setConsentDecision(next);
+      setConsentPersonalized(next === 'granted' && readStoredPersonalizationDecision() === true);
+    };
+    syncConsent();
     if (typeof window === 'undefined') return;
-    const syncConsent = () => setConsentDecision(readStoredConsentDecision());
     window.addEventListener(CONSENT_UPDATED_EVENT, syncConsent);
     return () => window.removeEventListener(CONSENT_UPDATED_EVENT, syncConsent);
   }, []);
@@ -465,22 +473,23 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
           <EditorialDocumentView
             doc={EDITORIAL_PAGES.cookies}
             topSlot={
-              <section className="py-5 border-y border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1 max-w-md">
+              <section className="py-5 border-y border-neutral-200 flex flex-col gap-4">
+                <div className="space-y-1 max-w-2xl">
                   <h2 className="text-[15px] font-semibold text-neutral-950">
                     Manage Advertising Preferences
                   </h2>
                   <p className="text-[13.5px] leading-relaxed text-neutral-700">
-                    Default state is denied under Google Consent Mode v2. Choose Allow Advertising to load ads on eligible public pages immediately, or keep Essential Only. Non-essential Google AdSense ads remain disabled in EEA, UK, and Switzerland until a certified CMP is active, and browser ad blockers (such as Opera Mini&apos;s blocker) may block ad scripts independently.
+                    Default state is denied under Google Consent Mode v2. Choose <strong>Essential Only</strong> to block all advertising scripts, <strong>Non-Personalized Ads</strong> to permit contextual Google AdSense ads while blocking Adsterra and profiling (outside EEA/UK/Switzerland), or <strong>Allow All Ads</strong> to permit all eligible mainstream placements. In EEA, UK, and Switzerland, advertising remains paused until a certified CMP is active.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       saveConsentDecision('essential', false);
                       updatePrivacySettings({ personalizedAds: false });
                       setConsentDecision('essential');
+                      setConsentPersonalized(false);
                     }}
                     className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                       consentDecision !== 'granted'
@@ -490,37 +499,41 @@ export const PublicPagesScreen: React.FC<PublicPagesScreenProps> = ({ page }) =>
                   >
                     Essential Only
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const cmpRestricted = isCmpRequiredRegion();
-                      const allowPersonalized = !cmpRestricted;
-                      saveConsentDecision('granted', allowPersonalized);
-                      updatePrivacySettings({ personalizedAds: allowPersonalized });
-                      setConsentDecision('granted');
-                    }}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      consentDecision === 'granted'
-                        ? 'bg-blue-600 text-white hover:bg-blue-700'
-                        : 'border border-neutral-300 text-neutral-900 hover:border-neutral-950'
-                    }`}
-                  >
-                    {consentDecision === 'granted' ? 'Advertising Allowed' : 'Allow Advertising'}
-                  </button>
-                  {consentDecision === 'granted' && !isCmpRequiredRegion() && (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={Boolean(privacySettings.personalizedAds)}
-                      onClick={() => {
-                        const nextPersonalized = !privacySettings.personalizedAds;
-                        saveConsentDecision('granted', nextPersonalized);
-                        updatePrivacySettings({ personalizedAds: nextPersonalized });
-                      }}
-                      className="px-3 py-2 rounded-lg text-xs font-medium border border-neutral-300 text-neutral-900 hover:border-neutral-950 transition-colors cursor-pointer"
-                    >
-                      {privacySettings.personalizedAds ? 'Personalized: On' : 'Personalized: Off'}
-                    </button>
+                  {!isCmpRequiredRegion() && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveConsentDecision('granted', false);
+                          updatePrivacySettings({ personalizedAds: false });
+                          setConsentDecision('granted');
+                          setConsentPersonalized(false);
+                        }}
+                        className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          consentDecision === 'granted' && !consentPersonalized
+                            ? 'bg-neutral-950 text-white'
+                            : 'border border-neutral-300 text-neutral-900 hover:border-neutral-950'
+                        }`}
+                      >
+                        Non-Personalized Ads
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveConsentDecision('granted', true);
+                          updatePrivacySettings({ personalizedAds: true });
+                          setConsentDecision('granted');
+                          setConsentPersonalized(true);
+                        }}
+                        className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          consentDecision === 'granted' && consentPersonalized
+                            ? 'bg-blue-600 text-white hover:bg-blue-700'
+                            : 'border border-neutral-300 text-neutral-900 hover:border-neutral-950'
+                        }`}
+                      >
+                        Allow All Ads
+                      </button>
+                    </>
                   )}
                 </div>
               </section>

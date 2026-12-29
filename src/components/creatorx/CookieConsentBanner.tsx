@@ -6,6 +6,7 @@ import {
   OPEN_COOKIE_SETTINGS_EVENT,
   isCmpRequiredRegion,
   readStoredConsentDecision,
+  readStoredPersonalizationDecision,
   saveConsentDecision
 } from '../../services/adSenseManager';
 import type { AdConsentDecision } from '../../services/adEligibility';
@@ -15,12 +16,14 @@ export const CookieConsentBanner: React.FC = () => {
   const [visible, setVisible] = useState(false);
   const [openedManually, setOpenedManually] = useState(false);
   const [savedDecision, setSavedDecision] = useState<AdConsentDecision>('unset');
+  const [savedPersonalized, setSavedPersonalized] = useState<boolean>(false);
 
   useEffect(() => {
     const syncInitial = () => {
       try {
         const saved = readStoredConsentDecision();
         setSavedDecision(saved);
+        setSavedPersonalized(saved === 'granted' && readStoredPersonalizationDecision() === true);
         if (saved === 'unset') {
           setVisible(true);
         }
@@ -33,7 +36,9 @@ export const CookieConsentBanner: React.FC = () => {
     if (typeof window === 'undefined') return;
     const handleOpenSettings = () => {
       try {
-        setSavedDecision(readStoredConsentDecision());
+        const saved = readStoredConsentDecision();
+        setSavedDecision(saved);
+        setSavedPersonalized(saved === 'granted' && readStoredPersonalizationDecision() === true);
       } catch {
         // Ignore storage read issue
       }
@@ -42,7 +47,9 @@ export const CookieConsentBanner: React.FC = () => {
     };
     const handleConsentUpdated = () => {
       try {
-        setSavedDecision(readStoredConsentDecision());
+        const saved = readStoredConsentDecision();
+        setSavedDecision(saved);
+        setSavedPersonalized(saved === 'granted' && readStoredPersonalizationDecision() === true);
       } catch {
         // Ignore storage read issue
       }
@@ -89,42 +96,58 @@ export const CookieConsentBanner: React.FC = () => {
 
   const cmpRestricted = isCmpRequiredRegion();
 
-  const handleChoice = (mode: 'granted' | 'essential') => {
-    const allowPersonalized = mode === 'granted' && !cmpRestricted;
+  const handleChoice = (mode: 'granted' | 'essential', personalized: boolean) => {
+    const allowPersonalized = mode === 'granted' && personalized && !cmpRestricted;
     saveConsentDecision(mode, allowPersonalized);
     updatePrivacySettings({ personalizedAds: allowPersonalized });
     setSavedDecision(mode);
+    setSavedPersonalized(allowPersonalized);
     setVisible(false);
   };
+
+  const statusLabel =
+    savedDecision === 'essential'
+      ? 'Essential only'
+      : savedDecision === 'granted' && savedPersonalized
+      ? 'All advertising allowed'
+      : savedDecision === 'granted'
+      ? 'Non-personalized advertising'
+      : null;
 
   return (
     <aside
       aria-label="Cookie and Advertising Preferences"
-      className={`fixed left-3 right-3 z-40 max-w-2xl mx-auto ${
+      className={`fixed left-3 right-3 z-40 max-w-3xl mx-auto ${
         isPublicPage ? 'bottom-4' : 'bottom-16 sm:bottom-5'
       }`}
     >
-      <div className="bg-white text-black border border-neutral-200 rounded-2xl shadow-lg p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 relative">
+      <div className="bg-white text-black border border-neutral-200 rounded-2xl shadow-lg p-3.5 sm:p-4 flex flex-col gap-3 relative">
         {savedDecision !== 'unset' && (
           <button
             type="button"
             onClick={() => setVisible(false)}
             aria-label="Close cookie settings"
-            className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full text-neutral-500 hover:text-black hover:bg-neutral-100 flex items-center justify-center transition-colors cursor-pointer sm:hidden"
+            className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full text-neutral-500 hover:text-black hover:bg-neutral-100 flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         )}
 
-        <div className="flex items-start gap-2.5 min-w-0 pr-6 sm:pr-0">
+        <div className="flex items-start gap-2.5 min-w-0 pr-8">
           <Cookie className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
           <p className="text-xs text-neutral-900 leading-relaxed">
-            Creator X uses essential storage for sign-in, security, and Arena voting integrity. Advertising scripts are disabled by default and load immediately on eligible public pages only after you choose Allow Advertising
-            {cmpRestricted ? ' (Google AdSense additionally remains paused in EEA/UK/Switzerland until a certified CMP is active)' : ''}.{' '}
-            {savedDecision !== 'unset' && (
-              <span className="font-semibold text-neutral-950">
-                Current: {savedDecision === 'granted' ? 'Advertising allowed' : 'Essential only'}.{' '}
+            Creator X uses essential storage for sign-in, security, and Arena voting integrity. Advertising scripts are paused until you choose a preference.{' '}
+            {cmpRestricted ? (
+              <span>
+                In EEA, UK, and Switzerland, both Google AdSense and tracking-based partner ads remain disabled until a certified CMP is active.{' '}
               </span>
+            ) : (
+              <span>
+                Choose <strong>Non-Personalized</strong> to permit contextual Google AdSense ads while blocking Adsterra and profiling, or <strong>Allow All Ads</strong> to enable all eligible mainstream placements.{' '}
+              </span>
+            )}
+            {statusLabel && (
+              <span className="font-semibold text-neutral-950">Current: {statusLabel}. </span>
             )}
             <a
               href="/cookies"
@@ -136,16 +159,16 @@ export const CookieConsentBanner: React.FC = () => {
               }}
               className="text-blue-600 font-semibold hover:underline"
             >
-              Cookie settings
+              Cookie policy
             </a>
             .
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 justify-end">
+        <div className="flex flex-wrap items-center gap-2 justify-end">
           <button
             type="button"
-            onClick={() => handleChoice('essential')}
+            onClick={() => handleChoice('essential', false)}
             className={`px-3 py-2 min-h-[36px] rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
               savedDecision === 'essential'
                 ? 'bg-neutral-900 text-white'
@@ -154,26 +177,31 @@ export const CookieConsentBanner: React.FC = () => {
           >
             Essential Only
           </button>
-          <button
-            type="button"
-            onClick={() => handleChoice('granted')}
-            className={`px-3.5 py-2 min-h-[36px] rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              savedDecision === 'granted'
-                ? 'bg-blue-700 text-white ring-2 ring-blue-300'
-                : 'bg-blue-600 hover:bg-blue-700 text-white'
-            }`}
-          >
-            Allow Advertising
-          </button>
-          {savedDecision !== 'unset' && (
-            <button
-              type="button"
-              onClick={() => setVisible(false)}
-              aria-label="Close cookie settings"
-              className="hidden sm:flex w-8 h-8 rounded-full text-neutral-500 hover:text-black hover:bg-neutral-100 items-center justify-center transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+          {!cmpRestricted && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleChoice('granted', false)}
+                className={`px-3 py-2 min-h-[36px] rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                  savedDecision === 'granted' && !savedPersonalized
+                    ? 'bg-neutral-900 text-white border-neutral-900'
+                    : 'bg-white hover:bg-neutral-100 text-black border-neutral-300'
+                }`}
+              >
+                Non-Personalized
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChoice('granted', true)}
+                className={`px-3.5 py-2 min-h-[36px] rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  savedDecision === 'granted' && savedPersonalized
+                    ? 'bg-blue-700 text-white ring-2 ring-blue-300'
+                    : 'bg-blue-600 hover:bg-blue-700 text-white'
+                }`}
+              >
+                Allow All Ads
+              </button>
+            </>
           )}
         </div>
       </div>

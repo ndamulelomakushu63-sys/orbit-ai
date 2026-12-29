@@ -22,6 +22,7 @@ import {
   INITIAL_VIDEO_COMMENTS, 
   INITIAL_POPULAR_CREATORS
 } from '../data/creatorxData';
+import { isRemovedMockCompetitionId } from '../data/gwijoCompetition';
 import {
   supabase,
   supabaseUrl,
@@ -36,6 +37,7 @@ import {
   refreshSupabaseSessionSingleFlight,
   getSupabaseDiagnostics
 } from './supabase';
+import { readStoredConsentDecision, readStoredPersonalizationDecision } from './adSenseManager';
 import { uploadMediaWithProgress } from '../utils/mediaProcessor';
 import { captureVideoThumbnailQueued } from '../utils/mediaThumbnail';
 import { cacheDeviceMediaItems, loadCachedDeviceMediaItems } from '../utils/deviceMediaCache';
@@ -423,10 +425,6 @@ function resolveRouteFromPath(pathname: string): {
     case '/competitions':
     case '/tournaments':
       return { ...baseResult, tab: 'arena' };
-    case '/arena/epic-fail-arena':
-      return { ...baseResult, tab: 'arena', competitionId: 'arena-epic-fail-2026' };
-    case '/arena/creator-x-star-search':
-      return { ...baseResult, tab: 'arena', competitionId: 'arena-star-search-2026' };
     case '/campaigns':
     case '/brand-campaigns':
       return { ...baseResult, tab: 'campaigns' };
@@ -607,13 +605,7 @@ function getPathForState(
     case 'discover':
       return '/community';
     case 'arena': {
-      if (competitionId === 'arena-epic-fail-2026' || competitionId === 'epic-fail-arena') {
-        return '/arena/epic-fail-arena';
-      }
-      if (competitionId === 'arena-star-search-2026' || competitionId === 'creator-x-star-search') {
-        return '/arena/creator-x-star-search';
-      }
-      if (competitionId) {
+      if (competitionId && !isRemovedMockCompetitionId(competitionId)) {
         return `/arena/${encodeURIComponent(competitionId)}`;
       }
       return '/arena';
@@ -672,7 +664,7 @@ const ROUTE_SEO_META: Record<string, { title: string; description: string }> = {
   },
   arena: {
     title: 'Arena Competitions & Leaderboards | Creator X',
-    description: 'Compete and cast your verified vote in live Creator X Arena competitions including Epic Fail Arena and Star Search.'
+    description: 'Compete and cast your verified vote in official Creator X Arena competitions.'
   },
   campaigns: {
     title: 'Brand Campaigns | Creator X',
@@ -1258,27 +1250,48 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return prefs?.startMuted !== undefined ? prefs.startMuted : true;
   });
 
-  // Competitions & entries
+  // Competitions & entries — strictly purge removed mock/sample competitions from storage
   const [competitions, setCompetitions] = useState<ArenaCompetition[]>(() => {
     const saved = safeGetStorage<ArenaCompetition[]>("creatorx_competitions", INITIAL_ARENA_COMPETITIONS);
     if (!Array.isArray(saved) || saved.length === 0) {
       return INITIAL_ARENA_COMPETITIONS;
     }
-    const savedById = new Map(saved.map(c => [c.id, c]));
-    const officialIds = new Set(INITIAL_ARENA_COMPETITIONS.map(c => c.id));
-    const refreshedOfficial = INITIAL_ARENA_COMPETITIONS.map(official => {
-      const existing = savedById.get(official.id);
-      if (!existing) return official;
-      return {
-        ...official,
-        totalVotes: existing.totalVotes || 0
-      };
-    });
-    const customCompetitions = saved.filter(
-      c => !officialIds.has(c.id) && c.id !== 'arena-street-beats-2026'
+    const cleaned = saved.filter(
+      (c) =>
+        c?.id &&
+        !c.isSample &&
+        !isRemovedMockCompetitionId(c.id) &&
+        !isRemovedMockCompetitionId(c.slug) &&
+        c.id !== 'arena-street-beats-2026'
     );
-    return [...customCompetitions, ...refreshedOfficial];
+    if (cleaned.length !== saved.length) {
+      safeSetStorage("creatorx_competitions", cleaned);
+    }
+    return cleaned;
   });
+
+  // Sync live Arena competitions from authoritative backend endpoint when available
+  useEffect(() => {
+    let active = true;
+    fetch('/api/arena/competitions')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.competitions)) return;
+        const genuine = data.competitions.filter(
+          (c: ArenaCompetition) =>
+            c?.id &&
+            !c.isSample &&
+            !isRemovedMockCompetitionId(c.id) &&
+            !isRemovedMockCompetitionId(c.slug)
+        );
+        setCompetitions(genuine);
+        safeSetStorage("creatorx_competitions", genuine);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [competitionVotes, setCompetitionVotes] = useState<Record<string, string>>(() => {
     return safeGetStorage<Record<string, string>>("creatorx_competition_votes", {});
@@ -1293,19 +1306,19 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const initialCompVotes = safeGetStorage<Record<string, string>>("creatorx_competition_votes", {});
 
     const cleanedSaved = Array.isArray(saved)
-      ? saved.filter(e => e?.id && !SAMPLE_ENTRY_IDS.has(e.id) && !SAMPLE_VIDEO_IDS.has(e.videoId))
+      ? saved.filter(
+          (e) =>
+            e?.id &&
+            !SAMPLE_ENTRY_IDS.has(e.id) &&
+            !SAMPLE_VIDEO_IDS.has(e.videoId) &&
+            !isRemovedMockCompetitionId(e.competitionId)
+        )
       : [];
 
     const entriesToUse = cleanedSaved.length > 0 ? cleanedSaved : INITIAL_COMPETITION_ENTRIES;
 
-    return entriesToUse.map(e => {
-      const normalizedCompId = (e.competitionId === 'epic-fail-arena' || e.competitionId === 'arena-epic-fail-2026')
-        ? 'arena-epic-fail-2026'
-        : (e.competitionId === 'creator-x-star-search' || e.competitionId === 'arena-star-search-2026')
-        ? 'arena-star-search-2026'
-        : e.competitionId;
-
-      const votedEntryId = initialCompVotes[normalizedCompId];
+    return entriesToUse.map((e) => {
+      const votedEntryId = initialCompVotes[e.competitionId];
       const isVotedForThis = votedEntryId === e.id;
       const count = e.upvotesCount ?? e.votesCount ?? 0;
 
@@ -1415,7 +1428,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       messageRequestFilter: true,
       suggestContactsToMessage: true,
       matureContentFilter: true,
-      personalizedAds: false,
+      personalizedAds:
+        readStoredConsentDecision() === 'granted' && readStoredPersonalizationDecision() === true,
       autoScrollFeed: false,
       autoCaptions: true,
       loopVideos: true,
@@ -2278,16 +2292,14 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           description: 'This video could not be found. It may have been removed or set to private.'
         };
       }
-    } else if (currentTab === 'arena') {
-      if (selectedCompetitionId === 'arena-epic-fail-2026' || selectedCompetitionId === 'epic-fail-arena') {
+    } else if (currentTab === 'arena' && selectedCompetitionId) {
+      const activeComp = competitions.find(
+        (c) => c.id === selectedCompetitionId || c.slug === selectedCompetitionId
+      );
+      if (activeComp) {
         meta = {
-          title: 'Epic Fail Arena | Creator X',
-          description: 'Watch, enter, and vote in Epic Fail Arena comedy competitions on Creator X.'
-        };
-      } else if (selectedCompetitionId === 'arena-star-search-2026' || selectedCompetitionId === 'creator-x-star-search') {
-        meta = {
-          title: 'Creator X Star Search | Talent Competition',
-          description: 'Discover vocalists, musicians, and performers competing in Creator X Star Search.'
+          title: `${activeComp.title} | Creator X Arena`,
+          description: activeComp.description
         };
       }
     } else if (currentTab === 'guides' && selectedGuideSlug) {
@@ -3591,12 +3603,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   };
 
-  // Normalize competition identifier (handles slug vs id mapping)
+  // Normalize competition identifier
   const normalizeCompId = (id?: string | null): string => {
     if (!id) return '';
-    if (id === 'epic-fail-arena' || id === 'arena-epic-fail-2026') return 'arena-epic-fail-2026';
-    if (id === 'creator-x-star-search' || id === 'arena-star-search-2026') return 'arena-star-search-2026';
-    return id;
+    return id.trim();
   };
 
   const hasVotedInCompetition = (competitionId: string): boolean => {
@@ -3666,7 +3676,21 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     }
 
-    // 1. Record in competitionVotes state
+    // Capture previous state so we can roll back cleanly if the backend rejects or fails.
+    const prevCompVotes = competitionVotes;
+    const prevParticipantVotes = participantVotes;
+    const prevEntries = competitionEntries;
+
+    const rollbackVote = () => {
+      setCompetitionVotes(prevCompVotes);
+      safeSetStorage("creatorx_competition_votes", prevCompVotes);
+      setParticipantVotes(prevParticipantVotes);
+      safeSetStorage("creatorx_participant_votes", prevParticipantVotes);
+      setCompetitionEntries(prevEntries);
+      safeSetStorage("creatorx_competition_entries", prevEntries);
+    };
+
+    // 1. Optimistically record in local state
     const nextCompVotes = {
       ...competitionVotes,
       [compId]: entryId
@@ -3674,7 +3698,6 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setCompetitionVotes(nextCompVotes);
     safeSetStorage("creatorx_competition_votes", nextCompVotes);
 
-    // Also update legacy participantVotes map
     const nextParticipantVotes = {
       ...participantVotes,
       [entryId]: 'up' as const
@@ -3682,7 +3705,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setParticipantVotes(nextParticipantVotes);
     safeSetStorage("creatorx_participant_votes", nextParticipantVotes);
 
-    // 2. Dynamically increment vote count in competitionEntries
+    // 2. Optimistically increment vote count
     setCompetitionEntries(prev => {
       const updated = prev.map(e => {
         const eCompId = normalizeCompId(e.competitionId);
@@ -3709,11 +3732,10 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return updated;
     });
 
-    // 3. Persist to backend and Supabase
+    // 3. Persist strictly to authoritative backend and Supabase; rollback on any rejection/error.
     try {
       const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        "x-guest-id": getOrCreateGuestVoterId()
+        "Content-Type": "application/json"
       };
       if (authSessionToken) {
         headers["Authorization"] = `Bearer ${authSessionToken}`;
@@ -3733,30 +3755,45 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       });
 
-      const data = await res.json();
-      if (data.success && typeof data.totalVotes === 'number') {
-        // Sync exact count returned from authoritative backend
-        setCompetitionEntries(prev => prev.map(e => {
-          if (e.id === entryId) {
-            return {
-              ...e,
-              votesCount: data.totalVotes,
-              upvotesCount: data.totalVotes
-            };
-          }
-          return e;
-        }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        rollbackVote();
+        return {
+          success: false,
+          message: data?.message || data?.error || "Vote could not be verified and was not recorded."
+        };
       }
-    } catch (err) {
-      console.warn("[Arena Vote Persistence Network Warning]:", err);
-    }
 
-    return {
-      success: true,
-      message: "Vote cast successfully! Your vote has been recorded.",
-      competitionId: compId,
-      entryId
-    };
+      if (typeof data.totalVotes === 'number') {
+        setCompetitionEntries(prev => {
+          const synced = prev.map(e => {
+            if (e.id === entryId) {
+              return {
+                ...e,
+                votesCount: data.totalVotes,
+                upvotesCount: data.totalVotes
+              };
+            }
+            return e;
+          });
+          safeSetStorage("creatorx_competition_entries", synced);
+          return synced;
+        });
+      }
+
+      return {
+        success: true,
+        message: "Vote cast successfully! Your verified vote has been recorded.",
+        competitionId: compId,
+        entryId
+      };
+    } catch {
+      rollbackVote();
+      return {
+        success: false,
+        message: "Unable to reach the server to verify your vote. Please try again."
+      };
+    }
   };
 
   // Vote for competition entry (backward compatibility)
