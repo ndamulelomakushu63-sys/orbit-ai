@@ -451,6 +451,13 @@ export const CreateVideoScreen: React.FC = () => {
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
   const publishMusicAudioRef = useRef<HTMLAudioElement>(null);
+  const publishInFlightRef = useRef(false);
+  const pendingPublishAttemptRef = useRef<{
+    mediaKey: string;
+    videoId: string;
+    uploadedVideoUrl?: string;
+    uploadedThumbnailUrl?: string;
+  } | null>(null);
 
   // Real user uploads (from videos & privateVideos belonging to signed-in user)
   const myUploadItems = useMemo<GalleryGridItem[]>(() => {
@@ -1858,7 +1865,7 @@ export const CreateVideoScreen: React.FC = () => {
   };
 
   const handlePublishPost = async () => {
-    if (isPublishing) return;
+    if (publishInFlightRef.current || isPublishing) return;
     const activeMediaUrl = exportedResult?.mediaUrl || rawMediaUrl;
     const activeType = exportedResult?.mediaType || mediaType;
     const activeDuration = exportedResult?.durationSeconds || mediaDurationHint;
@@ -1876,17 +1883,29 @@ export const CreateVideoScreen: React.FC = () => {
       return;
     }
 
+    publishInFlightRef.current = true;
     setIsPublishing(true);
     setUploadProgress(5);
-    setStatusMessage('Uploading post...');
+    setStatusMessage('Preparing post...');
     setErrorMessage(null);
 
     try {
+      const attemptKey = `${activeMediaUrl}|${visibility}|${selectedCompetitionId || ''}`;
+      if (!pendingPublishAttemptRef.current || pendingPublishAttemptRef.current.mediaKey !== attemptKey) {
+        const prefix = visibility === 'private' ? 'vid_priv' : 'vid_cx';
+        pendingPublishAttemptRef.current = {
+          mediaKey: attemptKey,
+          videoId: `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+        };
+      }
+      const attempt = pendingPublishAttemptRef.current;
+
       const activeComp = competitions.find((c) => c.id === selectedCompetitionId);
-      const thumbnailUrl =
-        customCoverUrl ||
-        exportedResult?.thumbnailDataUrl ||
-        (activeType === 'image' ? activeMediaUrl : await captureVideoThumbnail(activeMediaUrl));
+      const thumbnailUrl = attempt.uploadedThumbnailUrl
+        ? attempt.uploadedThumbnailUrl
+        : customCoverUrl ||
+          exportedResult?.thumbnailDataUrl ||
+          (activeType === 'image' ? activeMediaUrl : await captureVideoThumbnail(activeMediaUrl));
 
       const payload = {
         videoUrl: activeMediaUrl,
@@ -1911,7 +1930,11 @@ export const CreateVideoScreen: React.FC = () => {
         editorBakedAudio: Boolean(exportedResult?.editorBakedAudio),
         visibility,
         allowComments,
-        onUploadProgress: (pct: number) => setUploadProgress(pct)
+        idempotencyId: attempt.videoId,
+        existingVideoUrl: attempt.uploadedVideoUrl,
+        existingThumbnailUrl: attempt.uploadedThumbnailUrl,
+        onUploadProgress: (pct: number) => setUploadProgress(pct),
+        onStatusChange: (msg: string) => setStatusMessage(msg)
       };
 
       const publishResult =
@@ -1924,13 +1947,22 @@ export const CreateVideoScreen: React.FC = () => {
           : await publishVideo(payload);
 
       if (!publishResult?.success) {
+        if (publishResult?.uploadedVideoUrl) {
+          attempt.uploadedVideoUrl = publishResult.uploadedVideoUrl;
+        }
+        if (publishResult?.uploadedThumbnailUrl) {
+          attempt.uploadedThumbnailUrl = publishResult.uploadedThumbnailUrl;
+        }
         setErrorMessage(
           publishResult?.message || 'Could not publish right now. Please sign in and retry.'
         );
+        setStatusMessage(null);
         setIsPublishing(false);
+        publishInFlightRef.current = false;
         return;
       }
 
+      pendingPublishAttemptRef.current = null;
       setUploadProgress(100);
       setStatusMessage(visibility === 'private' ? 'Saved to Private!' : 'Published!');
 
@@ -1941,6 +1973,7 @@ export const CreateVideoScreen: React.FC = () => {
 
       setTimeout(() => {
         setIsPublishing(false);
+        publishInFlightRef.current = false;
         clearPendingCreateMedia(false);
         setTargetCompetitionForCreate(null);
         setSelectedSoundForCreate(null);
@@ -1948,7 +1981,9 @@ export const CreateVideoScreen: React.FC = () => {
       }, 450);
     } catch (err: any) {
       setErrorMessage(err?.message || 'Upload failed. Check your connection and retry.');
+      setStatusMessage(null);
       setIsPublishing(false);
+      publishInFlightRef.current = false;
     }
   };
 
@@ -2048,6 +2083,8 @@ export const CreateVideoScreen: React.FC = () => {
   const handleCloseCreate = () => {
     stopCameraStream();
     clearPendingCreateMedia(false);
+    pendingPublishAttemptRef.current = null;
+    publishInFlightRef.current = false;
     lastSyncedPendingKeyRef.current = '';
     setPreviewItems([]);
     setTargetCompetitionForCreate(null);
@@ -3776,10 +3813,17 @@ export const CreateVideoScreen: React.FC = () => {
               variant="overlay"
               theme="light"
               showWordmark
-              label={`${statusMessage || 'Publishing...'} (${uploadProgress}%)`}
-              timeoutMs={45000}
-              onRetry={handlePublishPost}
-              onSkip={() => setIsPublishing(false)}
+              label={`${statusMessage || 'Uploading & processing...'} (${uploadProgress}%)`}
+              timeoutMs={180000}
+              onRetry={() => {
+                publishInFlightRef.current = false;
+                setIsPublishing(false);
+                void handlePublishPost();
+              }}
+              onSkip={() => {
+                publishInFlightRef.current = false;
+                setIsPublishing(false);
+              }}
               skipLabel="Cancel"
             />
           )}

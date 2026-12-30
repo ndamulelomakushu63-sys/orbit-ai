@@ -236,8 +236,18 @@ interface CreatorXContextType {
     editorPreset?: string;
     editorBakedAudio?: boolean;
     allowComments?: boolean;
+    idempotencyId?: string;
+    existingVideoUrl?: string;
+    existingThumbnailUrl?: string;
     onUploadProgress?: (pct: number) => void;
-  }) => Promise<{ success: boolean; videoId: string; message?: string }>;
+    onStatusChange?: (status: string) => void;
+  }) => Promise<{
+    success: boolean;
+    videoId: string;
+    uploadedVideoUrl?: string;
+    uploadedThumbnailUrl?: string;
+    message?: string;
+  }>;
   publishDraft: (draftId: string) => Promise<{ success: boolean; videoId?: string; message: string }>;
   deleteDraft: (draftId: string) => void;
   deleteVideo: (videoId: string) => void;
@@ -323,8 +333,19 @@ interface CreatorXContextType {
     isOriginalAudio?: boolean;
     visibility?: 'public' | 'followers' | 'private';
     allowComments?: boolean;
+    idempotencyId?: string;
+    existingVideoUrl?: string;
+    existingThumbnailUrl?: string;
     onUploadProgress?: (pct: number) => void;
-  }) => Promise<{ success: boolean; videoId: string; entryId?: string; message: string }>;
+    onStatusChange?: (status: string) => void;
+  }) => Promise<{
+    success: boolean;
+    videoId: string;
+    entryId?: string;
+    uploadedVideoUrl?: string;
+    uploadedThumbnailUrl?: string;
+    message: string;
+  }>;
 
   // Auth Integration
   currentUser: UserProfile | null;
@@ -2524,6 +2545,34 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   };
 
+  const CREATOR_VIDEOS_BUCKET = 'creator-videos';
+
+  const ensureCreatorVideosBucketServerSide = async (token?: string | null): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/creator/content', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ action: 'ensure_storage_bucket', item: { bucket: CREATOR_VIDEOS_BUCKET } })
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        error: data?.error || `Storage bucket "${CREATOR_VIDEOS_BUCKET}" could not be created automatically (HTTP ${res.status}).`
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: err?.message || `Could not reach server to initialize "${CREATOR_VIDEOS_BUCKET}" bucket.`
+      };
+    }
+  };
+
   // Upload local blob/data/File media strictly to Supabase Storage `creator-videos` (with local Express fallback ONLY when running offline on localhost dev)
   const uploadCreatorMedia = async (
     mediaUrl: string | Blob,
@@ -2566,6 +2615,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       ? 'jpg'
       : mime.includes('webp')
       ? 'webp'
+      : mime.includes('gif')
+      ? 'gif'
       : mime.includes('webm')
       ? 'webm'
       : mime.includes('quicktime')
@@ -2600,54 +2651,86 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const encodedPath = storagePath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
       onProgress?.(8);
 
-      await new Promise<void>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', `${supabaseUrl}/storage/v1/object/creator-videos/${encodedPath}`, true);
-        xhr.setRequestHeader('apikey', supabaseAnonKey);
-        xhr.setRequestHeader('Authorization', `Bearer ${storageToken}`);
-        xhr.setRequestHeader('x-upsert', 'true');
-        if (mime) {
-          xhr.setRequestHeader('Content-Type', mime);
+      const performUpload = () =>
+        new Promise<{ ok: boolean; status: number; message: string; isBucketMissing: boolean }>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', `${supabaseUrl}/storage/v1/object/${CREATOR_VIDEOS_BUCKET}/${encodedPath}`, true);
+          xhr.timeout = 180_000;
+          xhr.setRequestHeader('apikey', supabaseAnonKey);
+          xhr.setRequestHeader('Authorization', `Bearer ${storageToken}`);
+          xhr.setRequestHeader('x-upsert', 'true');
+          if (mime) {
+            xhr.setRequestHeader('Content-Type', mime);
+          }
+
+          xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable && evt.total > 0) {
+              const pct = Math.min(95, Math.max(10, Math.round((evt.loaded / evt.total) * 90) + 5));
+              onProgress?.(pct);
+            }
+          };
+
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              onProgress?.(98);
+              resolve({ ok: true, status: xhr.status, message: '', isBucketMissing: false });
+              return;
+            }
+            let msg = `Storage upload failed (HTTP ${xhr.status})`;
+            let code = '';
+            try {
+              const parsed = JSON.parse(xhr.responseText);
+              msg = parsed?.message || parsed?.error || msg;
+              code = String(parsed?.code || parsed?.error || '');
+            } catch {}
+            const lowerMsg = msg.toLowerCase();
+            const isBucketMissing =
+              lowerMsg.includes('bucket not found') ||
+              code.toLowerCase() === 'nosuchbucket' ||
+              (xhr.status === 404 && lowerMsg.includes('bucket'));
+            resolve({ ok: false, status: xhr.status, message: msg, isBucketMissing });
+          };
+
+          xhr.onerror = () => reject(new Error('Network error while uploading media to Supabase Storage.'));
+          xhr.ontimeout = () => reject(new Error('Upload timed out. Check your connection and retry.'));
+          xhr.send(blob);
+        });
+
+      let uploadRes = await performUpload();
+
+      // Auto-bootstrap missing `creator-videos` bucket once via authenticated server endpoint (if service_role is configured)
+      if (!uploadRes.ok && uploadRes.isBucketMissing) {
+        const ensureRes = await ensureCreatorVideosBucketServerSide(authSessionToken || storageToken);
+        if (ensureRes.ok) {
+          uploadRes = await performUpload();
+        } else {
+          throw new Error(
+            `Supabase Storage upload failed: Bucket "${CREATOR_VIDEOS_BUCKET}" not found. Run creatorx_storage_buckets_migration.sql in your Supabase SQL Editor to create the "${CREATOR_VIDEOS_BUCKET}" bucket and retry.`
+          );
         }
+      }
 
-        xhr.upload.onprogress = (evt) => {
-          if (evt.lengthComputable && evt.total > 0) {
-            const pct = Math.min(95, Math.max(10, Math.round((evt.loaded / evt.total) * 90) + 5));
-            onProgress?.(pct);
-          }
-        };
+      if (!uploadRes.ok) {
+        const lowerMsg = uploadRes.message.toLowerCase();
+        if (uploadRes.isBucketMissing) {
+          throw new Error(
+            `Supabase Storage upload failed: Bucket "${CREATOR_VIDEOS_BUCKET}" not found. Run creatorx_storage_buckets_migration.sql in your Supabase SQL Editor and retry.`
+          );
+        }
+        if (
+          uploadRes.status === 401 ||
+          uploadRes.status === 403 ||
+          lowerMsg.includes('row-level security') ||
+          lowerMsg.includes('unauthorized')
+        ) {
+          throw new Error(
+            `Supabase Storage permission error (${uploadRes.message}). Please sign out and sign in again, then retry.`
+          );
+        }
+        throw new Error(`Supabase Storage upload failed: ${uploadRes.message}`);
+      }
 
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            onProgress?.(98);
-            resolve();
-            return;
-          }
-          let msg = `Storage upload failed (HTTP ${xhr.status})`;
-          try {
-            const parsed = JSON.parse(xhr.responseText);
-            msg = parsed?.message || parsed?.error || msg;
-          } catch {}
-          if (
-            xhr.status === 401 ||
-            xhr.status === 403 ||
-            msg.toLowerCase().includes('row-level security') ||
-            msg.toLowerCase().includes('unauthorized')
-          ) {
-            reject(
-              new Error(`Supabase Storage permission error (${msg}). Please sign out and sign in again, then retry.`)
-            );
-            return;
-          }
-          reject(new Error(`Supabase Storage upload failed: ${msg}`));
-        };
-
-        xhr.onerror = () => reject(new Error('Network error while uploading media to Supabase Storage.'));
-        xhr.ontimeout = () => reject(new Error('Upload timed out. Check your connection and retry.'));
-        xhr.send(blob);
-      });
-
-      const { data: pub } = storageClient.storage.from('creator-videos').getPublicUrl(storagePath);
+      const { data: pub } = storageClient.storage.from(CREATOR_VIDEOS_BUCKET).getPublicUrl(storagePath);
       if (!pub?.publicUrl) {
         throw new Error('Media uploaded to Supabase Storage, but public URL could not be resolved.');
       }
@@ -2791,35 +2874,66 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     editorPreset?: string;
     editorBakedAudio?: boolean;
     allowComments?: boolean;
+    idempotencyId?: string;
+    existingVideoUrl?: string;
+    existingThumbnailUrl?: string;
     onUploadProgress?: (pct: number) => void;
-  }): Promise<{ success: boolean; videoId: string; message?: string }> => {
+    onStatusChange?: (status: string) => void;
+  }): Promise<{
+    success: boolean;
+    videoId: string;
+    uploadedVideoUrl?: string;
+    uploadedThumbnailUrl?: string;
+    message?: string;
+  }> => {
     if (!currentUser || currentUser.uid.startsWith('guest_')) {
       openAuthModal('login');
       return { success: false, videoId: '', message: 'Please sign in to save private videos to your Creator X library.' };
     }
-    const newVideoId = `vid_priv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const newVideoId =
+      data.idempotencyId && data.idempotencyId.trim().length > 0
+        ? data.idempotencyId.trim()
+        : `vid_priv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const activeUid = currentUser.uid;
     const activeUsername = currentUser.username || 'creator';
     const activeName = currentUser.name || 'Creator X User';
     const activeAvatar = currentUser.avatarUrl || '/avatar-default.svg';
 
     const defaultExt = data.mediaType === 'image' ? 'jpg' : 'webm';
-    let persistedVideoUrl = '';
-    let persistedThumbUrl: string | undefined;
+    let persistedVideoUrl =
+      data.existingVideoUrl && !data.existingVideoUrl.startsWith('blob:') && !data.existingVideoUrl.startsWith('data:')
+        ? data.existingVideoUrl
+        : '';
+    let persistedThumbUrl: string | undefined =
+      data.existingThumbnailUrl &&
+      !data.existingThumbnailUrl.startsWith('blob:') &&
+      !data.existingThumbnailUrl.startsWith('data:')
+        ? data.existingThumbnailUrl
+        : undefined;
 
     try {
-      persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, (p) => {
-        data.onUploadProgress?.(Math.min(78, Math.round(p * 0.78)));
-      });
-      persistedThumbUrl = data.thumbnailUrl
-        ? await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg')
-        : data.mediaType === 'image'
-        ? persistedVideoUrl
-        : undefined;
+      if (!persistedVideoUrl) {
+        data.onStatusChange?.(data.mediaType === 'image' ? 'Uploading photo...' : 'Uploading video...');
+        persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, (p) => {
+          data.onUploadProgress?.(Math.min(78, Math.round(p * 0.78)));
+        });
+      } else {
+        data.onUploadProgress?.(78);
+      }
+      if (!persistedThumbUrl) {
+        if (data.thumbnailUrl) {
+          data.onStatusChange?.('Uploading cover...');
+          persistedThumbUrl = await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg');
+        } else if (data.mediaType === 'image') {
+          persistedThumbUrl = persistedVideoUrl;
+        }
+      }
     } catch (uploadErr: any) {
       return {
         success: false,
-        videoId: '',
+        videoId: newVideoId,
+        uploadedVideoUrl: persistedVideoUrl || undefined,
+        uploadedThumbnailUrl: persistedThumbUrl,
         message: uploadErr?.message || 'Media upload failed. Please try again.'
       };
     }
@@ -2827,11 +2941,12 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!persistedVideoUrl || persistedVideoUrl.startsWith('blob:')) {
       return {
         success: false,
-        videoId: '',
+        videoId: newVideoId,
         message: 'Media upload did not return a persistent URL. Please retry.'
       };
     }
 
+    data.onStatusChange?.('Saving private post...');
     data.onUploadProgress?.(85);
 
     const privateVideo: CreatorVideo = {
@@ -2848,7 +2963,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       hashtags: data.hashtags,
       category: data.category || 'general',
       arenaCategory: data.arenaCategory || null,
-      competitionId: data.competitionId || null,
+      competitionId: null,
       likesCount: 0,
       commentsCount: 0,
       sharesCount: 0,
@@ -2893,22 +3008,29 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         sound_id: privateVideo.soundId || null,
         sound_title: privateVideo.soundTitle || null,
         sound_artist: privateVideo.soundArtist || null,
+        duration_seconds: privateVideo.durationSeconds,
+        aspect_ratio: privateVideo.aspectRatio,
         visibility: 'private',
         is_sample: false
       };
-      let { error: dbErr } = await dbClient.from('creator_videos').insert({
-        ...basePayload,
-        media_type: privateVideo.mediaType || 'video',
-        allow_comments: privateVideo.allowComments ?? true,
-        sound_cover_url: privateVideo.soundCoverUrl || null,
-        sound_audio_url: privateVideo.soundAudioUrl || null,
-        sound_trim_start: privateVideo.soundTrimStart ?? 0,
-        original_audio_volume: privateVideo.originalAudioVolume ?? 100,
-        music_volume: privateVideo.musicVolume ?? 70,
-        editor_baked_audio: Boolean(privateVideo.editorBakedAudio)
-      });
+      let { error: dbErr } = await dbClient
+        .from('creator_videos')
+        .upsert(
+          {
+            ...basePayload,
+            media_type: privateVideo.mediaType || 'video',
+            allow_comments: privateVideo.allowComments ?? true,
+            sound_cover_url: privateVideo.soundCoverUrl || null,
+            sound_audio_url: privateVideo.soundAudioUrl || null,
+            sound_trim_start: privateVideo.soundTrimStart ?? 0,
+            original_audio_volume: privateVideo.originalAudioVolume ?? 100,
+            music_volume: privateVideo.musicVolume ?? 70,
+            editor_baked_audio: Boolean(privateVideo.editorBakedAudio)
+          },
+          { onConflict: 'id' }
+        );
       if (dbErr && (dbErr.code === '42703' || dbErr.code === 'PGRST204' || dbErr.message?.toLowerCase().includes('column'))) {
-        ({ error: dbErr } = await dbClient.from('creator_videos').insert(basePayload));
+        ({ error: dbErr } = await dbClient.from('creator_videos').upsert(basePayload, { onConflict: 'id' }));
       }
       if (!dbErr) {
         savedToDb = true;
@@ -2925,12 +3047,23 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     if (!savedToDb) {
-      return { success: false, videoId: '', message: dbErrorMsg };
+      return {
+        success: false,
+        videoId: newVideoId,
+        uploadedVideoUrl: persistedVideoUrl,
+        uploadedThumbnailUrl: persistedThumbUrl,
+        message: dbErrorMsg
+      };
     }
 
     data.onUploadProgress?.(100);
-    setPrivateVideos(prev => [privateVideo, ...prev]);
-    return { success: true, videoId: newVideoId };
+    setPrivateVideos(prev => (prev.some(v => v.id === privateVideo.id) ? prev : [privateVideo, ...prev]));
+    return {
+      success: true,
+      videoId: newVideoId,
+      uploadedVideoUrl: persistedVideoUrl,
+      uploadedThumbnailUrl: persistedThumbUrl
+    };
   };
 
   // Publish Draft
@@ -3942,8 +4075,19 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     isOriginalAudio?: boolean;
     visibility?: 'public' | 'followers' | 'private';
     allowComments?: boolean;
+    idempotencyId?: string;
+    existingVideoUrl?: string;
+    existingThumbnailUrl?: string;
     onUploadProgress?: (pct: number) => void;
-  }): Promise<{ success: boolean; videoId: string; entryId?: string; message: string }> => {
+    onStatusChange?: (status: string) => void;
+  }): Promise<{
+    success: boolean;
+    videoId: string;
+    entryId?: string;
+    uploadedVideoUrl?: string;
+    uploadedThumbnailUrl?: string;
+    message: string;
+  }> => {
     if (!currentUser || currentUser.uid.startsWith('guest_')) {
       openAuthModal('login');
       return {
@@ -3953,29 +4097,50 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
     }
 
-    const newVideoId = `vid_cx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const newVideoId =
+      data.idempotencyId && data.idempotencyId.trim().length > 0
+        ? data.idempotencyId.trim()
+        : `vid_cx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const activeUid = currentUser.uid;
     const activeUsername = currentUser.username || 'creator';
     const activeName = currentUser.name || 'Creator X User';
     const activeAvatar = currentUser.avatarUrl || '/avatar-default.svg';
 
     const defaultExt = data.mediaType === 'image' ? 'jpg' : 'webm';
-    let persistedVideoUrl = '';
-    let persistedThumbUrl: string | undefined;
+    let persistedVideoUrl =
+      data.existingVideoUrl && !data.existingVideoUrl.startsWith('blob:') && !data.existingVideoUrl.startsWith('data:')
+        ? data.existingVideoUrl
+        : '';
+    let persistedThumbUrl: string | undefined =
+      data.existingThumbnailUrl &&
+      !data.existingThumbnailUrl.startsWith('blob:') &&
+      !data.existingThumbnailUrl.startsWith('data:')
+        ? data.existingThumbnailUrl
+        : undefined;
 
     try {
-      persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, (p) => {
-        data.onUploadProgress?.(Math.min(78, Math.round(p * 0.78)));
-      });
-      persistedThumbUrl = data.thumbnailUrl
-        ? await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg')
-        : data.mediaType === 'image'
-        ? persistedVideoUrl
-        : undefined;
+      if (!persistedVideoUrl) {
+        data.onStatusChange?.(data.mediaType === 'image' ? 'Uploading photo...' : 'Uploading video...');
+        persistedVideoUrl = await uploadCreatorMedia(data.videoUrl, newVideoId, defaultExt, (p) => {
+          data.onUploadProgress?.(Math.min(78, Math.round(p * 0.78)));
+        });
+      } else {
+        data.onUploadProgress?.(78);
+      }
+      if (!persistedThumbUrl) {
+        if (data.thumbnailUrl) {
+          data.onStatusChange?.('Uploading cover...');
+          persistedThumbUrl = await uploadCreatorMedia(data.thumbnailUrl, `${newVideoId}_thumb`, 'jpg');
+        } else if (data.mediaType === 'image') {
+          persistedThumbUrl = persistedVideoUrl;
+        }
+      }
     } catch (uploadErr: any) {
       return {
         success: false,
-        videoId: '',
+        videoId: newVideoId,
+        uploadedVideoUrl: persistedVideoUrl || undefined,
+        uploadedThumbnailUrl: persistedThumbUrl,
         message: uploadErr?.message || 'Upload failed. Please verify your connection and retry.'
       };
     }
@@ -3983,11 +4148,12 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!persistedVideoUrl || persistedVideoUrl.startsWith('blob:')) {
       return {
         success: false,
-        videoId: '',
+        videoId: newVideoId,
         message: 'Media upload did not return a valid storage URL. Please try again.'
       };
     }
 
+    data.onStatusChange?.('Processing & saving post...');
     data.onUploadProgress?.(85);
     const resolvedVisibility = data.visibility || 'public';
 
@@ -4005,7 +4171,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       hashtags: data.hashtags,
       category: data.category || 'general',
       arenaCategory: data.arenaCategory || null,
-      competitionId: data.competitionId || null,
+      competitionId: resolvedVisibility === 'private' ? null : data.competitionId || null,
       likesCount: 0,
       commentsCount: 0,
       sharesCount: 0,
@@ -4059,19 +4225,24 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         aspect_ratio: newVideo.aspectRatio,
         is_sample: false
       };
-      let { error: vidErr } = await dbClient.from('creator_videos').insert({
-        ...basePayload,
-        media_type: newVideo.mediaType || 'video',
-        allow_comments: newVideo.allowComments ?? true,
-        sound_cover_url: newVideo.soundCoverUrl || null,
-        sound_audio_url: newVideo.soundAudioUrl || null,
-        sound_trim_start: newVideo.soundTrimStart ?? 0,
-        original_audio_volume: newVideo.originalAudioVolume ?? 100,
-        music_volume: newVideo.musicVolume ?? 75,
-        editor_baked_audio: newVideo.editorBakedAudio ?? false
-      });
+      let { error: vidErr } = await dbClient
+        .from('creator_videos')
+        .upsert(
+          {
+            ...basePayload,
+            media_type: newVideo.mediaType || 'video',
+            allow_comments: newVideo.allowComments ?? true,
+            sound_cover_url: newVideo.soundCoverUrl || null,
+            sound_audio_url: newVideo.soundAudioUrl || null,
+            sound_trim_start: newVideo.soundTrimStart ?? 0,
+            original_audio_volume: newVideo.originalAudioVolume ?? 100,
+            music_volume: newVideo.musicVolume ?? 75,
+            editor_baked_audio: newVideo.editorBakedAudio ?? false
+          },
+          { onConflict: 'id' }
+        );
       if (vidErr && (vidErr.code === '42703' || vidErr.code === 'PGRST204' || vidErr.message?.toLowerCase().includes('column'))) {
-        ({ error: vidErr } = await dbClient.from('creator_videos').insert(basePayload));
+        ({ error: vidErr } = await dbClient.from('creator_videos').upsert(basePayload, { onConflict: 'id' }));
       }
       if (!vidErr) {
         savedVideoToDb = true;
@@ -4091,7 +4262,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!savedVideoToDb) {
       return {
         success: false,
-        videoId: '',
+        videoId: newVideoId,
+        uploadedVideoUrl: persistedVideoUrl,
+        uploadedThumbnailUrl: persistedThumbUrl,
         message: `Your media uploaded, but saving the post to the database failed: ${videoDbErrMsg}`
       };
     }
@@ -4101,8 +4274,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     let createdEntryId: string | undefined;
     let newEntry: CompetitionEntry | null = null;
 
-    if (data.competitionId) {
-      const entryId = `entry_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    if (data.competitionId && resolvedVisibility !== 'private') {
+      data.onStatusChange?.('Submitting to Arena...');
+      const entryId = `entry_${newVideoId}`;
       createdEntryId = entryId;
       newEntry = {
         id: entryId,
@@ -4126,21 +4300,26 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       let savedEntryToDb = false;
       let entryDbErrMsg = '';
       if (supabaseReachable && accessToken) {
-        const { error: entryErr } = await dbClient.from('competition_entries').insert({
-          id: newEntry.id,
-          competition_id: newEntry.competitionId,
-          video_id: newEntry.videoId,
-          creator_id: currentUser.uid,
-          creator_username: newEntry.creatorUsername,
-          creator_name: newEntry.creatorName,
-          creator_avatar: newEntry.creatorAvatar,
-          video_url: newEntry.videoUrl,
-          thumbnail_url: newEntry.thumbnailUrl || null,
-          title: newEntry.title,
-          caption: newEntry.caption,
-          votes_count: 0,
-          status: 'approved'
-        });
+        const { error: entryErr } = await dbClient
+          .from('competition_entries')
+          .upsert(
+            {
+              id: newEntry.id,
+              competition_id: newEntry.competitionId,
+              video_id: newEntry.videoId,
+              creator_id: currentUser.uid,
+              creator_username: newEntry.creatorUsername,
+              creator_name: newEntry.creatorName,
+              creator_avatar: newEntry.creatorAvatar,
+              video_url: newEntry.videoUrl,
+              thumbnail_url: newEntry.thumbnailUrl || null,
+              title: newEntry.title,
+              caption: newEntry.caption,
+              votes_count: 0,
+              status: 'approved'
+            },
+            { onConflict: 'id' }
+          );
         if (!entryErr) {
           savedEntryToDb = true;
         } else {
@@ -4159,6 +4338,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return {
           success: false,
           videoId: newVideoId,
+          uploadedVideoUrl: persistedVideoUrl,
+          uploadedThumbnailUrl: persistedThumbUrl,
           message: `Post saved, but submitting to the Arena failed: ${entryDbErrMsg}`
         };
       }
@@ -4167,9 +4348,9 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     data.onUploadProgress?.(100);
 
     if (resolvedVisibility === 'private') {
-      setPrivateVideos(prev => [newVideo, ...prev]);
+      setPrivateVideos(prev => (prev.some(v => v.id === newVideo.id) ? prev : [newVideo, ...prev]));
     } else {
-      setVideos(prev => [newVideo, ...prev]);
+      setVideos(prev => (prev.some(v => v.id === newVideo.id) ? prev : [newVideo, ...prev]));
     }
 
     if (data.soundId) {
@@ -4178,7 +4359,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     if (newEntry && data.competitionId) {
-      setCompetitionEntries(prev => [newEntry!, ...prev]);
+      setCompetitionEntries(prev => (prev.some(e => e.id === newEntry!.id) ? prev : [newEntry!, ...prev]));
       setCompetitions(prev => prev.map(c => {
         if (c.id === data.competitionId) {
           return { ...c, entriesCount: (c.entriesCount || 0) + 1 };
@@ -4191,6 +4372,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       success: true,
       videoId: newVideoId,
       entryId: createdEntryId,
+      uploadedVideoUrl: persistedVideoUrl,
+      uploadedThumbnailUrl: persistedThumbUrl,
       message: "Published successfully! It is now live in the Creator X feed."
     };
   };

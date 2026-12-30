@@ -496,6 +496,31 @@ function isUnknownColumnDbError(err: any): boolean {
   );
 }
 
+const CREATOR_VIDEOS_BUCKET = 'creator-videos';
+const CREATOR_VIDEOS_MAX_BYTES = 104857600; // 100 MB
+const CREATOR_VIDEOS_ALLOWED_MIMES = [
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/ogg',
+  'video/x-m4v',
+  'video/3gpp',
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif'
+];
+
+function isValidPersistedMediaUrl(url: string): boolean {
+  const clean = (url || '').trim();
+  if (!clean) return false;
+  if (clean.startsWith('blob:') || clean.startsWith('data:') || clean.toLowerCase().startsWith('javascript:')) {
+    return false;
+  }
+  return clean.startsWith('https://') || clean.startsWith('http://') || clean.startsWith('/');
+}
+
 function mapVideoRow(row: any) {
   return {
     id: String(row.id),
@@ -505,7 +530,13 @@ function mapVideoRow(row: any) {
     creatorAvatar: String(row.creator_avatar || row.creatorAvatar || ''),
     videoUrl: String(row.video_url || row.videoUrl || ''),
     thumbnailUrl: String(row.thumbnail_url || row.thumbnailUrl || '/og-creatorx.svg'),
-    mediaType: row.media_type === 'photo' || row.mediaType === 'photo' ? 'photo' : 'video',
+    mediaType:
+      row.media_type === 'image' ||
+      row.mediaType === 'image' ||
+      row.media_type === 'photo' ||
+      row.mediaType === 'photo'
+        ? 'image'
+        : 'video',
     caption: String(row.caption || ''),
     hashtags: Array.isArray(row.hashtags) ? row.hashtags : [],
     soundId: row.sound_id || row.soundId || undefined,
@@ -1924,7 +1955,60 @@ async function handleCreatorContent(req: any, res: any) {
 
       let privateVideos: any[] = [];
       let drafts: any[] = [];
+      let mergedVideos = slicedVideos;
       if (authenticatedUid && (!requestedCreatorId || requestedCreatorId === authenticatedUid)) {
+        // Include authenticated user's own followers-only posts (and followed creators' followers-only posts)
+        if (safeOffset === 0) {
+          try {
+            const { data: ownFollowersRows } = await dbClient
+              .from('creator_videos')
+              .select('*')
+              .eq('creator_id', authenticatedUid)
+              .eq('visibility', 'followers')
+              .eq('is_sample', false)
+              .order('created_at', { ascending: false })
+              .limit(40);
+
+            let followedIds: string[] = [];
+            try {
+              const { data: followRows } = await dbClient
+                .from('creator_follows')
+                .select('creator_id')
+                .eq('follower_id', authenticatedUid)
+                .limit(200);
+              followedIds = (followRows || [])
+                .map((r: any) => String(r?.creator_id || '').trim())
+                .filter(Boolean);
+            } catch {}
+
+            let followedFollowersRows: any[] = [];
+            if (followedIds.length > 0) {
+              const { data: ffRows } = await dbClient
+                .from('creator_videos')
+                .select('*')
+                .in('creator_id', followedIds)
+                .eq('visibility', 'followers')
+                .eq('is_sample', false)
+                .order('created_at', { ascending: false })
+                .limit(40);
+              followedFollowersRows = ffRows || [];
+            }
+
+            const followersMapped = [...(ownFollowersRows || []), ...followedFollowersRows]
+              .filter((r: any) => !r.is_sample)
+              .map(mapVideoRow);
+            if (followersMapped.length > 0) {
+              const seenIds = new Set(mergedVideos.map((v: any) => v.id));
+              const additions = followersMapped.filter((v: any) => !seenIds.has(v.id));
+              if (additions.length > 0) {
+                mergedVideos = [...mergedVideos, ...additions].sort(
+                  (a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+                );
+              }
+            }
+          } catch {}
+        }
+
         const { data: priv } = await dbClient
           .from('creator_videos')
           .select('*')
@@ -1947,7 +2031,7 @@ async function handleCreatorContent(req: any, res: any) {
 
       return res.json({
         success: true,
-        videos: slicedVideos,
+        videos: mergedVideos,
         hasMore,
         nextOffset,
         privateVideos,
@@ -1972,15 +2056,75 @@ async function handleCreatorContent(req: any, res: any) {
     }
 
     try {
-      if (action === 'publish_video' || action === 'save_private') {
+      if (action === 'ensure_storage_bucket') {
+        const targetBucket =
+          typeof item.bucket === 'string' && item.bucket.trim() === CREATOR_VIDEOS_BUCKET
+            ? CREATOR_VIDEOS_BUCKET
+            : CREATOR_VIDEOS_BUCKET;
+        if (!serviceRoleKey || !supabase) {
+          return res.status(503).json({
+            success: false,
+            code: 'SERVICE_ROLE_MISSING',
+            bucket: targetBucket,
+            error: `Storage bucket "${targetBucket}" does not exist and SUPABASE_SERVICE_ROLE_KEY is not configured on the server. Run creatorx_storage_buckets_migration.sql in your Supabase SQL Editor.`
+          });
+        }
+        const { data: existingBucket, error: getErr } = await supabase.storage.getBucket(targetBucket);
+        if (existingBucket && !getErr) {
+          return res.json({ success: true, bucket: targetBucket, created: false });
+        }
+        const { error: createErr } = await supabase.storage.createBucket(targetBucket, {
+          public: true,
+          fileSizeLimit: CREATOR_VIDEOS_MAX_BYTES,
+          allowedMimeTypes: CREATOR_VIDEOS_ALLOWED_MIMES
+        });
+        if (createErr) {
+          const msg = (createErr.message || '').toLowerCase();
+          if (msg.includes('already exists') || msg.includes('duplicate')) {
+            return res.json({ success: true, bucket: targetBucket, created: false });
+          }
+          return res.status(500).json({
+            success: false,
+            code: 'BUCKET_CREATE_FAILED',
+            bucket: targetBucket,
+            error: createErr.message || `Could not create Supabase Storage bucket "${targetBucket}".`
+          });
+        }
+        return res.json({ success: true, bucket: targetBucket, created: true });
+      } else if (action === 'publish_video' || action === 'save_private') {
         const cleanVideoUrl = typeof item.videoUrl === 'string' ? item.videoUrl.trim() : '';
-        if (!cleanVideoUrl || cleanVideoUrl.startsWith('blob:')) {
+        if (!isValidPersistedMediaUrl(cleanVideoUrl)) {
           return res.status(400).json({
             success: false,
             error: 'Media file must be uploaded to storage before saving to the database.'
           });
         }
-        const visibility = action === 'save_private' ? 'private' : item.visibility || 'public';
+        if (item.id) {
+          const { data: existingRow } = await dbClient
+            .from('creator_videos')
+            .select('id, creator_id')
+            .eq('id', String(item.id))
+            .maybeSingle();
+          if (existingRow?.creator_id && String(existingRow.creator_id) !== authenticatedUid) {
+            return res.status(403).json({
+              success: false,
+              code: 'FORBIDDEN_NOT_OWNER',
+              error: 'You do not have permission to modify another creator’s post.'
+            });
+          }
+        }
+        const allowedVisibility = ['public', 'followers', 'private'];
+        const requestedVis = typeof item.visibility === 'string' ? item.visibility.toLowerCase() : 'public';
+        const visibility =
+          action === 'save_private'
+            ? 'private'
+            : allowedVisibility.includes(requestedVis)
+            ? requestedVis
+            : 'public';
+        const cleanThumb =
+          typeof item.thumbnailUrl === 'string' && isValidPersistedMediaUrl(item.thumbnailUrl)
+            ? item.thumbnailUrl.trim()
+            : '/og-creatorx.svg';
         const basePayload = {
           id: item.id,
           creator_id: authenticatedUid,
@@ -1988,12 +2132,12 @@ async function handleCreatorContent(req: any, res: any) {
           creator_username: item.creatorUsername || 'creator',
           creator_avatar: item.creatorAvatar || '',
           video_url: cleanVideoUrl,
-          thumbnail_url: item.thumbnailUrl || '/og-creatorx.svg',
+          thumbnail_url: cleanThumb,
           caption: item.caption || '',
           hashtags: Array.isArray(item.hashtags) ? item.hashtags : [],
           category: item.category || 'general',
           arena_category: item.arenaCategory || null,
-          competition_id: item.competitionId || null,
+          competition_id: visibility === 'private' ? null : item.competitionId || null,
           visibility,
           sound_id: item.soundId || null,
           sound_title: item.soundTitle || null,
@@ -2006,7 +2150,7 @@ async function handleCreatorContent(req: any, res: any) {
         };
         const fullPayload = {
           ...basePayload,
-          media_type: item.mediaType || 'video',
+          media_type: item.mediaType === 'image' || item.mediaType === 'photo' ? 'image' : 'video',
           sound_cover_url: item.soundCoverUrl || null,
           sound_audio_url: item.soundAudioUrl || null,
           sound_trim_start: Number(item.soundTrimStart || 0),
@@ -2029,11 +2173,25 @@ async function handleCreatorContent(req: any, res: any) {
         }
       } else if (action === 'add_entry') {
         const cleanVideoUrl = typeof item.videoUrl === 'string' ? item.videoUrl.trim() : '';
-        if (!cleanVideoUrl || cleanVideoUrl.startsWith('blob:')) {
+        if (!isValidPersistedMediaUrl(cleanVideoUrl)) {
           return res.status(400).json({
             success: false,
             error: 'Entry media must be uploaded to storage before submitting.'
           });
+        }
+        if (item.id) {
+          const { data: existingEntry } = await dbClient
+            .from('competition_entries')
+            .select('id, creator_id')
+            .eq('id', String(item.id))
+            .maybeSingle();
+          if (existingEntry?.creator_id && String(existingEntry.creator_id) !== authenticatedUid) {
+            return res.status(403).json({
+              success: false,
+              code: 'FORBIDDEN_NOT_OWNER',
+              error: 'You do not have permission to modify another creator’s entry.'
+            });
+          }
         }
         const { error: entryErr } = await dbClient.from('competition_entries').upsert({
           id: item.id,
@@ -2044,7 +2202,10 @@ async function handleCreatorContent(req: any, res: any) {
           creator_username: item.creatorUsername || 'creator',
           creator_avatar: item.creatorAvatar || '',
           video_url: cleanVideoUrl,
-          thumbnail_url: item.thumbnailUrl || '/og-creatorx.svg',
+          thumbnail_url:
+            typeof item.thumbnailUrl === 'string' && isValidPersistedMediaUrl(item.thumbnailUrl)
+              ? item.thumbnailUrl.trim()
+              : '/og-creatorx.svg',
           title: item.title || 'Competition Entry',
           caption: item.caption || '',
           votes_count: 0,

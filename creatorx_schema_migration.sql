@@ -558,13 +558,34 @@ GRANT ALL ON TABLE public.creator_videos, public.video_comments, public.video_li
 -- ====================================================
 -- STORAGE BUCKET POLICIES (Creator Videos, Avatars & Music)
 -- ====================================================
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('creator-videos', 'creator-videos', true)
-ON CONFLICT (id) DO NOTHING;
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'creator-videos',
+  'creator-videos',
+  true,
+  104857600,
+  ARRAY[
+    'video/mp4', 'video/webm', 'video/quicktime', 'video/ogg', 'video/x-m4v', 'video/3gpp',
+    'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'
+  ]
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
 
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('creator-avatars', 'creator-avatars', true)
-ON CONFLICT (id) DO NOTHING;
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'creator-avatars',
+  'creator-avatars',
+  true,
+  10485760,
+  ARRAY['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
 
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
@@ -590,6 +611,18 @@ CREATE POLICY "Creator media publicly readable" ON storage.objects
 DROP POLICY IF EXISTS "Users upload own creator media" ON storage.objects;
 CREATE POLICY "Users upload own creator media" ON storage.objects
   FOR INSERT WITH CHECK (
+    bucket_id IN ('creator-videos', 'creator-avatars', 'creator-music')
+    AND auth.role() = 'authenticated'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "Users update own creator media" ON storage.objects;
+CREATE POLICY "Users update own creator media" ON storage.objects
+  FOR UPDATE USING (
+    bucket_id IN ('creator-videos', 'creator-avatars', 'creator-music')
+    AND auth.role() = 'authenticated'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  ) WITH CHECK (
     bucket_id IN ('creator-videos', 'creator-avatars', 'creator-music')
     AND auth.role() = 'authenticated'
     AND (storage.foldername(name))[1] = auth.uid()::text
