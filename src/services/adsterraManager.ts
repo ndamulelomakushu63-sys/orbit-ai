@@ -20,6 +20,12 @@ const ADSTERRA_SCRIPT_ATTR = 'data-creatorx-adsterra';
 const ADSTERRA_FRAME_ATTR = 'data-creatorx-adsterra-frame';
 const AT_OPTIONS_LOCK_TIMEOUT_MS = 4000;
 
+// Official Adsterra Global Formats (Popunder & Social Bar — exact supplied script URLs)
+export const REAL_ADSTERRA_POPUNDER_SCRIPT_URL =
+  'https://afders.org/1/cf9f61312542c87df895f5c24f3ed4e4';
+export const REAL_ADSTERRA_SOCIAL_BAR_SCRIPT_URL =
+  'https://bicea.org/14/874199586f18cc8fbdd8b6456ea1b730';
+
 export interface AdsterraAtOptions {
   key: string;
   format: 'iframe';
@@ -31,15 +37,21 @@ export interface AdsterraAtOptions {
 declare global {
   interface Window {
     atOptions?: AdsterraAtOptions;
+    __creatorxAdsterraGlobalLoaded?: Record<string, true>;
   }
 }
 
 const inFlightZoneScripts = new Map<string, Promise<boolean>>();
+const loadedGlobalScripts = new Set<string>();
 let atOptionsLockChain: Promise<void> = Promise.resolve();
 
 export function resetAdsterraLoaderStateForTests(): void {
   inFlightZoneScripts.clear();
+  loadedGlobalScripts.clear();
   atOptionsLockChain = Promise.resolve();
+  if (typeof window !== 'undefined' && window.__creatorxAdsterraGlobalLoaded) {
+    delete window.__creatorxAdsterraGlobalLoaded;
+  }
 }
 
 export function isAdsterraScriptPresent(
@@ -379,3 +391,84 @@ export function mountAdsterraPlacement(options: MountAdsterraOptions): Promise<b
   inFlightZoneScripts.set(zone.scriptUrl, serializedBannerPromise);
   return serializedBannerPromise;
 }
+
+export type AdsterraGlobalFormat = 'popunder' | 'social_bar';
+
+/**
+ * Loads a global Adsterra format script (Popunder or Social Bar) strictly once
+ * across React StrictMode double-mounts, re-renders, SPA navigation, and HMR.
+ * Preserves the exact supplied URL and data-cfasync="false" attribute.
+ * Respects existing consent and route-eligibility decisions without altering them.
+ */
+export function ensureAdsterraGlobalFormatLoaded(
+  scriptUrl: string,
+  format: AdsterraGlobalFormat,
+  decision: AdEligibilityDecision,
+  enabled: boolean
+): boolean {
+  if (
+    typeof window === 'undefined' ||
+    typeof document === 'undefined' ||
+    !document.head ||
+    !enabled ||
+    !decision.eligible ||
+    !decision.contentEligible ||
+    !decision.consentEligible ||
+    !isValidAdsterraScriptUrl(scriptUrl)
+  ) {
+    return false;
+  }
+
+  if (loadedGlobalScripts.has(scriptUrl)) {
+    return false;
+  }
+  if (window.__creatorxAdsterraGlobalLoaded?.[scriptUrl]) {
+    loadedGlobalScripts.add(scriptUrl);
+    return false;
+  }
+  if (isAdsterraScriptPresent(scriptUrl)) {
+    loadedGlobalScripts.add(scriptUrl);
+    window.__creatorxAdsterraGlobalLoaded = window.__creatorxAdsterraGlobalLoaded || {};
+    window.__creatorxAdsterraGlobalLoaded[scriptUrl] = true;
+    return false;
+  }
+
+  try {
+    const script = document.createElement('script');
+    script.setAttribute('data-cfasync', 'false');
+    script.setAttribute(ADSTERRA_SCRIPT_ATTR, 'true');
+    script.setAttribute('data-adsterra-format', format);
+    script.async = true;
+    script.src = scriptUrl;
+
+    document.head.appendChild(script);
+
+    loadedGlobalScripts.add(scriptUrl);
+    window.__creatorxAdsterraGlobalLoaded = window.__creatorxAdsterraGlobalLoaded || {};
+    window.__creatorxAdsterraGlobalLoaded[scriptUrl] = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function ensureAdsterraGlobalFormats(
+  decision: AdEligibilityDecision,
+  enabled: boolean
+): { popunder: boolean; socialBar: boolean } {
+  return {
+    popunder: ensureAdsterraGlobalFormatLoaded(
+      REAL_ADSTERRA_POPUNDER_SCRIPT_URL,
+      'popunder',
+      decision,
+      enabled
+    ),
+    socialBar: ensureAdsterraGlobalFormatLoaded(
+      REAL_ADSTERRA_SOCIAL_BAR_SCRIPT_URL,
+      'social_bar',
+      decision,
+      enabled
+    )
+  };
+}
+

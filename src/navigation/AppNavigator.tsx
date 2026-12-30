@@ -18,6 +18,7 @@ import { PublicPagesScreen, NotFoundScreen } from '../screens/creatorx/PublicPag
 import { CreatorXLoader } from '../components/creatorx/CreatorXLoader';
 import { CookieConsentBanner } from '../components/creatorx/CookieConsentBanner';
 import { AdSenseRouteGuard } from '../components/creatorx/AdSenseRouteGuard';
+import { AdsterraGlobalScripts } from '../components/creatorx/AdsterraGlobalScripts';
 
 export const AppNavigator: React.FC = () => {
   const { currentTab, setCurrentTab, isAppInitializing, finishAppInitializing } = useCreatorX();
@@ -88,6 +89,7 @@ export const AppNavigator: React.FC = () => {
 
       {/* Global Modals, Consent Banner & Controlled AdSense Route Guard */}
       <AdSenseRouteGuard />
+      <AdsterraGlobalScripts />
       <CookieConsentBanner />
       <CommentsDrawer />
       <ShareModal />
