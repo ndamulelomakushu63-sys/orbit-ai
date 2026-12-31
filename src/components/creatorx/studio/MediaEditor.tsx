@@ -791,7 +791,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
     setExportStatus(
       hasNonTrivialEdits(editState, Boolean(selectedSound?.audioUrl), mediaDuration)
         ? 'Applying edits...'
-        : 'Preparing video...'
+        : 'Preparing preview...'
     );
     setExportPct(8);
 
@@ -817,6 +817,7 @@ export const MediaEditor: React.FC<MediaEditorProps> = ({
   };
 
   const handleNext = async () => {
+    if (isExporting) return;
     setExportError(null);
     setShowSettingsSheet(false);
     setShowShareSheet(false);

@@ -608,14 +608,43 @@ function mapDraftRow(row: any) {
   };
 }
 
+const PUBLIC_PROFILE_COLUMNS =
+  'id, name, username, avatar_url, bio, plan, followers_count, following_count, total_likes, is_verified, badges, created_at';
+
+const ALLOWED_VIDEO_CATEGORIES = new Set([
+  'comedy',
+  'music',
+  'dance',
+  'talent',
+  'challenges',
+  'general'
+]);
+
+function normalizeVideoCategoryValue(raw: unknown): string {
+  const clean = String(raw || '').trim().toLowerCase();
+  return ALLOWED_VIDEO_CATEGORIES.has(clean) ? clean : 'general';
+}
+
+function sanitizePublicSearchQuery(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[%_,().*\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64);
+}
+
 function mapProfileToCreator(row: any) {
-  const handle = String(row.username || row.email?.split('@')[0] || 'creator')
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, '')
-    .slice(0, 24) || 'creator';
+  const fallbackName = String(row.name || row.displayName || '').trim();
+  const handle =
+    String(row.username || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '')
+      .slice(0, 24) || 'creator';
   return {
     id: String(row.id),
-    displayName: String(row.name || row.displayName || handle),
+    displayName: fallbackName || handle,
     username: handle,
     avatar: String(row.avatar_url || row.avatarUrl || row.avatar || ''),
     bio: String(row.bio || ''),
@@ -626,6 +655,95 @@ function mapProfileToCreator(row: any) {
     isVerified: Boolean(row.is_verified),
     achievements: Array.isArray(row.badges) ? row.badges : []
   };
+}
+
+function isUuidString(val: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+}
+
+function extractAuthorsFromPublicVideos(videoRows: any[], queryLower?: string) {
+  const byId = new Map<string, any>();
+  for (const row of videoRows || []) {
+    if (!row || row.is_sample || (row.visibility && row.visibility !== 'public')) continue;
+    const creatorId = String(row.creator_id || row.creatorId || '').trim();
+    if (!creatorId || byId.has(creatorId)) continue;
+    const creatorUsername =
+      String(row.creator_username || row.creatorUsername || 'creator')
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, '')
+        .slice(0, 24) || 'creator';
+    const creatorName = String(row.creator_name || row.creatorName || creatorUsername).trim();
+    if (queryLower) {
+      if (
+        !creatorUsername.includes(queryLower) &&
+        !creatorName.toLowerCase().includes(queryLower)
+      ) {
+        continue;
+      }
+    }
+    byId.set(creatorId, {
+      id: creatorId,
+      displayName: creatorName || creatorUsername,
+      username: creatorUsername,
+      avatar: String(row.creator_avatar || row.creatorAvatar || ''),
+      bio: '',
+      followersCount: 0,
+      followingCount: 0,
+      likesTotal: Number(row.likes_count ?? row.likesCount ?? 0),
+      isFollowing: false,
+      isVerified: false,
+      achievements: []
+    });
+  }
+  return Array.from(byId.values());
+}
+
+async function enrichCreatorsWithFollowCounts(client: any, creatorsList: any[]) {
+  if (!client || !Array.isArray(creatorsList) || creatorsList.length === 0) {
+    return creatorsList;
+  }
+  try {
+    const ids = creatorsList.map((c) => String(c.id || '')).filter(Boolean).slice(0, 60);
+    if (ids.length === 0) return creatorsList;
+    const [{ data: followerRows }, { data: followingRows }] = await Promise.all([
+      client.from('creator_follows').select('creator_id').in('creator_id', ids).limit(2000),
+      client.from('creator_follows').select('follower_id').in('follower_id', ids).limit(2000)
+    ]);
+    const followerCounts = new Map<string, number>();
+    for (const r of followerRows || []) {
+      const k = String(r?.creator_id || '');
+      if (k) followerCounts.set(k, (followerCounts.get(k) || 0) + 1);
+    }
+    const followingCounts = new Map<string, number>();
+    for (const r of followingRows || []) {
+      const k = String(r?.follower_id || '');
+      if (k) followingCounts.set(k, (followingCounts.get(k) || 0) + 1);
+    }
+    return creatorsList.map((c) => ({
+      ...c,
+      followersCount: Math.max(Number(c.followersCount || 0), followerCounts.get(c.id) || 0),
+      followingCount: Math.max(Number(c.followingCount || 0), followingCounts.get(c.id) || 0)
+    }));
+  } catch {
+    return creatorsList;
+  }
+}
+
+function rankPublicCreators(list: any[], rawQuery: string) {
+  const q = rawQuery.toLowerCase().trim().replace(/^@+/, '');
+  if (!q) return list;
+  const score = (c: any) => {
+    const u = String(c.username || '').toLowerCase();
+    const d = String(c.displayName || '').toLowerCase();
+    if (u === q) return 0;
+    if (d === q) return 1;
+    if (u.startsWith(q)) return 2;
+    if (d.startsWith(q)) return 3;
+    if (u.includes(q)) return 4;
+    if (d.includes(q)) return 5;
+    return 6;
+  };
+  return [...list].sort((a, b) => score(a) - score(b));
 }
 
 async function resolveVoterIdentity(req: any): Promise<{ voterKey: string; verifiedUid: string | null }> {
@@ -1909,6 +2027,183 @@ async function handleCreatorContent(req: any, res: any) {
   const dbClient = getSupabaseForUser(auth?.bearer);
 
   if (req.method === 'GET') {
+    const rawSearchUsers = typeof req.query?.searchUsers === 'string' ? req.query.searchUsers : '';
+    const rawProfileHandle = typeof req.query?.profileHandle === 'string' ? req.query.profileHandle : '';
+
+    // 1. Dedicated public creator search (reuses existing /api/creator/content route)
+    if (req.query?.searchUsers !== undefined) {
+      const cleanQuery = sanitizePublicSearchQuery(rawSearchUsers);
+      if (!cleanQuery) {
+        return res.json({ success: true, creators: [] });
+      }
+      const queryLower = cleanQuery.toLowerCase();
+      const mergedMap = new Map<string, any>();
+
+      try {
+        // Primary: SECURITY DEFINER public-projection RPC (works even with strict profiles RLS)
+        try {
+          const { data: rpcRows, error: rpcErr } = await supabase.rpc('search_public_profiles', {
+            p_query: cleanQuery,
+            p_limit: 30
+          });
+          if (!rpcErr && Array.isArray(rpcRows)) {
+            for (const row of rpcRows) {
+              const mapped = mapProfileToCreator(row);
+              if (mapped.id) mergedMap.set(mapped.id, mapped);
+            }
+          }
+        } catch {}
+
+        // Secondary fallback: direct allowlisted public-column query (works when service_role is configured)
+        if (mergedMap.size === 0) {
+          const pattern = `%${cleanQuery}%`;
+          let { data: directRows, error: directErr } = await supabase
+            .from('profiles')
+            .select(`${PUBLIC_PROFILE_COLUMNS}, is_discoverable`)
+            .or(`username.ilike.${pattern},name.ilike.${pattern},bio.ilike.${pattern}`)
+            .limit(30);
+          if (directErr && isUnknownColumnDbError(directErr)) {
+            ({ data: directRows } = await supabase
+              .from('profiles')
+              .select(PUBLIC_PROFILE_COLUMNS)
+              .or(`username.ilike.${pattern},name.ilike.${pattern},bio.ilike.${pattern}`)
+              .limit(30) as any);
+          }
+          for (const row of (directRows || []) as any[]) {
+            if (row?.is_discoverable === false) continue;
+            const mapped = mapProfileToCreator(row);
+            if (mapped.id) mergedMap.set(mapped.id, mapped);
+          }
+        }
+
+        // Tertiary fallback: real authors of public videos (never exposes private accounts or emails)
+        try {
+          const pattern = `%${cleanQuery}%`;
+          const { data: videoAuthorRows } = await supabase
+            .from('creator_videos')
+            .select('creator_id, creator_name, creator_username, creator_avatar, likes_count, visibility, is_sample')
+            .eq('visibility', 'public')
+            .eq('is_sample', false)
+            .or(`creator_username.ilike.${pattern},creator_name.ilike.${pattern}`)
+            .order('created_at', { ascending: false })
+            .limit(80);
+          for (const author of extractAuthorsFromPublicVideos(videoAuthorRows || [], queryLower)) {
+            if (!mergedMap.has(author.id)) {
+              mergedMap.set(author.id, author);
+            }
+          }
+        } catch {}
+
+        const enriched = await enrichCreatorsWithFollowCounts(
+          supabase,
+          rankPublicCreators(Array.from(mergedMap.values()), cleanQuery)
+        );
+        return res.json({ success: true, creators: enriched });
+      } catch {
+        return res.status(500).json({ success: false, error: 'Could not search creator profiles.' });
+      }
+    }
+
+    // 2. Dedicated single public profile lookup by @handle or creator ID
+    if (req.query?.profileHandle !== undefined) {
+      const cleanIdentifier = String(rawProfileHandle || '').trim().replace(/^@+/, '').slice(0, 80);
+      if (!cleanIdentifier) {
+        return res.status(400).json({ success: false, error: 'Profile handle or ID is required.' });
+      }
+      const lowerIdentifier = cleanIdentifier.toLowerCase();
+      const safeLikeHandle = lowerIdentifier.replace(/[%_\\]/g, '');
+      const identifierIsUuid = isUuidString(cleanIdentifier);
+      if (!identifierIsUuid && !safeLikeHandle) {
+        return res.status(400).json({ success: false, error: 'Valid profile handle or ID is required.' });
+      }
+
+      try {
+        let creator: any = null;
+
+        // Primary: SECURITY DEFINER public-projection RPC
+        try {
+          const { data: rpcRows, error: rpcErr } = await supabase.rpc('get_public_profile', {
+            p_identifier: cleanIdentifier
+          });
+          if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
+            creator = mapProfileToCreator(rpcRows[0]);
+          }
+        } catch {}
+
+        // Secondary fallback: direct allowlisted public-column query
+        if (!creator) {
+          const runProfileLookup = async (cols: string) => {
+            let queryBuilder = supabase.from('profiles').select(cols);
+            if (identifierIsUuid) {
+              queryBuilder = queryBuilder.eq('id', cleanIdentifier);
+            } else {
+              queryBuilder = queryBuilder.ilike('username', safeLikeHandle);
+            }
+            return queryBuilder.maybeSingle();
+          };
+          let { data: profileRow, error: profileErr } = await runProfileLookup(
+            `${PUBLIC_PROFILE_COLUMNS}, is_discoverable`
+          );
+          if (profileErr && isUnknownColumnDbError(profileErr)) {
+            ({ data: profileRow } = await runProfileLookup(PUBLIC_PROFILE_COLUMNS));
+          }
+          if (profileRow && (profileRow as any).is_discoverable !== false) {
+            creator = mapProfileToCreator(profileRow);
+          }
+        }
+
+        // Load creator's public videos (also allows fallback author resolution if profiles RLS blocks anon)
+        let publicVideosForCreator: any[] = [];
+        try {
+          if (creator?.id || identifierIsUuid) {
+            const targetId = creator?.id || cleanIdentifier;
+            const { data: vRows } = await supabase
+              .from('creator_videos')
+              .select('*')
+              .eq('creator_id', targetId)
+              .eq('visibility', 'public')
+              .eq('is_sample', false)
+              .order('created_at', { ascending: false })
+              .limit(60);
+            publicVideosForCreator = vRows || [];
+          } else {
+            const { data: vRows } = await supabase
+              .from('creator_videos')
+              .select('*')
+              .ilike('creator_username', safeLikeHandle)
+              .eq('visibility', 'public')
+              .eq('is_sample', false)
+              .order('created_at', { ascending: false })
+              .limit(60);
+            publicVideosForCreator = vRows || [];
+          }
+        } catch {}
+
+        if (!creator && publicVideosForCreator.length > 0) {
+          const authors = extractAuthorsFromPublicVideos(publicVideosForCreator);
+          creator = authors[0] || null;
+        }
+
+        if (!creator) {
+          return res.status(404).json({ success: false, error: 'Creator profile not found.' });
+        }
+
+        const [enrichedCreator] = await enrichCreatorsWithFollowCounts(supabase, [creator]);
+        const mappedVideos = publicVideosForCreator.filter((r: any) => !r.is_sample).map(mapVideoRow);
+        const totalLikes = mappedVideos.reduce((sum: number, v: any) => sum + Number(v.likesCount || 0), 0);
+        return res.json({
+          success: true,
+          creator: {
+            ...enrichedCreator,
+            likesTotal: Math.max(Number(enrichedCreator.likesTotal || 0), totalLikes)
+          },
+          videos: mappedVideos
+        });
+      } catch {
+        return res.status(500).json({ success: false, error: 'Could not load creator profile.' });
+      }
+    }
+
     const requestedCreatorId = typeof req.query?.creatorId === 'string' ? req.query.creatorId : null;
     const rawOffset = Number(req.query?.videoOffset);
     const rawLimit = Number(req.query?.videoLimit);
@@ -1949,7 +2244,7 @@ async function handleCreatorContent(req: any, res: any) {
 
       const { data: profileRows } = await supabase
         .from('profiles')
-        .select('id, name, username, avatar_url, bio, plan, created_at')
+        .select(PUBLIC_PROFILE_COLUMNS)
         .order('created_at', { ascending: false })
         .limit(60);
 
@@ -2029,6 +2324,21 @@ async function handleCreatorContent(req: any, res: any) {
         }
       }
 
+      const initialCreatorMap = new Map<string, any>();
+      for (const row of profileRows || []) {
+        const mapped = mapProfileToCreator(row);
+        if (mapped.id) initialCreatorMap.set(mapped.id, mapped);
+      }
+      for (const author of extractAuthorsFromPublicVideos(videoRows)) {
+        if (!initialCreatorMap.has(author.id)) {
+          initialCreatorMap.set(author.id, author);
+        }
+      }
+      const enrichedCreators = await enrichCreatorsWithFollowCounts(
+        supabase,
+        Array.from(initialCreatorMap.values())
+      );
+
       return res.json({
         success: true,
         videos: mergedVideos,
@@ -2037,7 +2347,7 @@ async function handleCreatorContent(req: any, res: any) {
         privateVideos,
         drafts,
         entries: (entries || []).map(mapEntryRow),
-        creators: (profileRows || []).map(mapProfileToCreator)
+        creators: enrichedCreators
       });
     } catch {
       return res.status(500).json({ success: false, error: 'Could not load Creator X content.' });
@@ -2135,7 +2445,7 @@ async function handleCreatorContent(req: any, res: any) {
           thumbnail_url: cleanThumb,
           caption: item.caption || '',
           hashtags: Array.isArray(item.hashtags) ? item.hashtags : [],
-          category: item.category || 'general',
+          category: normalizeVideoCategoryValue(item.category),
           arena_category: item.arenaCategory || null,
           competition_id: visibility === 'private' ? null : item.competitionId || null,
           visibility,
@@ -2259,6 +2569,20 @@ async function handleCreatorContent(req: any, res: any) {
         const { error: privErr } = await dbClient.from('creator_videos').update({ visibility: 'private' }).eq('id', item.id).eq('creator_id', authenticatedUid);
         if (privErr) {
           return res.status(500).json({ success: false, error: privErr.message || 'Could not update video visibility.' });
+        }
+      } else if (action === 'update_video_category') {
+        const videoId = typeof item.id === 'string' ? item.id.trim() : '';
+        if (!videoId) {
+          return res.status(400).json({ success: false, error: 'Valid video ID is required.' });
+        }
+        const safeCategory = normalizeVideoCategoryValue(item.category);
+        const { error: catErr } = await dbClient
+          .from('creator_videos')
+          .update({ category: safeCategory })
+          .eq('id', videoId)
+          .eq('creator_id', authenticatedUid);
+        if (catErr) {
+          return res.status(500).json({ success: false, error: catErr.message || 'Could not update post category.' });
         }
       } else if (action === 'sync_author') {
         const patch: Record<string, any> = {};

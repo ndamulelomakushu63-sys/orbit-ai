@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Search, 
   X, 
@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
 import { CreatorVideo, CreatorProfileData, VideoCategory } from '../../types';
+import { searchPublicCreators } from '../../utils/publicContent';
 
 export const DiscoverScreen: React.FC = () => {
   const { 
@@ -28,11 +29,33 @@ export const DiscoverScreen: React.FC = () => {
     setCurrentTab,
     competitions,
     setSelectedCompetitionId,
-    blockedUsers
+    blockedUsers,
+    searchCreatorsRemote
   } = useCreatorX();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | 'trending' | VideoCategory | 'arena'>('all');
+  const [remoteCreators, setRemoteCreators] = useState<CreatorProfileData[]>([]);
+
+  useEffect(() => {
+    const clean = searchQuery.trim().replace(/^@+/, '');
+    if (!clean) {
+      setRemoteCreators([]);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      searchCreatorsRemote(clean)
+        .then((list) => {
+          if (!cancelled && Array.isArray(list)) setRemoteCreators(list);
+        })
+        .catch(() => {});
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [searchQuery]);
 
   // Categories filter list
   const categoryFilters = [
@@ -51,16 +74,15 @@ export const DiscoverScreen: React.FC = () => {
     [creators, blockedUsers]
   );
 
-  // Filtered creators based on search query
+  // Filtered creators based on search query (strips @ prefix, merges remote matches)
   const searchedCreators = useMemo(() => {
     if (!searchQuery.trim()) return [];
-    const q = searchQuery.toLowerCase().trim();
-    return visibleCreators.filter(c => 
-      c.username.toLowerCase().includes(q) || 
-      c.displayName.toLowerCase().includes(q) ||
-      (c.bio && c.bio.toLowerCase().includes(q))
-    );
-  }, [visibleCreators, searchQuery]);
+    const byId = new Map<string, CreatorProfileData>();
+    for (const c of [...creators, ...remoteCreators]) {
+      if (c?.id) byId.set(c.id, { ...(byId.get(c.id) || {}), ...c });
+    }
+    return searchPublicCreators(Array.from(byId.values()), searchQuery, blockedUsers);
+  }, [creators, remoteCreators, searchQuery, blockedUsers]);
 
   // Filtered videos based on category and search query
   const filteredVideos = useMemo(() => {
@@ -163,14 +185,18 @@ export const DiscoverScreen: React.FC = () => {
                   >
                     <button
                       onClick={() => {
-                        setViewingCreatorId(creator.id);
+                        setViewingCreatorId(creator.username || creator.id);
                         setCurrentTab('profile');
                       }}
                       className="flex items-center gap-3 text-left min-w-0 flex-1 cursor-pointer"
                     >
                       <img
-                        src={creator.avatar}
+                        src={creator.avatar || '/avatar-default.svg'}
                         alt={creator.displayName}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = '/avatar-default.svg';
+                        }}
                         className="w-10 h-10 rounded-full object-cover border border-neutral-700 shrink-0"
                       />
                       <div className="min-w-0">

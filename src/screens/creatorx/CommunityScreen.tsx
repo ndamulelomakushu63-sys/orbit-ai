@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { X, ArrowRight } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
+import { CreatorProfileData } from '../../types';
 import { VerifiedBadge } from '../../components/creatorx/VerifiedBadge';
 import { TopInboxButton } from '../../components/creatorx/TopInboxButton';
 import {
@@ -28,12 +29,34 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({ embeddedInHome
     openAuthModal,
     openCreatePicker,
     currentUser,
-    blockedUsers
+    blockedUsers,
+    searchCreatorsRemote
   } = useCreatorX();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<DiscoveryCategory>('all');
+  const [remoteCreators, setRemoteCreators] = useState<CreatorProfileData[]>([]);
   const isAuthenticated = Boolean(currentUser && !currentUser.uid.startsWith('guest_'));
+
+  useEffect(() => {
+    const clean = searchQuery.trim().replace(/^@+/, '');
+    if (!clean) {
+      setRemoteCreators([]);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      searchCreatorsRemote(clean)
+        .then((list) => {
+          if (!cancelled && Array.isArray(list)) setRemoteCreators(list);
+        })
+        .catch(() => {});
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [searchQuery]);
 
   // Simple text discovery filters
   const discoveryFilters: Array<{ id: DiscoveryCategory; label: string }> = [
@@ -67,11 +90,15 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({ embeddedInHome
     return counts;
   }, [videos]);
 
-  // Matching creators based on search
-  const searchedCreators = useMemo(
-    () => searchPublicCreators(creators, searchQuery, blockedUsers),
-    [creators, searchQuery, blockedUsers]
-  );
+  // Matching creators based on search (local + remote server matches)
+  const searchedCreators = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    const byId = new Map<string, CreatorProfileData>();
+    for (const c of [...creators, ...remoteCreators]) {
+      if (c?.id) byId.set(c.id, { ...(byId.get(c.id) || {}), ...c });
+    }
+    return searchPublicCreators(Array.from(byId.values()), searchQuery, blockedUsers);
+  }, [creators, remoteCreators, searchQuery, blockedUsers]);
 
   // Filtered videos based on category and search query
   const filteredVideos = useMemo(

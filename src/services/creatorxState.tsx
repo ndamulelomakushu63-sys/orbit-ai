@@ -13,7 +13,8 @@ import {
   CreatorMonetizationData,
   CreatorVerificationData,
   CreatorSound,
-  DirectMessageItem
+  DirectMessageItem,
+  VideoCategory
 } from '../types';
 import { 
   INITIAL_ARENA_COMPETITIONS, 
@@ -253,6 +254,7 @@ interface CreatorXContextType {
   deleteVideo: (videoId: string) => void;
   makePrivateVideoPublic: (videoId: string) => void;
   makePublicVideoPrivate: (videoId: string) => void;
+  updateVideoCategory: (videoId: string, category: VideoCategory) => Promise<{ success: boolean; error?: string }>;
   editingDraft: VideoDraft | null;
   setEditingDraft: (draft: VideoDraft | null) => void;
 
@@ -299,6 +301,8 @@ interface CreatorXContextType {
   // Creators & Profiles
   creators: CreatorProfileData[];
   getCreatorById: (id: string) => CreatorProfileData | null;
+  searchCreatorsRemote: (query: string) => Promise<CreatorProfileData[]>;
+  fetchPublicProfile: (handleOrId: string) => Promise<{ creator: CreatorProfileData | null; videos: CreatorVideo[] }>;
   updateCurrentUserProfile: (updates: { displayName?: string; bio?: string; avatar?: string; username?: string }) => void;
 
   // Video Creation & Upload
@@ -3149,6 +3153,28 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {}
   };
 
+  // Update video category later (owner-only)
+  const updateVideoCategory = async (
+    videoId: string,
+    category: VideoCategory
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!currentUser || currentUser.uid.startsWith('guest_')) {
+      return { success: false, error: 'Sign in required to update post category.' };
+    }
+    const safeCat = (category || 'general') as VideoCategory;
+    setVideos(prev => prev.map(v => (v.id === videoId ? { ...v, category: safeCat } : v)));
+    setPrivateVideos(prev => prev.map(v => (v.id === videoId ? { ...v, category: safeCat } : v)));
+    const syncRes = await syncServerContent('update_video_category', { id: videoId, category: safeCat });
+    try {
+      await supabase
+        .from('creator_videos')
+        .update({ category: safeCat })
+        .eq('id', videoId)
+        .eq('creator_id', currentUser.uid);
+    } catch {}
+    return syncRes;
+  };
+
   // Update Privacy Settings & sync relevant fields to Supabase profiles
   const updatePrivacySettings = (updates: Partial<CreatorPrivacySettings>) => {
     setPrivacySettings(prev => {
@@ -4470,6 +4496,87 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return null;
   };
 
+  // Search public creators on the server (bypasses initial 60-creator limit & strict table RLS safely)
+  const searchCreatorsRemote = async (query: string): Promise<CreatorProfileData[]> => {
+    const clean = (query || '').trim().replace(/^@+/, '');
+    if (!clean) return [];
+    try {
+      const res = await fetch(`/api/creator/content?searchUsers=${encodeURIComponent(clean)}`, {
+        method: 'GET',
+        credentials: 'same-origin'
+      });
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => null);
+      if (!data?.success || !Array.isArray(data.creators)) return [];
+      const remoteCreators = (data.creators as CreatorProfileData[]).filter(
+        c => c?.id && !SAMPLE_CREATOR_IDS.has(c.id)
+      );
+      if (remoteCreators.length > 0) {
+        setCreators(prev => {
+          const map = new Map<string, CreatorProfileData>();
+          for (const c of prev) {
+            if (c?.id) map.set(c.id, c);
+          }
+          for (const rc of remoteCreators) {
+            if (rc?.id) map.set(rc.id, { ...(map.get(rc.id) || {}), ...rc });
+          }
+          return Array.from(map.values());
+        });
+      }
+      return remoteCreators;
+    } catch {
+      return [];
+    }
+  };
+
+  // Fetch a specific public creator profile + their public posts by @handle or ID
+  const fetchPublicProfile = async (
+    handleOrId: string
+  ): Promise<{ creator: CreatorProfileData | null; videos: CreatorVideo[] }> => {
+    const clean = (handleOrId || '').trim().replace(/^@+/, '');
+    if (!clean) return { creator: null, videos: [] };
+    try {
+      const res = await fetch(`/api/creator/content?profileHandle=${encodeURIComponent(clean)}`, {
+        method: 'GET',
+        credentials: 'same-origin'
+      });
+      if (!res.ok) return { creator: null, videos: [] };
+      const data = await res.json().catch(() => null);
+      if (!data?.success || !data.creator?.id) return { creator: null, videos: [] };
+      const remoteCreator = data.creator as CreatorProfileData;
+      const remoteVideos = (Array.isArray(data.videos) ? data.videos : []).filter(
+        (v: CreatorVideo) => v?.id && !v.isSample && !SAMPLE_VIDEO_IDS.has(v.id)
+      );
+      if (!SAMPLE_CREATOR_IDS.has(remoteCreator.id)) {
+        setCreators(prev => {
+          const map = new Map<string, CreatorProfileData>();
+          for (const c of prev) {
+            if (c?.id) map.set(c.id, c);
+          }
+          map.set(remoteCreator.id, { ...(map.get(remoteCreator.id) || {}), ...remoteCreator });
+          return Array.from(map.values());
+        });
+      }
+      if (remoteVideos.length > 0) {
+        setVideos(prev => {
+          const map = new Map<string, CreatorVideo>();
+          for (const v of prev) {
+            if (v?.id) map.set(v.id, v);
+          }
+          for (const rv of remoteVideos) {
+            if (rv?.id && !map.has(rv.id)) map.set(rv.id, rv);
+          }
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
+      }
+      return { creator: remoteCreator, videos: remoteVideos };
+    } catch {
+      return { creator: null, videos: [] };
+    }
+  };
+
   // Update profile & propagate avatar/identity across feed, private videos, Arena, comments, creators, and DMs
   const updateCurrentUserProfile = (updates: { displayName?: string; bio?: string; avatar?: string; username?: string }) => {
     if (!currentUser) {
@@ -4755,6 +4862,7 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         deleteVideo,
         makePrivateVideoPublic,
         makePublicVideoPrivate,
+        updateVideoCategory,
         editingDraft,
         setEditingDraft,
 
@@ -4791,6 +4899,8 @@ export const CreatorXProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         creators,
         getCreatorById,
+        searchCreatorsRemote,
+        fetchPublicProfile,
         updateCurrentUserProfile,
 
         uploadCreatorMedia,

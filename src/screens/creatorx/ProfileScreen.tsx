@@ -19,7 +19,8 @@ import {
   Volume2,
   VolumeX,
   Camera,
-  Flag
+  Flag,
+  Loader2
 } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
 import { CreatorVideo, VideoDraft } from '../../types';
@@ -89,6 +90,7 @@ export const ProfileScreen: React.FC = () => {
     viewingCreatorId, 
     setViewingCreatorId, 
     getCreatorById, 
+    fetchPublicProfile,
     followCreator, 
     followedCreatorIds, 
     videos, 
@@ -102,6 +104,7 @@ export const ProfileScreen: React.FC = () => {
     publishDraft,
     deleteVideo,
     makePrivateVideoPublic,
+    updateVideoCategory,
     setEditingDraft,
     setCurrentTab,
     setActiveDirectChatId,
@@ -180,6 +183,28 @@ export const ProfileScreen: React.FC = () => {
           viewingCreatorId.replace(/^@+/, '').toLowerCase() === currentUser.username.toLowerCase())));
   const targetCreator = !isViewingSelf ? getCreatorById(viewingCreatorId!) : null;
   const selfProfileData = isViewingSelf && isAuthenticated && currentUser ? getCreatorById(currentUser.uid) : null;
+  const [isLoadingRemoteProfile, setIsLoadingRemoteProfile] = useState(false);
+
+  useEffect(() => {
+    if (isViewingSelf || !viewingCreatorId) {
+      setIsLoadingRemoteProfile(false);
+      return;
+    }
+    if (targetCreator?.id) {
+      setIsLoadingRemoteProfile(false);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingRemoteProfile(true);
+    fetchPublicProfile(viewingCreatorId)
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsLoadingRemoteProfile(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isViewingSelf, viewingCreatorId, targetCreator?.id]);
 
   useEffect(() => {
     if (isViewingSelf && isAuthenticated && requestedProfileModal) {
@@ -370,22 +395,29 @@ export const ProfileScreen: React.FC = () => {
             onRemoveRecentAccount={removeRecentAccount}
           />
         ) : !isViewingSelf && !targetCreator ? (
-          <div className="flex-1 flex flex-col items-center justify-center px-6 py-16 text-center space-y-4">
-            <h1 className="text-lg font-semibold text-black">Creator profile not found</h1>
-            <p className="text-xs text-neutral-700 max-w-xs leading-relaxed">
-              This creator profile may have been updated or is no longer available publicly.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setViewingCreatorId(null);
-                setCurrentTab('community');
-              }}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
-            >
-              Back to Community
-            </button>
-          </div>
+          isLoadingRemoteProfile ? (
+            <div className="flex-1 flex flex-col items-center justify-center px-6 py-20 text-center space-y-3">
+              <Loader2 className="w-6 h-6 text-blue-600 animate-spin" />
+              <p className="text-xs font-medium text-neutral-700">Loading profile...</p>
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center px-6 py-16 text-center space-y-4">
+              <h1 className="text-lg font-semibold text-black">Creator profile not found</h1>
+              <p className="text-xs text-neutral-700 max-w-xs leading-relaxed">
+                This creator profile may have been updated or is no longer available publicly.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewingCreatorId(null);
+                  setCurrentTab('community');
+                }}
+                className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Back to Community
+              </button>
+            </div>
+          )
         ) : (
           <>
             {/* ============================================================== */}
@@ -1029,11 +1061,32 @@ export const ProfileScreen: React.FC = () => {
             </div>
 
             <div className="absolute bottom-0 inset-x-0 p-4 bg-gradient-to-t from-black/90 via-black/50 to-transparent space-y-3">
-              {activePrivateVideo.caption && (
-                <p className="text-xs text-white font-medium line-clamp-2">
-                  {activePrivateVideo.caption}
-                </p>
-              )}
+              <div className="flex items-end justify-between gap-2">
+                {activePrivateVideo.caption ? (
+                  <p className="text-xs text-white font-medium line-clamp-2 flex-1">
+                    {activePrivateVideo.caption}
+                  </p>
+                ) : (
+                  <span className="flex-1" />
+                )}
+                <select
+                  aria-label="Post category"
+                  value={activePrivateVideo.category || 'general'}
+                  onChange={(e) => {
+                    const nextCat = e.target.value as any;
+                    setActivePrivateVideo({ ...activePrivateVideo, category: nextCat });
+                    void updateVideoCategory(activePrivateVideo.id, nextCat);
+                  }}
+                  className="h-8 px-2 rounded-lg bg-white/15 text-white text-[11px] font-semibold outline-none cursor-pointer shrink-0"
+                >
+                  <option value="general" className="text-black">General</option>
+                  <option value="comedy" className="text-black">Comedy</option>
+                  <option value="music" className="text-black">Music</option>
+                  <option value="dance" className="text-black">Dance</option>
+                  <option value="talent" className="text-black">Talent</option>
+                  <option value="challenges" className="text-black">Challenges</option>
+                </select>
+              </div>
 
               {confirmDeletePrivateId === activePrivateVideo.id ? (
                 <div className="bg-white rounded-xl p-3 flex items-center justify-between gap-2">

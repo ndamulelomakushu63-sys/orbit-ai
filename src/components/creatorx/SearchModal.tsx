@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { ArrowLeft, Search, X, History, ChevronDown } from 'lucide-react';
 import { useCreatorX } from '../../services/creatorxState';
-import { CreatorSound } from '../../types';
+import { CreatorProfileData, CreatorSound } from '../../types';
 import { VerifiedBadge } from './VerifiedBadge';
+import { searchPublicCreators } from '../../utils/publicContent';
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -19,6 +20,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
     creators, 
     competitions, 
     sounds,
+    blockedUsers,
     recentSearches,
     addRecentSearch,
     removeRecentSearch,
@@ -30,6 +32,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
     setCurrentTab,
     setSelectedCompetitionId,
     setSelectedSoundForCreate,
+    searchCreatorsRemote,
     openCreatePicker
   } = useCreatorX();
 
@@ -37,31 +40,68 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
   const [activeTab, setActiveTab] = useState<SearchTab>('top');
   const [showAllRecent, setShowAllRecent] = useState<boolean>(false);
   const [hasSubmitted, setHasSubmitted] = useState<boolean>(Boolean(initialQuery.trim()));
+  const [remoteCreators, setRemoteCreators] = useState<CreatorProfileData[]>([]);
+  const [isSearchingCreators, setIsSearchingCreators] = useState<boolean>(false);
 
   const queryTrimmed = searchQuery.trim().toLowerCase();
 
-  // Search Matching Creators
+  // Remote backend search for public creator profiles (covers accounts outside initial feed window)
+  useEffect(() => {
+    const rawClean = queryTrimmed.replace(/^@+/, '');
+    if (!rawClean) {
+      setRemoteCreators([]);
+      setIsSearchingCreators(false);
+      return;
+    }
+    let cancelled = false;
+    setIsSearchingCreators(true);
+    const t = setTimeout(() => {
+      searchCreatorsRemote(rawClean)
+        .then((list) => {
+          if (!cancelled) {
+            setRemoteCreators(Array.isArray(list) ? list : []);
+            setIsSearchingCreators(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setIsSearchingCreators(false);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [queryTrimmed]);
+
+  // Search Matching Creators (merged local + remote, ranked, excluding blocked users)
   const matchingCreators = useMemo(() => {
     if (!queryTrimmed) return [];
-    const q = queryTrimmed.replace(/^@/, '');
-    return creators.filter(c => 
-      c.username.toLowerCase().includes(q) ||
-      c.displayName.toLowerCase().includes(q) ||
-      (c.bio && c.bio.toLowerCase().includes(q))
-    );
-  }, [creators, queryTrimmed]);
+    const byId = new Map<string, CreatorProfileData>();
+    for (const c of [...creators, ...remoteCreators]) {
+      if (c?.id && !byId.has(c.id)) {
+        byId.set(c.id, c);
+      } else if (c?.id) {
+        byId.set(c.id, { ...byId.get(c.id)!, ...c });
+      }
+    }
+    return searchPublicCreators(Array.from(byId.values()), queryTrimmed, blockedUsers);
+  }, [creators, remoteCreators, queryTrimmed, blockedUsers]);
 
-  // Search Matching Videos
+  // Search Matching Videos (excluding blocked users)
   const matchingVideos = useMemo(() => {
     if (!queryTrimmed) return [];
     const cleanQ = queryTrimmed.replace(/^#/, '');
     return videos.filter(v => 
-      v.caption.toLowerCase().includes(cleanQ) ||
-      v.creatorUsername.toLowerCase().includes(cleanQ) ||
-      v.creatorName.toLowerCase().includes(cleanQ) ||
-      v.hashtags.some(tag => tag.toLowerCase().includes(cleanQ))
+      !blockedUsers.includes(v.creatorId) &&
+      !blockedUsers.includes(v.creatorUsername) &&
+      (
+        v.caption.toLowerCase().includes(cleanQ) ||
+        v.creatorUsername.toLowerCase().includes(cleanQ) ||
+        v.creatorName.toLowerCase().includes(cleanQ) ||
+        v.hashtags.some(tag => tag.toLowerCase().includes(cleanQ))
+      )
     );
-  }, [videos, queryTrimmed]);
+  }, [videos, queryTrimmed, blockedUsers]);
 
   // Search Matching Photos / Video Stills
   const matchingPhotos = useMemo(() => {
@@ -153,9 +193,18 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
 
   const handleSearchSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (searchQuery.trim()) {
-      addRecentSearch(searchQuery.trim());
+    const cleaned = searchQuery.trim();
+    if (cleaned) {
+      addRecentSearch(cleaned);
       setHasSubmitted(true);
+      const handleQ = cleaned.replace(/^@+/, '');
+      if (handleQ) {
+        setIsSearchingCreators(true);
+        searchCreatorsRemote(handleQ)
+          .then((list) => setRemoteCreators(Array.isArray(list) ? list : []))
+          .catch(() => {})
+          .finally(() => setIsSearchingCreators(false));
+      }
     }
   };
 
@@ -165,7 +214,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
     setHasSubmitted(true);
   };
 
-  const isPreSearch = !queryTrimmed || !hasSubmitted;
+  const isPreSearch = !queryTrimmed;
   const totalResultsCount = matchingCreators.length + matchingVideos.length + matchingCompetitions.length + matchingSounds.length;
 
   const visibleRecentSearches = showAllRecent ? recentSearches : recentSearches.slice(0, 5);
@@ -382,14 +431,20 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
         ) : (
           /* 4. SEARCH RESULTS STATE */
           <div className="space-y-5">
-            {/* Empty Results State */}
+            {/* Empty Results / Searching State */}
             {totalResultsCount === 0 && (
-              <div className="py-16 text-center space-y-1">
-                <p className="text-sm sm:text-base font-semibold text-black">No results found</p>
-                <p className="text-xs text-neutral-900">
-                  No matches found for "{searchQuery}". Try searching for another creator, video, or sound.
-                </p>
-              </div>
+              isSearchingCreators ? (
+                <div className="py-16 text-center space-y-1">
+                  <p className="text-sm font-medium text-neutral-700">Searching Creator X...</p>
+                </div>
+              ) : (
+                <div className="py-16 text-center space-y-1">
+                  <p className="text-sm sm:text-base font-semibold text-black">No results found</p>
+                  <p className="text-xs text-neutral-900">
+                    No matches found for "{searchQuery}". Try searching for another creator, video, or sound.
+                  </p>
+                </div>
+              )
             )}
 
             {/* TOP TAB */}
@@ -407,12 +462,16 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
                         return (
                           <div key={c.id} className="flex items-center justify-between py-2">
                             <div
-                              onClick={() => handleSelectCreator(c.id, c.displayName)}
+                              onClick={() => handleSelectCreator(c.username || c.id, c.displayName)}
                               className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
                             >
                               <img
-                                src={c.avatar}
+                                src={c.avatar || '/avatar-default.svg'}
                                 alt={c.displayName}
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).src = '/avatar-default.svg';
+                                }}
                                 className="w-10 h-10 rounded-full object-cover shrink-0 bg-neutral-100"
                               />
                               <div className="min-w-0 flex-1 pr-2">
@@ -580,7 +639,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
             {activeTab === 'users' && (
               <section className="space-y-1">
                 {matchingCreators.length === 0 ? (
-                  <p className="text-xs text-neutral-900 py-12 text-center">No users found for this search.</p>
+                  <p className="text-xs text-neutral-900 py-12 text-center">
+                    {isSearchingCreators ? 'Searching creators...' : 'No users found for this search.'}
+                  </p>
                 ) : (
                   <div className="divide-y divide-neutral-100">
                     {matchingCreators.map((c) => {
@@ -588,12 +649,16 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, initi
                       return (
                         <div key={c.id} className="flex items-center justify-between py-2.5">
                           <div
-                            onClick={() => handleSelectCreator(c.id, c.displayName)}
+                            onClick={() => handleSelectCreator(c.username || c.id, c.displayName)}
                             className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
                           >
                             <img
-                              src={c.avatar}
+                              src={c.avatar || '/avatar-default.svg'}
                               alt={c.displayName}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).src = '/avatar-default.svg';
+                              }}
                               className="w-11 h-11 rounded-full object-cover shrink-0 bg-neutral-100"
                             />
                             <div className="min-w-0 flex-1 pr-2">

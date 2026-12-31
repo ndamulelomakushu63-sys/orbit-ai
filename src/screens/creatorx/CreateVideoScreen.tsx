@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { PendingCreateMediaItem, useCreatorX } from '../../services/creatorxState';
 import { VideoCategory, CreatorSound, VideoDraft } from '../../types';
+import { inferVideoCategory } from '../../utils/publicContent';
 import { captureVideoThumbnail, captureVideoThumbnailQueued } from '../../utils/mediaThumbnail';
 import {
   DEFAULT_MEDIA_EDIT_STATE,
@@ -436,7 +437,8 @@ export const CreateVideoScreen: React.FC = () => {
     editingDraft?.hashtags && editingDraft.hashtags.length > 0 ? editingDraft.hashtags : ['CreatorX']
   );
   const [customTagInput, setCustomTagInput] = useState('');
-  const [category, setCategory] = useState<VideoCategory>(editingDraft?.category || 'comedy');
+  const [category, setCategory] = useState<VideoCategory>(editingDraft?.category || 'general');
+  const [hasManualCategory, setHasManualCategory] = useState<boolean>(Boolean(editingDraft?.category));
   const [selectedCompetitionId, setSelectedCompetitionId] = useState<string | null>(
     editingDraft?.competitionId || targetCompetitionForCreate || null
   );
@@ -1493,7 +1495,8 @@ export const CreateVideoScreen: React.FC = () => {
       setEditingDraft(d);
       setCaption(d.caption);
       setHashtags(d.hashtags || ['CreatorX']);
-      setCategory(d.category);
+      setCategory(d.category || 'general');
+      setHasManualCategory(Boolean(d.category));
       stopCameraStream();
       setAutoCutNotice(null);
       enterEditingStudio(
@@ -1901,6 +1904,15 @@ export const CreateVideoScreen: React.FC = () => {
       const attempt = pendingPublishAttemptRef.current;
 
       const activeComp = competitions.find((c) => c.id === selectedCompetitionId);
+      const resolvedCategory: VideoCategory = hasManualCategory
+        ? category
+        : inferVideoCategory({
+            caption,
+            hashtags,
+            soundGenre: selectedSound?.genre,
+            soundTitle: selectedSound?.title,
+            arenaCategory: activeComp?.category || null
+          });
       const thumbnailUrl = attempt.uploadedThumbnailUrl
         ? attempt.uploadedThumbnailUrl
         : customCoverUrl ||
@@ -1913,7 +1925,7 @@ export const CreateVideoScreen: React.FC = () => {
         mediaType: activeType,
         caption: caption.trim() || 'Creator X post',
         hashtags,
-        category,
+        category: resolvedCategory,
         competitionId: selectedCompetitionId,
         arenaCategory: activeComp?.category || null,
         durationSeconds: activeDuration,
@@ -1988,7 +2000,7 @@ export const CreateVideoScreen: React.FC = () => {
   };
 
   const handlePublishToStory = async (result: MediaExportResult) => {
-    if (isPublishing) return;
+    if (publishInFlightRef.current || isPublishing) return;
     setExportedResult(result);
     if (!customCoverUrl && result.thumbnailDataUrl) {
       setCustomCoverUrl(result.thumbnailDataUrl);
@@ -2012,18 +2024,37 @@ export const CreateVideoScreen: React.FC = () => {
       return;
     }
 
+    publishInFlightRef.current = true;
     setIsPublishing(true);
     setUploadProgress(5);
     setStatusMessage('Sharing Your Story...');
     setErrorMessage(null);
 
     try {
-      const thumbnailUrl =
-        customCoverUrl ||
-        result.thumbnailDataUrl ||
-        (activeType === 'image' ? activeMediaUrl : await captureVideoThumbnail(activeMediaUrl));
+      const attemptKey = `story|${activeMediaUrl}`;
+      if (!pendingPublishAttemptRef.current || pendingPublishAttemptRef.current.mediaKey !== attemptKey) {
+        pendingPublishAttemptRef.current = {
+          mediaKey: attemptKey,
+          videoId: `vid_cx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+        };
+      }
+      const attempt = pendingPublishAttemptRef.current;
+
+      const thumbnailUrl = attempt.uploadedThumbnailUrl
+        ? attempt.uploadedThumbnailUrl
+        : customCoverUrl ||
+          result.thumbnailDataUrl ||
+          (activeType === 'image' ? activeMediaUrl : await captureVideoThumbnail(activeMediaUrl));
 
       const storyHashtags = Array.from(new Set([...hashtags.filter(Boolean), 'Story']));
+      const resolvedCategory: VideoCategory = hasManualCategory
+        ? category
+        : inferVideoCategory({
+            caption,
+            hashtags: storyHashtags,
+            soundGenre: selectedSound?.genre,
+            soundTitle: selectedSound?.title
+          });
 
       const publishResult = await publishVideo({
         videoUrl: activeMediaUrl,
@@ -2031,7 +2062,7 @@ export const CreateVideoScreen: React.FC = () => {
         mediaType: activeType,
         caption: caption.trim() || 'My Story',
         hashtags: storyHashtags,
-        category,
+        category: resolvedCategory,
         competitionId: null,
         arenaCategory: null,
         durationSeconds: activeDuration,
@@ -2048,17 +2079,30 @@ export const CreateVideoScreen: React.FC = () => {
         editorBakedAudio: Boolean(result.editorBakedAudio),
         visibility: 'public',
         allowComments,
-        onUploadProgress: (pct: number) => setUploadProgress(pct)
+        idempotencyId: attempt.videoId,
+        existingVideoUrl: attempt.uploadedVideoUrl,
+        existingThumbnailUrl: attempt.uploadedThumbnailUrl,
+        onUploadProgress: (pct: number) => setUploadProgress(pct),
+        onStatusChange: (msg: string) => setStatusMessage(msg)
       });
 
       if (!publishResult?.success) {
+        if (publishResult?.uploadedVideoUrl) {
+          attempt.uploadedVideoUrl = publishResult.uploadedVideoUrl;
+        }
+        if (publishResult?.uploadedThumbnailUrl) {
+          attempt.uploadedThumbnailUrl = publishResult.uploadedThumbnailUrl;
+        }
         setErrorMessage(
           publishResult?.message || 'Could not share Your Story right now. Please sign in and retry.'
         );
+        setStatusMessage(null);
         setIsPublishing(false);
+        publishInFlightRef.current = false;
         return;
       }
 
+      pendingPublishAttemptRef.current = null;
       setUploadProgress(100);
       setStatusMessage('Shared to Your Story!');
 
@@ -2069,6 +2113,7 @@ export const CreateVideoScreen: React.FC = () => {
 
       setTimeout(() => {
         setIsPublishing(false);
+        publishInFlightRef.current = false;
         clearPendingCreateMedia(false);
         setTargetCompetitionForCreate(null);
         setSelectedSoundForCreate(null);
@@ -2076,7 +2121,9 @@ export const CreateVideoScreen: React.FC = () => {
       }, 450);
     } catch (err: any) {
       setErrorMessage(err?.message || 'Story upload failed. Check your connection and retry.');
+      setStatusMessage(null);
       setIsPublishing(false);
+      publishInFlightRef.current = false;
     }
   };
 
@@ -3460,8 +3507,11 @@ export const CreateVideoScreen: React.FC = () => {
           theme="dark"
           showWordmark
           label={`${statusMessage || 'Sharing Your Story...'} (${uploadProgress}%)`}
-          timeoutMs={45000}
-          onSkip={() => setIsPublishing(false)}
+          timeoutMs={180000}
+          onSkip={() => {
+            publishInFlightRef.current = false;
+            setIsPublishing(false);
+          }}
           skipLabel="Cancel"
         />
       )}
@@ -3705,13 +3755,21 @@ export const CreateVideoScreen: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <span className="text-xs font-semibold text-[#090A0D]">Category</span>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#090A0D]">Category</span>
+                  <span className="text-[11px] font-medium text-neutral-500">
+                    {hasManualCategory ? 'Selected' : 'Optional · Auto-assigned'}
+                  </span>
+                </div>
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                   {(['comedy', 'music', 'dance', 'talent', 'general'] as VideoCategory[]).map((cat) => (
                     <button
                       key={cat}
                       type="button"
-                      onClick={() => setCategory(cat)}
+                      onClick={() => {
+                        setCategory(cat);
+                        setHasManualCategory(true);
+                      }}
                       className={`min-h-[34px] py-1.5 text-xs rounded-md font-semibold capitalize cursor-pointer transition-colors ${
                         category === cat
                           ? 'bg-[#2463EB] text-[#FFFFFF]'

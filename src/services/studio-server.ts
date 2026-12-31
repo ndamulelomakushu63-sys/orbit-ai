@@ -663,6 +663,228 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
   const recentEngagementBuckets = new Map<string, number>();
 
   app.get("/api/creator/content", async (req, res) => {
+    const publicProfileCols =
+      "id, name, username, avatar_url, bio, plan, followers_count, following_count, total_likes, is_verified, badges, created_at";
+
+    // Handle public creator search query (matches api/creator.ts contract)
+    if (req.query?.searchUsers !== undefined) {
+      const cleanQuery = String(req.query.searchUsers || "")
+        .trim()
+        .replace(/^@+/, "")
+        .replace(/[%_,().*\\]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 64);
+      if (!cleanQuery) {
+        return res.json({ success: true, creators: [] });
+      }
+      const queryLower = cleanQuery.toLowerCase();
+      const merged = new Map<string, any>();
+
+      if (isSupabaseConfigured) {
+        try {
+          const { data: rpcRows, error: rpcErr } = await supabase.rpc("search_public_profiles", {
+            p_query: cleanQuery,
+            p_limit: 30
+          });
+          if (!rpcErr && Array.isArray(rpcRows)) {
+            for (const row of rpcRows) {
+              const handle = String(row.username || "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 24) || "creator";
+              if (row.id) {
+                merged.set(String(row.id), {
+                  id: String(row.id),
+                  displayName: String(row.name || handle),
+                  username: handle,
+                  avatar: String(row.avatar_url || ""),
+                  bio: String(row.bio || ""),
+                  followersCount: Number(row.followers_count || 0),
+                  followingCount: Number(row.following_count || 0),
+                  likesTotal: Number(row.total_likes || 0),
+                  isFollowing: false,
+                  isVerified: Boolean(row.is_verified),
+                  achievements: Array.isArray(row.badges) ? row.badges : []
+                });
+              }
+            }
+          }
+        } catch {}
+
+        if (merged.size === 0) {
+          try {
+            const pattern = `%${cleanQuery}%`;
+            const { data: rows } = await supabase
+              .from("profiles")
+              .select(publicProfileCols)
+              .or(`username.ilike.${pattern},name.ilike.${pattern},bio.ilike.${pattern}`)
+              .limit(30);
+            for (const row of rows || []) {
+              const handle = String(row.username || "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 24) || "creator";
+              if (row.id) {
+                merged.set(String(row.id), {
+                  id: String(row.id),
+                  displayName: String(row.name || handle),
+                  username: handle,
+                  avatar: String(row.avatar_url || ""),
+                  bio: String(row.bio || ""),
+                  followersCount: Number(row.followers_count || 0),
+                  followingCount: Number(row.following_count || 0),
+                  likesTotal: Number(row.total_likes || 0),
+                  isFollowing: false,
+                  isVerified: Boolean(row.is_verified),
+                  achievements: Array.isArray(row.badges) ? row.badges : []
+                });
+              }
+            }
+          } catch {}
+        }
+      }
+
+      const localStore = readJsonFile<{ videos: any[] }>(STUDIO_CONTENT_FILE, { videos: [] });
+      for (const v of localStore.videos || []) {
+        if (!v || v.isSample || (v.visibility && v.visibility !== "public")) continue;
+        const cid = String(v.creatorId || "").trim();
+        const cu = String(v.creatorUsername || "").toLowerCase();
+        const cn = String(v.creatorName || "");
+        if (!cid || merged.has(cid)) continue;
+        if (cu.includes(queryLower) || cn.toLowerCase().includes(queryLower)) {
+          merged.set(cid, {
+            id: cid,
+            displayName: cn || cu || "Creator",
+            username: cu || "creator",
+            avatar: String(v.creatorAvatar || ""),
+            bio: "",
+            followersCount: 0,
+            followingCount: 0,
+            likesTotal: Number(v.likesCount || 0),
+            isFollowing: false,
+            isVerified: false,
+            achievements: []
+          });
+        }
+      }
+      return res.json({ success: true, creators: Array.from(merged.values()) });
+    }
+
+    // Handle single public profile lookup by @handle or ID
+    if (req.query?.profileHandle !== undefined) {
+      const cleanId = String(req.query.profileHandle || "").trim().replace(/^@+/, "").slice(0, 80);
+      if (!cleanId) {
+        return res.status(400).json({ success: false, error: "Profile handle or ID is required." });
+      }
+      const lowerId = cleanId.toLowerCase();
+      const safeLike = lowerId.replace(/[%_\\]/g, "");
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
+      if (!isUuid && !safeLike) {
+        return res.status(400).json({ success: false, error: "Valid profile handle or ID is required." });
+      }
+
+      let creator: any = null;
+      let publicVideos: any[] = [];
+
+      if (isSupabaseConfigured) {
+        try {
+          const { data: rpcRows, error: rpcErr } = await supabase.rpc("get_public_profile", {
+            p_identifier: cleanId
+          });
+          if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
+            const row = rpcRows[0];
+            const handle = String(row.username || "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 24) || "creator";
+            creator = {
+              id: String(row.id),
+              displayName: String(row.name || handle),
+              username: handle,
+              avatar: String(row.avatar_url || ""),
+              bio: String(row.bio || ""),
+              followersCount: Number(row.followers_count || 0),
+              followingCount: Number(row.following_count || 0),
+              likesTotal: Number(row.total_likes || 0),
+              isFollowing: false,
+              isVerified: Boolean(row.is_verified),
+              achievements: Array.isArray(row.badges) ? row.badges : []
+            };
+          }
+        } catch {}
+
+        if (!creator) {
+          try {
+            let qb = supabase.from("profiles").select(publicProfileCols);
+            qb = isUuid ? qb.eq("id", cleanId) : qb.ilike("username", safeLike);
+            const { data: row } = await qb.maybeSingle();
+            if (row) {
+              const handle = String(row.username || "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 24) || "creator";
+              creator = {
+                id: String(row.id),
+                displayName: String(row.name || handle),
+                username: handle,
+                avatar: String(row.avatar_url || ""),
+                bio: String(row.bio || ""),
+                followersCount: Number(row.followers_count || 0),
+                followingCount: Number(row.following_count || 0),
+                likesTotal: Number(row.total_likes || 0),
+                isFollowing: false,
+                isVerified: Boolean(row.is_verified),
+                achievements: Array.isArray(row.badges) ? row.badges : []
+              };
+            }
+          } catch {}
+        }
+
+        try {
+          const { data: vRows } = isUuid || creator?.id
+            ? await supabase
+                .from("creator_videos")
+                .select("*")
+                .eq("creator_id", creator?.id || cleanId)
+                .eq("visibility", "public")
+                .eq("is_sample", false)
+                .order("created_at", { ascending: false })
+                .limit(60)
+            : await supabase
+                .from("creator_videos")
+                .select("*")
+                .ilike("creator_username", safeLike)
+                .eq("visibility", "public")
+                .eq("is_sample", false)
+                .order("created_at", { ascending: false })
+                .limit(60);
+          publicVideos = (vRows || []).map(mapRowToVideo);
+        } catch {}
+      }
+
+      if (publicVideos.length === 0) {
+        const localStore = readJsonFile<{ videos: any[] }>(STUDIO_CONTENT_FILE, { videos: [] });
+        publicVideos = (localStore.videos || []).filter(
+          (v) =>
+            v &&
+            !v.isSample &&
+            (!v.visibility || v.visibility === "public") &&
+            (v.creatorId === (creator?.id || cleanId) || String(v.creatorUsername || "").toLowerCase() === lowerId)
+        );
+      }
+
+      if (!creator && publicVideos.length > 0) {
+        const v0 = publicVideos[0];
+        creator = {
+          id: String(v0.creatorId || ""),
+          displayName: String(v0.creatorName || v0.creatorUsername || "Creator"),
+          username: String(v0.creatorUsername || "creator").toLowerCase(),
+          avatar: String(v0.creatorAvatar || ""),
+          bio: "",
+          followersCount: 0,
+          followingCount: 0,
+          likesTotal: publicVideos.reduce((s: number, v: any) => s + Number(v.likesCount || 0), 0),
+          isFollowing: false,
+          isVerified: false,
+          achievements: []
+        };
+      }
+
+      if (!creator) {
+        return res.status(404).json({ success: false, error: "Creator profile not found." });
+      }
+      return res.json({ success: true, creator, videos: publicVideos });
+    }
+
     const rawOffset = Number(req.query?.videoOffset);
     const rawLimit = Number(req.query?.videoLimit);
     const safeOffset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
@@ -1209,6 +1431,19 @@ export function registerStudioServerRoutes(app: express.Express, deps: StudioSer
             store.videos = store.videos.filter((v) => v.id !== item.id);
             store.privateVideos = [{ ...target, visibility: "private" }, ...store.privateVideos.filter((v) => v.id !== item.id)];
           }
+          break;
+        }
+        case "update_video_category": {
+          const allowed = new Set(["comedy", "music", "dance", "talent", "challenges", "general"]);
+          const safeCat = allowed.has(String(item.category || "").toLowerCase())
+            ? String(item.category).toLowerCase()
+            : "general";
+          const patchCat = (v: any) =>
+            v.id === item.id && (v.creatorId === auth.uid || auth.isAdmin)
+              ? { ...v, category: safeCat }
+              : v;
+          store.videos = store.videos.map(patchCat);
+          store.privateVideos = store.privateVideos.map(patchCat);
           break;
         }
         case "sync_author": {
